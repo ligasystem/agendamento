@@ -1,11 +1,11 @@
-// OncoAgenda — Web UI (Recepção · Farmácia · Faturamento · Admin). Vanilla JS, consome /api/v1.
+// LigaSystem — Web UI (Recepção · Farmácia · Faturamento · Admin). Vanilla JS, consome /api/v1.
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
-const state = { key: sessionStorage.getItem('oncoKey'), me: null, catalog: null, tz: 'America/Sao_Paulo' };
+const state = { key: sessionStorage.getItem('ligasystemKey'), me: null, catalog: null, tz: 'America/Sao_Paulo' };
 
 function toast(msg, err = false) {
   const el = document.createElement('div');
@@ -51,10 +51,10 @@ document.querySelectorAll('.demo-keys button').forEach((b) => b.onclick = () => 
 $('#loginForm').onsubmit = async (ev) => {
   ev.preventDefault();
   state.key = $('#apiKey').value.trim();
-  try { await boot(); sessionStorage.setItem('oncoKey', state.key); }
+  try { await boot(); sessionStorage.setItem('ligasystemKey', state.key); }
   catch (e) { $('#loginError').textContent = e.message; }
 };
-$('#logout').onclick = () => { sessionStorage.removeItem('oncoKey'); location.reload(); };
+$('#logout').onclick = () => { sessionStorage.removeItem('ligasystemKey'); location.reload(); };
 
 async function boot() {
   state.me = await api('GET', '/me');
@@ -326,4 +326,4 @@ const loadHooks = run(async () => {
   ], eventos);
 });
 
-if (state.key) boot().catch(() => { sessionStorage.removeItem('oncoKey'); });
+if (state.key) boot().catch(() => { sessionStorage.removeItem('ligasystemKey'); });

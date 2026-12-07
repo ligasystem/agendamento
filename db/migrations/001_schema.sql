@@ -1,5 +1,5 @@
 -- =====================================================================
--- OncoAgenda — 001: schema base (multi-tenant, agendamento, estoque, financeiro)
+-- LigaSystem — 001: schema base (multi-tenant, agendamento, estoque, financeiro)
 -- =====================================================================
 -- No Supabase as extensões ficam no schema "extensions"; no Postgres local, no padrão.
 DO $$ BEGIN

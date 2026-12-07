@@ -1,5 +1,5 @@
 {
-  "name": "onco-agenda",
+  "name": "ligasystem",
   "version": "1.0.0",
   "description": "Sistema de Agendamento Hospitalar Oncol\u00f3gico multi-tenant com API para agente de IA no WhatsApp",
   "scripts": {

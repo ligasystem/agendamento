@@ -10,12 +10,12 @@ import { pool } from '../src/db.js';
 import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
 
 const KEYS = {
-  bot: 'onco_botesp01_demoBotEsperanca2026',
-  recepcao: 'onco_recesp01_demoRecepcao2026',
-  farmacia: 'onco_faresp01_demoFarmacia2026',
-  faturamento: 'onco_fatesp01_demoFaturamento2026',
-  admin: 'onco_admesp01_demoAdmin2026',
-  botVida: 'onco_botvid01_demoBotVida2026',
+  bot: 'ls_botesp01_demoBotEsperanca2026',
+  recepcao: 'ls_recesp01_demoRecepcao2026',
+  farmacia: 'ls_faresp01_demoFarmacia2026',
+  faturamento: 'ls_fatesp01_demoFaturamento2026',
+  admin: 'ls_admesp01_demoAdmin2026',
+  botVida: 'ls_botvid01_demoBotVida2026',
 };
 const MARIA = '+5511999990001', JOAO = '+5511999990002', ANA = '+5511999990003', PEDRO = '+5511999990004';
 

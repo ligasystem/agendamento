@@ -4,12 +4,12 @@ Todos os exemplos usam o **seed de demonstração** (`npm run db:reset`). Os pay
 
 | Chave (seed) | Papel | Tenant |
 |---|---|---|
-| `onco_botesp01_demoBotEsperanca2026` | `api_bot_whatsapp` | Hospital Oncológico Esperança |
-| `onco_recesp01_demoRecepcao2026` | `recepcao` | Esperança |
-| `onco_faresp01_demoFarmacia2026` | `farmacia` | Esperança |
-| `onco_fatesp01_demoFaturamento2026` | `faturamento` | Esperança |
-| `onco_admesp01_demoAdmin2026` | `admin` | Esperança |
-| `onco_botvid01_demoBotVida2026` | `api_bot_whatsapp` | Clínica Onco Vida (outro tenant) |
+| `ls_botesp01_demoBotEsperanca2026` | `api_bot_whatsapp` | Hospital Oncológico Esperança |
+| `ls_recesp01_demoRecepcao2026` | `recepcao` | Esperança |
+| `ls_faresp01_demoFarmacia2026` | `farmacia` | Esperança |
+| `ls_fatesp01_demoFaturamento2026` | `faturamento` | Esperança |
+| `ls_admesp01_demoAdmin2026` | `admin` | Esperança |
+| `ls_botvid01_demoBotVida2026` | `api_bot_whatsapp` | Clínica Onco Vida (outro tenant) |
 
 Pacientes do seed (tenant Esperança):
 
@@ -22,7 +22,7 @@ Pacientes do seed (tenant Esperança):
 
 ```bash
 export API=http://localhost:3000/api/v1
-export BOT="Authorization: Bearer onco_botesp01_demoBotEsperanca2026"
+export BOT="Authorization: Bearer ls_botesp01_demoBotEsperanca2026"
 ```
 
 ---
@@ -176,7 +176,7 @@ O agendamento nasce com `validacao_farmaceutica: "pendente"` e 4 itens reservado
 O check-in (`em_atendimento`) fica bloqueado com `422 VALIDACAO_FARMACEUTICA_PENDENTE` até a farmácia validar:
 
 ```bash
-curl -s -X PATCH "$API/appointments/<id>/pharma-validation" -H "Authorization: Bearer onco_faresp01_demoFarmacia2026" \
+curl -s -X PATCH "$API/appointments/<id>/pharma-validation" -H "Authorization: Bearer ls_faresp01_demoFarmacia2026" \
   -H 'Content-Type: application/json' -d '{ "status": "validado" }'
 ```
 
@@ -235,11 +235,11 @@ O agente oferece a vaga, consulta a disponibilidade e agenda com `"waitlist_id":
 
 Headers:
 ```
-POST /webhooks/onco
+POST /webhooks/ligasystem
 Content-Type: application/json
-X-Onco-Event: appointment.created
-X-Onco-Event-Id: 0d0a5c3e-...
-X-Onco-Signature: t=1765065817,v1=5f2a...  (HMAC-SHA256(secret, t + "." + body))
+X-LigaSystem-Event: appointment.created
+X-LigaSystem-Event-Id: 0d0a5c3e-...
+X-LigaSystem-Signature: t=1765065817,v1=5f2a...  (HMAC-SHA256(secret, t + "." + body))
 ```
 Corpo:
 ```json

@@ -1,4 +1,4 @@
-# OncoAgenda — Arquitetura do Sistema de Agendamento Hospitalar Oncológico
+# LigaSystem — Arquitetura do Sistema de Agendamento Hospitalar Oncológico
 
 > Base de um HIS/EMR com **agendamento** em quatro modalidades, no estilo das agendas do Philips Tasy: Consultas, Exames, Mapa Cirúrgico e Central de Infusão.
 > As camadas de **Estoque** e **Financeiro** participam de cada agendamento.
@@ -16,7 +16,7 @@
           Webhooks de saída │ (HMAC-SHA256)             │ REST + Bearer API Key
           (outbox)          │                           │ role=api_bot_whatsapp
                     ┌───────┴───────────────────────────▼──────────┐
-                    │  OncoAgenda API (Node.js/TypeScript/Express) │
+                    │  LigaSystem API (Node.js/TypeScript/Express) │
                     │  ┌───────────┐ ┌──────────────┐ ┌──────────┐ │
                     │  │ Auth/RBAC │ │ Idempotência │ │ Auditoria│ │
                     │  └───────────┘ └──────────────┘ └──────────┘ │
@@ -33,7 +33,7 @@
                     │ - EXCLUDE USING gist (anti-overbooking)      │
                     │ - Outbox transacional de webhooks            │
                     └───────▲──────────────────────────────────────┘
-                            │ role onco_worker (BYPASSRLS)
+                            │ role ligasystem_worker (BYPASSRLS)
                     ┌───────┴──────────────────────────────────────┐
                     │ Worker: despacho de webhooks (retry/backoff) │
                     │ + gerador de lembretes (D-2, D-1) e preparo   │
@@ -49,7 +49,7 @@
 | Overbooking | 1) Lock pessimista (`SELECT … FOR UPDATE`) nos recursos (profissional, sala, poltrona, equipamento, itens de estoque), em ordem determinística. 2) `EXCLUDE USING gist` com `tstzrange` como garantia final. | Dois pacientes falando com o bot ao mesmo tempo nunca ficam com o mesmo horário. |
 | Idempotência | Tabela `idempotency_keys`: a chave do cliente é gravada **antes** da execução (estado `processando`). Na repetição, a resposta original é devolvida. Se a mesma chave chegar com payload diferente, a resposta é 422. | Retries do LLM/rede não duplicam agendamentos. |
 | Slot | `GET /availability` devolve um `slot_token` assinado (HMAC) com o recurso, o horário e a duração. | O agente de IA não consegue "inventar" sala ou horário. A disponibilidade é revalidada dentro da transação. |
-| Webhooks | **Transactional Outbox**: o evento é gravado na mesma transação do agendamento. O worker envia com retry exponencial e assinatura `X-Onco-Signature`. | Não há evento perdido nem evento de agendamento que não existe. |
+| Webhooks | **Transactional Outbox**: o evento é gravado na mesma transação do agendamento. O worker envia com retry exponencial e assinatura `X-LigaSystem-Signature`. | Não há evento perdido nem evento de agendamento que não existe. |
 | Auditoria | `audit_logs` append-only (trigger bloqueia UPDATE/DELETE): quem (api key ou usuário), origem (`whatsapp_ia`, `recepcao`, `sistema`), status anterior → novo, motivo, diff e request_id. | Rastreabilidade hospitalar e LGPD. |
 | Fuso horário | Tudo em `timestamptz` (UTC). Os slots são gerados no fuso do tenant (`America/Sao_Paulo` etc.) **dentro do SQL**. | Um único código serve hospitais em fusos diferentes. |
 
@@ -191,7 +191,7 @@ sequenceDiagram
   autonumber
   participant P as Paciente (WhatsApp)
   participant IA as Agente de IA
-  participant API as OncoAgenda API
+  participant API as LigaSystem API
   participant DB as PostgreSQL
   participant W as Worker (outbox)
 
@@ -232,10 +232,10 @@ sequenceDiagram
 ---
 
 ## 5. Segurança
-- API Key no formato `onco_<prefixo>_<segredo>`. O banco guarda apenas o SHA-256, e a busca usa uma função `SECURITY DEFINER` que devolve o tenant e o papel.
+- API Key no formato `ls_<prefixo>_<segredo>`. O banco guarda apenas o SHA-256, e a busca usa uma função `SECURITY DEFINER` que devolve o tenant e o papel.
 - RBAC por papel. O `api_bot_whatsapp` só acessa os endpoints do bot e só agenda procedimentos `bot_bookable`.
 - Minimização de dados (LGPD): respostas ao bot mascaram o CPF e não trazem dados clínicos.
-- Webhooks: `X-Onco-Signature: t=<unix>,v1=<hmac_sha256(secret, t + "." + body)>`, para o receptor verificar a assinatura e proteger contra replay.
+- Webhooks: `X-LigaSystem-Signature: t=<unix>,v1=<hmac_sha256(secret, t + "." + body)>`, para o receptor verificar a assinatura e proteger contra replay.
 - `audit_logs` é imutável: um trigger bloqueia UPDATE e DELETE, e o papel do app não tem esses privilégios.
 
 ## 6. Estrutura do código

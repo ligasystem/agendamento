@@ -1,5 +1,5 @@
 /**
- * Simulador da plataforma WhatsApp: recebe os webhooks do OncoAgenda, valida a assinatura
+ * Simulador da plataforma WhatsApp: recebe os webhooks do LigaSystem, valida a assinatura
  * HMAC-SHA256 (com proteção contra replay) e imprime a mensagem que seria enviada ao paciente.
  *
  *   npm run mock:whatsapp        (porta 4010, secret whsec_demo_esperanca)
@@ -31,7 +31,7 @@ export function startReceiver(port = 4010, onEvent?: (e: ReceivedEvent) => void,
     req.on('end', () => {
       try {
         const ev = JSON.parse(body);
-        const ok = verifySignature(SECRETS[ev.tenant_id] ?? '', req.headers['x-onco-signature'] as string, body);
+        const ok = verifySignature(SECRETS[ev.tenant_id] ?? '', req.headers['x-ligasystem-signature'] as string, body);
         if (!ok) { res.writeHead(401).end('assinatura inválida'); return; }
         if (seen.has(ev.event_id)) { res.writeHead(200).end('duplicado ignorado'); return; } // entrega "at-least-once"
         seen.add(ev.event_id);
@@ -55,5 +55,5 @@ export function startReceiver(port = 4010, onEvent?: (e: ReceivedEvent) => void,
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   startReceiver(Number(process.env.PORT ?? 4010)).then(() =>
-    console.log('📱 Mock WhatsApp ouvindo em http://localhost:4010/webhooks/onco'));
+    console.log('📱 Mock WhatsApp ouvindo em http://localhost:4010/webhooks/ligasystem'));
 }

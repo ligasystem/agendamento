@@ -2,7 +2,7 @@
 tipo: adr
 status: aceita
 data: 2026-12-07
-projeto: "[[OncoAgenda]]"
+projeto: "[[LigaSystem]]"
 tags: [adr]
 ---
 # ADR-003 Slot token assinado para o agente de IA

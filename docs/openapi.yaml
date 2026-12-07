@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
-  title: OncoAgenda — API do Agente de IA (WhatsApp)
+  title: LigaSystem — API do Agente de IA (WhatsApp)
   version: 1.0.0
   description: |
     Contrato das operações usadas pelo agente de IA no WhatsApp. Cada operação pode ser registrada
     como uma *tool* do LLM, em qualquer framework que aceite OpenAPI/JSON Schema.
 
-    **Autenticação:** `Authorization: Bearer onco_<prefixo>_<segredo>`. A chave fica vinculada ao `tenant_id`
+    **Autenticação:** `Authorization: Bearer ls_<prefixo>_<segredo>`. A chave fica vinculada ao `tenant_id`
     e ao papel `api_bot_whatsapp`.
 
     **Regras para o agente**

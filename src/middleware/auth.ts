@@ -37,12 +37,12 @@ declare global {
   }
 }
 
-/** Aceita "Authorization: Bearer onco_<prefixo>_<segredo>" ou "X-API-Key: ...". */
+/** Aceita "Authorization: Bearer ls_<prefixo>_<segredo>" ou "X-API-Key: ...". */
 export async function authenticate(req: Request, _res: Response, next: NextFunction) {
   try {
     const header = req.header('authorization');
     const raw = header?.startsWith('Bearer ') ? header.slice(7).trim() : req.header('x-api-key');
-    const m = raw?.match(/^onco_([a-z0-9]+)_([A-Za-z0-9]+)$/);
+    const m = raw?.match(/^ls_([a-z0-9]+)_([A-Za-z0-9]+)$/);
     if (!raw || !m) throw new AppError(401, 'NAO_AUTENTICADO', 'API Key ausente ou malformada');
     const hash = crypto.createHash('sha256').update(raw).digest('hex');
     const { rows } = await pool.query('SELECT * FROM auth_api_key($1, $2)', [m[1], hash]);

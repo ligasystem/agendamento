@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Confere se git e Supabase apontam para os alvos registrados no second brain (Obsidian).
-# Fonte da verdade: second-brain/Projetos/OncoAgenda.md (frontmatter)
+# Fonte da verdade: second-brain/Projetos/LigaSystem.md (frontmatter)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NOTE="second-brain/Projetos/OncoAgenda.md"
+NOTE="second-brain/Projetos/LigaSystem.md"
 prop() { sed -n '/^---$/,/^---$/p' "$NOTE" | grep -E "^$1:" | head -1 | sed -E "s/^$1:[[:space:]]*//; s/[\"']//g"; }
 GH=$(prop github_repo); REF=$(prop supabase_project_ref); NAME=$(prop supabase_project_name)
 fail=0

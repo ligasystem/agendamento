@@ -3,7 +3,7 @@
  *  1. Despacha o outbox de webhooks para a plataforma de WhatsApp (HMAC-SHA256, retry exponencial)
  *  2. Gera lembretes D-2/D-1 com orientações de preparo (deduplicados por notification_log)
  *  3. Expira chaves de idempotência antigas
- * Usa o papel onco_worker (BYPASSRLS), pois atravessa tenants. Lock por SKIP LOCKED → pode rodar N réplicas.
+ * Usa o papel ligasystem_worker (BYPASSRLS), pois atravessa tenants. Lock por SKIP LOCKED → pode rodar N réplicas.
  */
 import crypto from 'node:crypto';
 import pg from 'pg';
@@ -34,8 +34,8 @@ async function dispatchBatch(): Promise<number> {
     try {
       const r = await fetch(ev.url, {
         method: 'POST', body, signal: AbortSignal.timeout(5000),
-        headers: { 'content-type': 'application/json', 'x-onco-event': ev.event_type, 'x-onco-event-id': ev.event_id,
-                   'x-onco-signature': signature(ev.secret, body), 'user-agent': 'OncoAgenda-Webhooks/1.0' },
+        headers: { 'content-type': 'application/json', 'x-ligasystem-event': ev.event_type, 'x-ligasystem-event-id': ev.event_id,
+                   'x-ligasystem-signature': signature(ev.secret, body), 'user-agent': 'LigaSystem-Webhooks/1.0' },
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       await db.query(`UPDATE webhook_outbox SET status = 'enviado', sent_at = now(), last_error = NULL WHERE id = $1`, [ev.id]);
@@ -115,6 +115,6 @@ async function loop() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  console.log('OncoAgenda worker iniciado (webhooks + lembretes)');
+  console.log('LigaSystem worker iniciado (webhooks + lembretes)');
   loop();
 }

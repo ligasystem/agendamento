@@ -3,25 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OncoAgenda — Central de Agendamento Oncológico</title>
+  <title>LigaSystem — Central de Agendamento Oncológico</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- Login por API Key (papéis: recepcao, farmacia, faturamento, admin) -->
   <section id="login" class="login">
     <form id="loginForm" class="card login-card">
-      <h1>OncoAgenda</h1>
+      <h1>LigaSystem</h1>
       <p class="muted">Central de Agendamento Oncológico Integrado</p>
       <label>API Key do usuário/estação
-        <input id="apiKey" type="password" autocomplete="off" placeholder="onco_xxxxxx_..." required>
+        <input id="apiKey" type="password" autocomplete="off" placeholder="ls_xxxxxx_..." required>
       </label>
       <details class="demo-keys">
         <summary>Chaves de demonstração (seed)</summary>
-        <button type="button" data-key="onco_recesp01_demoRecepcao2026">Recepção — Hospital Esperança</button>
-        <button type="button" data-key="onco_faresp01_demoFarmacia2026">Farmácia — Hospital Esperança</button>
-        <button type="button" data-key="onco_fatesp01_demoFaturamento2026">Faturamento — Hospital Esperança</button>
-        <button type="button" data-key="onco_admesp01_demoAdmin2026">Administrador — Hospital Esperança</button>
-        <button type="button" data-key="onco_recvid01_demoRecepcaoVida2026">Recepção — Clínica Onco Vida (outro tenant)</button>
+        <button type="button" data-key="ls_recesp01_demoRecepcao2026">Recepção — Hospital Esperança</button>
+        <button type="button" data-key="ls_faresp01_demoFarmacia2026">Farmácia — Hospital Esperança</button>
+        <button type="button" data-key="ls_fatesp01_demoFaturamento2026">Faturamento — Hospital Esperança</button>
+        <button type="button" data-key="ls_admesp01_demoAdmin2026">Administrador — Hospital Esperança</button>
+        <button type="button" data-key="ls_recvid01_demoRecepcaoVida2026">Recepção — Clínica Onco Vida (outro tenant)</button>
       </details>
       <button class="primary" type="submit">Entrar</button>
       <p id="loginError" class="error"></p>
@@ -30,7 +30,7 @@
 
   <div id="app" hidden>
     <header class="topbar">
-      <div class="brand">OncoAgenda <span id="tenantName"></span></div>
+      <div class="brand">LigaSystem <span id="tenantName"></span></div>
       <nav id="tabs">
         <button data-tab="agenda" class="active">Agenda</button>
         <button data-tab="novo">Novo agendamento</button>

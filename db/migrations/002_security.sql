@@ -1,5 +1,5 @@
 -- =====================================================================
--- OncoAgenda — 002: Row-Level Security por tenant, grants, funções de apoio
+-- LigaSystem — 002: Row-Level Security por tenant, grants, funções de apoio
 -- =====================================================================
 
 -- Tenant corrente da transação (definido pela API com SET LOCAL app.tenant_id)
@@ -8,7 +8,7 @@ CREATE FUNCTION current_tenant() RETURNS uuid LANGUAGE sql STABLE AS $$
 $$;
 
 -- RLS em TODAS as tabelas com tenant_id. Sem FORCE: o owner (migrations/seed e a função
--- SECURITY DEFINER de autenticação) não é afetado, mas onco_app sempre é.
+-- SECURITY DEFINER de autenticação) não é afetado, mas ligasystem_app sempre é.
 DO $$
 DECLARE t text;
 BEGIN
@@ -25,17 +25,17 @@ BEGIN
 END $$;
 
 -- Grants do papel da API (sem DELETE em nada; sem UPDATE em auditoria/ledger)
-GRANT USAGE ON SCHEMA public TO onco_app, onco_worker;
-GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO onco_app;
-REVOKE UPDATE ON audit_logs, inventory_movements FROM onco_app;
-REVOKE INSERT, UPDATE ON tenants FROM onco_app;
-GRANT DELETE ON idempotency_keys TO onco_app;            -- liberar chave após rollback
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO onco_app;
+GRANT USAGE ON SCHEMA public TO ligasystem_app, ligasystem_worker;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO ligasystem_app;
+REVOKE UPDATE ON audit_logs, inventory_movements FROM ligasystem_app;
+REVOKE INSERT, UPDATE ON tenants FROM ligasystem_app;
+GRANT DELETE ON idempotency_keys TO ligasystem_app;            -- liberar chave após rollback
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ligasystem_app;
 
-GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO onco_worker;
-REVOKE UPDATE ON audit_logs FROM onco_worker;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO onco_worker;
-GRANT DELETE ON idempotency_keys TO onco_worker;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO ligasystem_worker;
+REVOKE UPDATE ON audit_logs FROM ligasystem_worker;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ligasystem_worker;
+GRANT DELETE ON idempotency_keys TO ligasystem_worker;
 
 -- Autenticação de API Key ANTES de conhecer o tenant (por isso SECURITY DEFINER).
 -- Recebe prefixo + hash e devolve apenas tenant/papel. Nunca expõe outros dados.
@@ -51,7 +51,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
   RETURNING k.id, k.tenant_id, k.role, k.name, t.name, t.timezone, t.licenses, t.settings
 $$;
 REVOKE ALL ON FUNCTION auth_api_key(text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION auth_api_key(text, text) TO onco_app;
+GRANT EXECUTE ON FUNCTION auth_api_key(text, text) TO ligasystem_app;
 
 -- Protocolo sequencial por tenant/ano (lock de linha garante unicidade sob concorrência)
 CREATE FUNCTION next_protocol(p_prefix text DEFAULT 'ONC') RETURNS text

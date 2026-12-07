@@ -1,5 +1,5 @@
 -- =====================================================================
--- OncoAgenda — 003: funções de agenda
+-- LigaSystem — 003: funções de agenda
 -- Uma ÚNICA definição de "conflito", usada tanto pela consulta de disponibilidade
 -- quanto pela revalidação sob lock na transação de agendamento.
 -- Executa como invoker → RLS do tenant corrente se aplica.
@@ -43,4 +43,4 @@ RETURNS uuid LANGUAGE sql STABLE AS $$
    ORDER BY b.code LIMIT 1
 $$;
 
-GRANT EXECUTE ON FUNCTION slot_conflicts, free_bed, next_protocol, current_tenant TO onco_app;
+GRANT EXECUTE ON FUNCTION slot_conflicts, free_bed, next_protocol, current_tenant TO ligasystem_app;

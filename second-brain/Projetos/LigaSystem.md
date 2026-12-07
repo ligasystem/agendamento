@@ -6,17 +6,17 @@ descricao: Sistema de Agendamento Hospitalar Oncológico multi-tenant com API pa
 github_repo: ligasystem/agendamento
 github_branch_padrao: main
 github_visibilidade: public
-supabase_project_name: Agendamento
+supabase_project_name: LigaSystem
 supabase_project_ref: kurxfcibitxlwierplta
 supabase_region: sa-east-1
 supabase_org: utnviflgvkonmraraplu
-banco_local: onco
+banco_local: ligasystem
 # -------------------------------------------------------------------------------
 stack: [Node.js 22, TypeScript, Express, PostgreSQL, Supabase]
 revisado_em: 2026-12-07
 tags: [projeto, oncologia, his, whatsapp, multi-tenant]
 ---
-# OncoAgenda
+# LigaSystem
 
 Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa Cirúrgico e Central de Infusão, com Estoque e Financeiro integrados. Expõe uma API para o agente de IA no WhatsApp.
 
@@ -24,11 +24,11 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 | Plataforma | Alvo | Nota |
 |---|---|---|
 | GitHub | `ligasystem/agendamento` | [[GitHub - ligasystem-agendamento]] |
-| Supabase | **Agendamento** · ref `kurxfcibitxlwierplta` · sa-east-1 | [[Supabase - Agendamento]] |
-| Local (dev) | Postgres 16, banco `onco` | `npm run db:reset` |
+| Supabase | **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 | [[Supabase - LigaSystem]] |
+| Local (dev) | Postgres 16, banco `ligasystem` | `npm run db:reset` |
 
 > [!warning] Não confundir
-> O **nome** do repositório (`agendamento`) e o do projeto Supabase (`Agendamento`) são parecidos de propósito.
+> O **nome** do repositório (`agendamento`) e o do projeto Supabase (`LigaSystem`) não identificam nada com segurança.
 > O identificador que vale é o **ref** `kurxfcibitxlwierplta`. Sempre confira o ref, não o nome.
 
 ## Documentação técnica (no repositório)
@@ -44,8 +44,10 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [[ADR-005 Supabase como banco gerenciado]]
 
 ## Pendências
-- [ ] Definir senhas dos papéis `onco_app` e `onco_worker` no Supabase (SQL Editor) e configurar o `.env`
+- [ ] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [ ] Criar API keys reais por tenant (as de demonstração estão **desativadas** no Supabase)
 - [ ] Hospedar a API e o worker (Render, Fly.io ou Railway) apontando para o Supabase
 - [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde)
-- [ ] Migration 005: índices para as FKs compostas apontadas pelo advisor de performance do Supabase
+- [ ] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
+- [ ] (Opcional) Renomear o repositório GitHub `ligasystem/agendamento` e atualizar `github_repo` acima e o `git remote`
+- [ ] Migration futura: índices para as FKs compostas apontadas pelo advisor de performance do Supabase

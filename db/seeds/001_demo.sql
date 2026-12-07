@@ -1,5 +1,5 @@
 -- =====================================================================
--- OncoAgenda — seed de DEMONSTRAÇÃO (não usar em produção)
+-- LigaSystem — seed de DEMONSTRAÇÃO (não usar em produção)
 -- Tenant A: Hospital Oncológico Esperança (cadastro completo)
 -- Tenant B: Clínica Onco Vida (mínimo, para provar isolamento multi-tenant)
 -- Códigos TUSS e nomes são ilustrativos.
@@ -11,9 +11,9 @@ INSERT INTO tenants (id, slug, name, cnpj, timezone) VALUES
  (:A, 'esperanca', 'Hospital Oncológico Esperança', '11222333000181', 'America/Sao_Paulo'),
  (:B, 'oncovida',  'Clínica Onco Vida',             '44555666000199', 'America/Sao_Paulo');
 
--- API Keys (formato onco_<prefixo>_<segredo>; armazenado só o SHA-256)
+-- API Keys (formato ls_<prefixo>_<segredo>; armazenado só o SHA-256)
 INSERT INTO api_keys (tenant_id, name, key_prefix, key_hash, role)
-SELECT t, n, p, encode(sha256(convert_to('onco_' || p || '_' || s, 'UTF8')), 'hex'), r::api_role FROM (VALUES
+SELECT t, n, p, encode(sha256(convert_to('ls_' || p || '_' || s, 'UTF8')), 'hex'), r::api_role FROM (VALUES
  (:A::uuid, 'Agente IA WhatsApp', 'botesp01', 'demoBotEsperanca2026',  'api_bot_whatsapp'),
  (:A::uuid, 'Recepção Central',   'recesp01', 'demoRecepcao2026',      'recepcao'),
  (:A::uuid, 'Farmácia Clínica',   'faresp01', 'demoFarmacia2026',      'farmacia'),
@@ -288,8 +288,8 @@ SELECT :A, id, patient_id, '50000000-0000-4000-8000-000000000001', 'particular_p
 
 -- ---------------------------------------------------------------- webhooks (plataforma WhatsApp)
 INSERT INTO webhook_subscriptions (tenant_id, url, secret, events) VALUES
- (:A, 'http://localhost:4010/webhooks/onco', 'whsec_demo_esperanca', '{*}'),
- (:B, 'http://localhost:4010/webhooks/onco', 'whsec_demo_oncovida',  '{*}');
+ (:A, 'http://localhost:4010/webhooks/ligasystem', 'whsec_demo_esperanca', '{*}'),
+ (:B, 'http://localhost:4010/webhooks/ligasystem', 'whsec_demo_oncovida',  '{*}');
 
 -- Quebras de linha reais nos textos de WhatsApp
 UPDATE preparos SET whatsapp_text = replace(whatsapp_text, '\n', E'\n');

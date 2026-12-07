@@ -18,7 +18,7 @@ Vault do Obsidian versionado junto com o código. Abra a pasta `second-brain/` n
 ![[Projetos.base#Infraestrutura]]
 
 ## Navegação
-- [[OncoAgenda]]: sistema de agendamento oncológico (este repositório)
+- [[LigaSystem]]: sistema de agendamento oncológico (este repositório)
 - [[Publicação e mapeamento de ambientes]]: runbook de deploy, com checklist anti-confusão
 - Decisões de arquitetura: [[ADR-001 Isolamento multi-tenant com RLS]] · [[ADR-002 Anti-overbooking com locks e EXCLUDE]] · [[ADR-003 Slot token assinado para o agente de IA]] · [[ADR-004 Outbox transacional para webhooks]] · [[ADR-005 Supabase como banco gerenciado]]
 - Diário: [[2026-12-07]]

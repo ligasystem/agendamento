@@ -1,8 +1,8 @@
 -- =====================================================================
--- OncoAgenda — 004: hardening para Supabase (no-op no Postgres local)
+-- LigaSystem — 004: hardening para Supabase (no-op no Postgres local)
 -- O Supabase expõe o schema public via PostgREST para os papéis anon/authenticated
 -- e concede privilégios por padrão. Os dados clínicos só podem ser acessados pela
--- API OncoAgenda (onco_app, com RLS por tenant). Por isso revogamos tudo desses papéis.
+-- API LigaSystem (ligasystem_app, com RLS por tenant). Por isso revogamos tudo desses papéis.
 -- =====================================================================
 DO $$
 DECLARE r text;

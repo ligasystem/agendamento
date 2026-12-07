@@ -1,7 +1,7 @@
 ---
 tipo: infra
 plataforma: github
-projeto: "[[OncoAgenda]]"
+projeto: "[[LigaSystem]]"
 github_repo: ligasystem/agendamento
 url: https://github.com/ligasystem/agendamento
 branch_padrao: main
@@ -10,8 +10,8 @@ tags: [infra, github]
 ---
 # GitHub — ligasystem/agendamento
 
-Repositório do código do [[OncoAgenda]]. O banco correspondente é [[Supabase - Agendamento]].
+Repositório do código do [[LigaSystem]]. O banco correspondente é [[Supabase - LigaSystem]].
 
 - Clonar: `git clone https://github.com/ligasystem/agendamento`
 - O vault `second-brain/` vive dentro deste repositório.
-- Segredos **nunca** são commitados (`.env` está no `.gitignore`). As chaves `onco_*_demo*` do seed são públicas e servem só para desenvolvimento local.
+- Segredos **nunca** são commitados (`.env` está no `.gitignore`). As chaves `ls_*_demo*` do seed são públicas e servem só para desenvolvimento local.

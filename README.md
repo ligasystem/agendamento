@@ -1,4 +1,4 @@
-# OncoAgenda — Agendamento Hospitalar Oncológico Integrado
+# LigaSystem — Agendamento Hospitalar Oncológico Integrado
 
 Base de um sistema de agendamento oncológico multi-tenant, inspirado nas agendas do Philips Tasy:
 
@@ -16,11 +16,11 @@ Base de um sistema de agendamento oncológico multi-tenant, inspirado nas agenda
 | Plataforma | Alvo |
 |---|---|
 | GitHub | [`ligasystem/agendamento`](https://github.com/ligasystem/agendamento) |
-| Supabase | projeto **Agendamento** · ref `kurxfcibitxlwierplta` · sa-east-1 |
+| Supabase | projeto **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 |
 
-O mapeamento fica registrado no **second brain** (vault do Obsidian em [`second-brain/`](second-brain/), nota `Projetos/OncoAgenda.md`).
+O mapeamento fica registrado no **second brain** (vault do Obsidian em [`second-brain/`](second-brain/), nota `Projetos/LigaSystem.md`).
 Antes de qualquer push ou migration, rode `npm run verify:targets`: o script confere o remoto git e o ref do Supabase contra essa nota.
-Setup do Supabase (papéis, senhas, pooler): `second-brain/Infra/Supabase - Agendamento.md`.
+Setup do Supabase (papéis, senhas, pooler): `second-brain/Infra/Supabase - LigaSystem.md`.
 
 ## Stack
 Node.js 22 + TypeScript + Express + `pg`, validação com Zod. PostgreSQL 16 com `btree_gist`, RLS, `EXCLUDE` constraints e funções SQL. A Web UI é em JavaScript puro, sem build.
@@ -54,7 +54,7 @@ npm run worker
 npm run mock:whatsapp
 ```
 
-Abra http://localhost:3000 e entre com `onco_recesp01_demoRecepcao2026` (Recepção). As outras chaves estão em `docs/PAYLOADS.md`.
+Abra http://localhost:3000 e entre com `ls_recesp01_demoRecepcao2026` (Recepção). As outras chaves estão em `docs/PAYLOADS.md`.
 
 ### Teste ponta a ponta
 
@@ -65,7 +65,7 @@ O teste recria o banco e executa 52 verificações: o fluxo completo do bot, 6 c
 
 ## Estrutura
 ```
-db/roles.sql                      papéis do Postgres: onco_owner, onco_app (sem BYPASSRLS), onco_worker
+db/roles.sql                      papéis do Postgres: ligasystem_owner, ligasystem_app (sem BYPASSRLS), ligasystem_worker
 db/migrations/001_schema.sql      tabelas, enums, FKs compostas por tenant, EXCLUDE anti-overbooking
 db/migrations/002_security.sql    RLS em todas as tabelas, grants, auth de API key, protocolo sequencial
 db/migrations/003_scheduling_functions.sql  slot_conflicts() e free_bed()
