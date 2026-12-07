@@ -48,3 +48,4 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Criar API keys reais por tenant (as de demonstração estão **desativadas** no Supabase)
 - [ ] Hospedar a API e o worker (Render, Fly.io ou Railway) apontando para o Supabase
 - [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde)
+- [ ] Migration 005: índices para as FKs compostas apontadas pelo advisor de performance do Supabase

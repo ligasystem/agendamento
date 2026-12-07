@@ -33,3 +33,12 @@ Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 
 > [!note] Use o Session pooler (porta 5432), não o Transaction pooler (6543)
 > A API usa `SET LOCAL` e `SELECT ... FOR UPDATE` dentro de transações. O Session pooler é o modo mais seguro.
+
+## Verificação (2026-12-07)
+- `list_migrations`: `000_roles`, `001_schema`, `002_security`, `003_scheduling_functions`, `004_supabase_hardening`
+- Seed: 2 tenants, 17 procedimentos, 48 regras de cobertura, 61 grades, 5 pacientes
+- `api_keys` ativas: **0**. Webhooks de demo (localhost) criados **inativos**
+- Advisor de segurança: **nenhum alerta**
+- Advisor de performance: apenas INFO
+  - 35 FKs compostas sem índice de cobertura ([lint 0001](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys))
+  - 13 índices ainda não usados, o que é esperado em banco novo ([lint 0005](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index))
