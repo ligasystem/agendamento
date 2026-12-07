@@ -9,6 +9,13 @@ services:
     region: virginia            # região do Render mais próxima de São Paulo (Supabase sa-east-1)
     branch: main
     autoDeploy: true
+    buildFilter:                # só redeploya quando muda algo que a API usa
+      ignoredPaths:
+        - second-brain/**       # vault do Obsidian
+        - cadastro/**           # modelos de cadastro (importados localmente)
+        - db/**                 # migrations são aplicadas no Supabase, não no deploy
+        - .github/**
+        - "**/*.md"
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /health
