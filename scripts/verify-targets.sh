@@ -30,4 +30,10 @@ for var in DATABASE_URL WORKER_DATABASE_URL; do
   fi
 done
 
+if [[ -f render.yaml ]]; then
+  rref=$(grep -A1 'key: SUPABASE_PROJECT_REF' render.yaml | sed -n 's/.*value:[[:space:]]*//p' | tr -d '"' | head -1)
+  if [[ "$rref" == "$REF" ]]; then ok "render.yaml → Supabase $REF"
+  else bad "render.yaml aponta para o Supabase '$rref', esperado $REF"; fi
+fi
+
 [[ $fail -eq 0 ]] && echo "✅ alvos conferem" || { echo "❌ alvos divergentes: confira o second brain antes de publicar"; exit 1; }

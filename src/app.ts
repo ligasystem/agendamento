@@ -16,9 +16,14 @@ export function buildApp() {
     next();
   });
 
+  // Usado pela hospedagem (health check). 503 se o banco não responde, sem derrubar o processo.
   app.get('/health', async (_req, res) => {
-    await pool.query('SELECT 1');
-    res.json({ status: 'ok', ts: new Date().toISOString() });
+    try {
+      await pool.query('SELECT 1');
+      res.json({ status: 'ok', ts: new Date().toISOString() });
+    } catch {
+      res.status(503).json({ status: 'db_indisponivel', ts: new Date().toISOString() });
+    }
   });
   app.use('/api/v1', api);
   app.get('/docs/openapi.yaml', (_req, res) => res.sendFile(path.resolve(root, 'docs/openapi.yaml')));

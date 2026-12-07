@@ -4,9 +4,9 @@
   "description": "Sistema de Agendamento Hospitalar Oncológico multi-tenant com API para agente de IA no WhatsApp",
   "scripts": {
     "db:reset": "bash scripts/db-reset.sh",
-    "dev": "tsx watch --env-file=.env src/server.ts",
-    "start": "tsx --env-file=.env src/server.ts",
-    "worker": "tsx --env-file=.env src/worker.ts",
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "start": "tsx --env-file-if-exists=.env src/server.ts",
+    "worker": "tsx --env-file-if-exists=.env src/worker.ts",
     "mock:whatsapp": "tsx scripts/mock-whatsapp.ts",
     "e2e": "bash scripts/db-reset.sh && tsx --env-file=.env scripts/e2e.ts",
     "typecheck": "tsc --noEmit",
@@ -18,14 +18,17 @@
   "dependencies": {
     "express": "^4.22.3",
     "pg": "^8.23.1",
+    "tsx": "^4.23.15",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/express": "^4.17.25",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
-    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  }
 }

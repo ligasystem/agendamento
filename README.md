@@ -98,3 +98,10 @@ npm run key:create -- api_bot_whatsapp "Bot"    # chave do agente de IA
 ```
 
 A chave aparece uma única vez; o banco guarda só o SHA-256.
+
+## Deploy (Render)
+
+O `render.yaml` cria um serviço web que roda a API e o worker (`RUN_WORKER=true`), com conexão criptografada ao Supabase (`DATABASE_SSL=require`).
+Passo a passo: `second-brain/Runbooks/Deploy no Render.md`.
+
+Em produção (`NODE_ENV=production`) a API não usa valores padrão. Variável ausente ou `SLOT_TOKEN_SECRET` fraco impedem a partida.

@@ -1,0 +1,32 @@
+# Blueprint do Render: um único serviço web roda a API e o worker (RUN_WORKER=true).
+# Passo a passo: second-brain/Runbooks/Deploy no Render.md
+services:
+  - type: web
+    name: ligasystem-api
+    runtime: node
+    region: virginia            # região do Render mais próxima de São Paulo (Supabase sa-east-1)
+    plan: starter               # o plano free hiberna após 15 min: o agente do WhatsApp esperaria ~1 min para acordar
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: RUN_WORKER
+        value: "true"
+      - key: DATABASE_SSL
+        value: require
+      - key: SUPABASE_PROJECT_REF
+        value: kurxfcibitxlwierplta
+      - key: SLOT_TOKEN_TTL_SECONDS
+        value: "900"
+      - key: SLOT_TOKEN_SECRET
+        generateValue: true     # o Render gera um valor aleatório
+      - key: DATABASE_URL
+        sync: false             # preenchido no painel (nunca no git)
+      - key: WORKER_DATABASE_URL
+        sync: false

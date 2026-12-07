@@ -6,11 +6,12 @@
  * Usa o papel ligasystem_worker (BYPASSRLS), pois atravessa tenants. Lock por SKIP LOCKED → pode rodar N réplicas.
  */
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { config } from './config.js';
 import { fmtLocal } from './lib/format.js';
 
-const db = new pg.Pool({ connectionString: config.workerDatabaseUrl, max: 5 });
+const db = new pg.Pool({ connectionString: config.workerDatabaseUrl, ssl: config.dbSsl, max: 3 });
 const MAX_ATTEMPTS = 8;
 
 export function signature(secret: string, body: string, ts = Math.floor(Date.now() / 1000)) {
@@ -104,6 +105,8 @@ async function housekeeping() {
 }
 
 let ticks = 0;
+let timer: NodeJS.Timeout | undefined;
+let stopped = false;
 async function loop() {
   try {
     while ((await dispatchBatch()) === 20);         // drena o backlog
@@ -111,10 +114,22 @@ async function loop() {
     if (ticks % 900 === 0) await housekeeping();
   } catch (e) { console.error('[worker]', e); }
   ticks++;
-  setTimeout(loop, config.workerPollMs);
+  if (!stopped) timer = setTimeout(loop, config.workerPollMs);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+export function startWorker() {
   console.log('LigaSystem worker iniciado (webhooks + lembretes)');
-  loop();
+  void loop();
+}
+
+export async function stopWorker() {
+  stopped = true;
+  clearTimeout(timer);
+  await db.end().catch(() => {});
+}
+
+// Execução direta (npm run worker). pathToFileURL funciona também com caminhos do Windows.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startWorker();
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.once(sig, () => void stopWorker().then(() => process.exit(0)));
 }

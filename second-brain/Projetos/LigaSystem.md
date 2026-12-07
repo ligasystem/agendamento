@@ -11,6 +11,10 @@ supabase_project_ref: kurxfcibitxlwierplta
 supabase_region: sa-east-1
 supabase_org: utnviflgvkonmraraplu
 banco_local: ligasystem
+hospedagem: render
+render_servico: ligasystem-api
+render_regiao: virginia
+api_url: ""
 # -------------------------------------------------------------------------------
 stack: [Node.js 22, TypeScript, Express, PostgreSQL, Supabase]
 revisado_em: 2026-12-07
@@ -25,6 +29,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 |---|---|---|
 | GitHub | `ligasystem/agendamento` | [[GitHub - ligasystem-agendamento]] |
 | Supabase | **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 | [[Supabase - LigaSystem]] |
+| Render | serviço `ligasystem-api` (API + worker) · virginia | [[Render - ligasystem-api]] |
 | Local (dev) | Postgres 16, banco `ligasystem` | `npm run db:reset` |
 
 > [!warning] Não confundir
@@ -46,7 +51,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 ## Pendências
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
-- [ ] Hospedar a API e o worker (Render, Fly.io ou Railway) apontando para o Supabase
+- [ ] Hospedar a API e o worker no Render → [[Deploy no Render]]
 - [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde)
 - [x] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
 - [ ] (Opcional) Renomear o repositório GitHub `ligasystem/agendamento` e atualizar `github_repo` acima e o `git remote`

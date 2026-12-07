@@ -8,6 +8,7 @@ filters:
 formulas:
   github_link: 'if(github_repo, link("https://github.com/" + github_repo, github_repo), "")'
   supabase_link: 'if(supabase_project_ref, link("https://supabase.com/dashboard/project/" + supabase_project_ref, supabase_project_name + " (" + supabase_project_ref + ")"), "")'
+  api_link: 'if(api_url, link(api_url, api_url), "")'
   dias_sem_revisao: 'if(revisado_em, (today() - date(revisado_em)).days, "")'
 
 properties:
@@ -21,6 +22,10 @@ properties:
     displayName: "Região"
   formula.dias_sem_revisao:
     displayName: "Dias sem revisão"
+  formula.api_link:
+    displayName: "API (produção)"
+  note.hospedagem:
+    displayName: Hospedagem
   note.plataforma:
     displayName: Plataforma
   note.projeto:
@@ -36,6 +41,8 @@ views:
       - formula.github_link
       - formula.supabase_link
       - supabase_region
+      - hospedagem
+      - formula.api_link
       - formula.dias_sem_revisao
     sort:
       - property: file.name

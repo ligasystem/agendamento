@@ -6,7 +6,7 @@ pg.types.setTypeParser(1700, (v) => (v === null ? null : Number(v)));
 // date -> string 'YYYY-MM-DD' (evita deslocamento de fuso)
 pg.types.setTypeParser(1082, (v) => v);
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 20 });
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, ssl: config.dbSsl, max: Number(process.env.DB_POOL_MAX ?? 10) });
 export type Db = pg.PoolClient;
 
 const RETRYABLE = new Set(['40P01', '40001']); // deadlock / serialization failure
