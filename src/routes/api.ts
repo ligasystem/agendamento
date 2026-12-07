@@ -13,6 +13,9 @@ import {
 } from '../services/appointments.js';
 import { audit } from '../services/audit.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
+import {
+  createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
+} from '../services/patientAdmin.js';
 
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
@@ -39,7 +42,7 @@ api.get('/catalog', allow(...BOT_AND_STAFF, 'farmacia', 'faturamento'), h(async 
     especialidades: (await db.query(`SELECT id, code AS codigo, name AS nome FROM specialties ORDER BY name`)).rows,
     procedimentos: (await db.query(
       `SELECT p.id, p.code AS codigo, p.name AS nome, p.appointment_type AS tipo, p.default_subtype AS subtipo,
-              s.code AS especialidade, p.duration_minutes AS duracao_minutos, p.bot_bookable AS agendavel_pelo_whatsapp,
+              s.code AS especialidade, p.duration_minutes AS duracao_minutos, p.room_kind AS tipo_sala, p.bot_bookable AS agendavel_pelo_whatsapp,
               p.requires_pharma_validation AS exige_validacao_farmaceutica, pr.title AS preparo
          FROM procedures p LEFT JOIN specialties s ON s.id = p.specialty_id LEFT JOIN preparos pr ON pr.id = p.preparo_id
         WHERE p.active ORDER BY p.appointment_type, p.name`)).rows,
@@ -139,6 +142,28 @@ api.get('/appointments', allow(...STAFF), h(async (req, res) => {
         AND ($4::text IS NULL OR a.status::text = $4)
       ORDER BY a.start_at, r.name`, [q.data, req.ctx.timezone, q.tipo || null, q.status || null])).rows);
   res.json({ data: q.data, agendamentos: rows.map((r: any) => ({ ...r, inicio_local: fmtLocal(r.start_at, req.ctx.timezone) })) });
+}));
+
+// Pacientes (recepção): busca, cadastro e edição
+api.get('/patients', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ busca: z.string().trim().min(2, 'digite ao menos 2 caracteres') }).parse(req.query);
+  res.json({ pacientes: await tx(req, (db) => searchPatients(db, q.busca)) });
+}));
+
+api.get('/patients/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => getPatient(db, id)));
+}));
+
+api.post('/patients', allow('recepcao'), h(async (req, res) => {
+  const b = patientCreateSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => createPatient(db, req.ctx, b)));
+}));
+
+api.patch('/patients/:id', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = patientUpdateSchema.parse(req.body);
+  res.json(await tx(req, (db) => updatePatient(db, req.ctx, id, b)));
 }));
 
 api.get('/appointments/:id', allow(...STAFF, 'api_bot_whatsapp'), h(async (req, res) => {

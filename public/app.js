@@ -47,12 +47,15 @@ function ask(title, html, fields = []) {
 }
 
 // ------------------------------------------------------------------ login
-document.querySelectorAll('.demo-keys button').forEach((b) => b.onclick = () => { $('#apiKey').value = b.dataset.key; });
 $('#loginForm').onsubmit = async (ev) => {
   ev.preventDefault();
   state.key = $('#apiKey').value.trim();
+  $('#loginError').textContent = '';
+  $('#loginBtn').disabled = true;
+  const wake = setTimeout(() => { $('#loginWake').hidden = false; }, 2500);   // Render Free hiberna
   try { await boot(); sessionStorage.setItem('ligasystemKey', state.key); }
-  catch (e) { $('#loginError').textContent = e.message; }
+  catch (e) { $('#loginError').textContent = e.status === 401 ? 'Chave inválida, desativada ou de hospital inativo.' : e.message; }
+  finally { clearTimeout(wake); $('#loginWake').hidden = true; $('#loginBtn').disabled = false; }
 };
 $('#logout').onclick = () => { sessionStorage.removeItem('ligasystemKey'); location.reload(); };
 
@@ -65,6 +68,7 @@ async function boot() {
   $('#tenantName').textContent = state.me.tenant;
   $('#roleBadge').textContent = state.me.papel;
   document.querySelectorAll('[data-role]').forEach((el) => { el.hidden = state.me.papel !== el.dataset.role; });
+  document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   fillNewForm(); loadAgenda();
 }
@@ -73,7 +77,7 @@ async function boot() {
 document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
-  ({ agenda: loadAgenda, estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit, webhooks: loadHooks })[b.dataset.tab]?.();
+  ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -182,21 +186,39 @@ function fillNewForm() {
     $('#nvProto').innerHTML = c.protocolos_terapeuticos.filter((x) => x.procedimento === proc?.codigo)
       .map((x) => `<option value="${x.codigo}">${esc(x.codigo)} — ${esc(x.nome)} (${x.duracao_minutos} min)</option>`).join('');
   };
-  $('#nvTipo').onchange = fillProcs; $('#nvProc').onchange = fillProtos; fillProcs();
+  $('#nvTipo').onchange = () => { fillProcs(); fillEncSalas(); };
+  $('#nvProc').onchange = () => { fillProtos(); fillEncSalas(); };
+  fillProcs(); fillEncSalas();
   $('#nvConv').innerHTML += c.convenios.map((i) => `<option value="${i.id}">${esc(i.nome)}</option>`).join('');
   $('#nvConv').onchange = () => {
     const ins = c.convenios.find((i) => i.id === $('#nvConv').value);
     $('#nvPlano').innerHTML = '<option value="">—</option>' + (ins?.planos ?? []).map((p) => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
   };
-  $('#encSala').innerHTML = (c.salas ?? []).filter((s) => s.tipo === 'consultorio').map((s) => `<option value="${s.id}">${esc(s.nome)}</option>`).join('');
-  $('#encProf').innerHTML = c.profissionais.filter((p) => p.categoria === 'medico').map((p) => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
+  $('#encProf').innerHTML = '<option value="">(nenhum)</option>' +
+    c.profissionais.map((p) => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
+}
+
+/** Encaixe: só as salas do tipo que o procedimento escolhido exige. */
+function fillEncSalas() {
+  const proc = state.catalog.procedimentos.find((p) => p.id === $('#nvProc').value);
+  $('#encSala').innerHTML = (state.catalog.salas ?? []).filter((s) => !proc || s.tipo === proc.tipo_sala)
+    .map((s) => `<option value="${s.id}">${esc(s.nome)}</option>`).join('');
+}
+
+/** "2026-12-10T08:00" no fuso do hospital → instante ISO (UTC), sem depender do fuso do computador. */
+function localToIso(local, tz) {
+  const [d, t] = local.split('T');
+  const [Y, M, D] = d.split('-').map(Number); const [h, m] = t.split(':').map(Number);
+  const guess = Date.UTC(Y, M - 1, D, h, m);
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const shown = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return new Date(guess - (shown - guess)).toISOString();
 }
 
 function patientRef() {
-  const f = new FormData($('#searchForm'));
-  const ref = {};
-  if (f.get('cpf')) ref.cpf = f.get('cpf'); if (f.get('telefone')) ref.telefone = f.get('telefone');
-  return ref;
+  if (!state.patient) throw new Error('Selecione o paciente (busque por nome, CPF ou telefone)');
+  return { id: state.patient.id };
 }
 
 $('#searchForm').onsubmit = run(async (ev) => {
@@ -204,6 +226,7 @@ $('#searchForm').onsubmit = run(async (ev) => {
   const f = new FormData($('#searchForm'));
   const qs = new URLSearchParams();
   for (const [k, v] of f.entries()) if (v && !(k === 'protocolo' && f.get('tipo') !== 'medicacao')) qs.set(k, v);
+  if (state.patient) qs.set('paciente_id', state.patient.id);
   qs.set('limite', '40');
   const data = await api('GET', `/availability?${qs}`);
   $('#searchResult').innerHTML = data.resultados.map((r, i) => {
@@ -228,6 +251,7 @@ $('#searchForm').onsubmit = run(async (ev) => {
 });
 
 const book = run(async (res, slot) => {
+  patientRef();   // falha cedo, antes de abrir o formulário, se não houver paciente
   const fields = [];
   if (res.procedimento.tipo === 'consulta')
     fields.push({ name: 'subtipo', label: 'Tipo de consulta', options: [['', '(padrão do procedimento)'], ['primeira_consulta', 'Primeira consulta'], ['retorno', 'Retorno'], ['parecer', 'Parecer']] });
@@ -249,12 +273,127 @@ $('#encBtn').onclick = run(async () => {
   const proc = $('#nvProc').value;
   const inicio = $('#encInicio').value;
   if (!inicio) throw new Error('Informe o início do encaixe');
-  const off = '-03:00'; // fuso do tenant (demo)
   const out = await api('POST', '/appointments', {
-    procedimento_id: proc, inicio: `${inicio}:00${off}`, sala_id: $('#encSala').value, profissional_id: $('#encProf').value,
+    procedimento_id: proc, inicio: localToIso(inicio, state.tz), sala_id: $('#encSala').value,
+    profissional_id: $('#encProf').value || undefined,
+    protocolo: $('#nvTipo').value === 'medicacao' ? ($('#nvProto').value || undefined) : undefined,
     subtipo: 'encaixe', encaixe_motivo: $('#encMotivo').value, paciente: patientRef(), aceita_particular: $('#nvParticular').checked,
   }, { 'idempotency-key': crypto.randomUUID() });
   toast(`Encaixe registrado: ${out.protocolo}`); showAppointment(out);
+});
+
+// ------------------------------------------------------------------ pacientes
+const isFront = () => ['recepcao', 'admin'].includes(state.me?.papel);
+const fmtDate = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
+const fmtCpf = (c) => (c ? c.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4') : '');
+const fmtPhone = (t) => (t ? t.replace(/^\+55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3') : '');
+
+/** Formulário de cadastro/edição. Fica aberto até salvar com sucesso ou fechar. Devolve o paciente salvo ou null. */
+function patientForm(p = null) {
+  const c = state.catalog;
+  const v = (k) => esc(p?.[k] ?? '');
+  $('#modalBody').innerHTML = `<h2>${p ? 'Editar paciente' : 'Novo paciente'}</h2>
+    <label>Nome completo <input name="nome" required value="${v('nome')}"></label>
+    <div class="row">
+      <label>CPF <input name="cpf" required inputmode="numeric" placeholder="somente números" value="${v('cpf')}"></label>
+      <label>Nascimento <input name="data_nascimento" type="date" required value="${v('data_nascimento')}"></label>
+    </div>
+    <div class="row">
+      <label>WhatsApp (com DDD) <input name="telefone" required inputmode="tel" placeholder="11999990000" value="${esc(fmtPhone(p?.telefone))}"></label>
+      <label>E-mail <input name="email" type="email" value="${v('email')}"></label>
+    </div>
+    <label>Prontuário <input name="prontuario" placeholder="${p ? '' : 'em branco = gerado automaticamente'}" value="${v('prontuario')}"></label>
+    <div class="row">
+      <label>Convênio <select name="convenio_id"><option value="">Particular / sem convênio</option>${
+        c.convenios.filter((i) => i.tipo !== 'particular').map((i) => `<option value="${i.id}" ${p?.convenio_id === i.id ? 'selected' : ''}>${esc(i.nome)}</option>`).join('')}</select></label>
+      <label>Plano <select name="plano_id"></select></label>
+    </div>
+    <div class="row">
+      <label>Carteirinha <input name="carteirinha" value="${v('carteirinha')}"></label>
+      <label>Validade <input name="carteirinha_validade" type="date" value="${v('carteirinha_validade')}"></label>
+    </div>
+    <p class="error" id="pfErr"></p>`;
+  const body = $('#modalBody');
+  const conv = body.querySelector('[name=convenio_id]');
+  const fillPlans = (sel) => {
+    const ins = c.convenios.find((i) => i.id === conv.value);
+    body.querySelector('[name=plano_id]').innerHTML = '<option value="">—</option>' +
+      (ins?.planos ?? []).map((pl) => `<option value="${pl.id}" ${sel === pl.id ? 'selected' : ''}>${esc(pl.nome)}</option>`).join('');
+  };
+  conv.onchange = () => fillPlans(null); fillPlans(p?.plano_id);
+  $('#modalOk').hidden = false;
+
+  return new Promise((resolve) => {
+    const dlg = $('#modal');
+    let saved = null;
+    $('#modalOk').onclick = async (ev) => {
+      ev.preventDefault();
+      const data = Object.fromEntries([...body.querySelectorAll('[name]')].map((el) => [el.name, el.value.trim()]));
+      try {
+        saved = p ? await api('PATCH', `/patients/${p.id}`, data) : await api('POST', '/patients', data);
+        dlg.close('ok');
+      } catch (e) {
+        $('#pfErr').textContent = e.details?.length ? e.details.map((d) => `${d.campo}: ${d.mensagem}`).join(' · ') : e.message;
+      }
+    };
+    dlg.onclose = () => { $('#modalOk').onclick = null; resolve(saved); };
+    dlg.returnValue = '';
+    dlg.showModal();
+  });
+}
+
+const patientCard = (p) => `<b>${esc(p.nome)}</b> · ${esc(p.prontuario)}<div class="sub">CPF ${esc(fmtCpf(p.cpf))} · ${
+  esc(fmtDate(p.data_nascimento))} · ${esc(fmtPhone(p.telefone))}</div><div class="sub">${p.convenio ? esc(p.convenio) +
+  (p.plano ? ' · ' + esc(p.plano) : '') + (p.carteirinha_validade ? ` · carteirinha até ${esc(fmtDate(p.carteirinha_validade))}` : '') : 'Particular'}</div>`;
+
+const loadPatients = run(async (term) => {
+  if (!term || term.length < 2) return;
+  const { pacientes } = await api('GET', `/patients?busca=${encodeURIComponent(term)}`);
+  state.pacList = pacientes;
+  $('#pacList').innerHTML = table([
+    ['Paciente', (p) => patientCard(p)],
+    ['', (p) => `<div class="actions"><button class="sm primary" data-pac-book="${p.id}">Agendar</button>${
+      isFront() ? `<button class="sm" data-pac-edit="${p.id}">Editar</button>` : ''}</div>`],
+  ], pacientes) + (pacientes.length ? '' : `<p class="muted">Ninguém encontrado. ${isFront() ? 'Use "Novo paciente".' : ''}</p>`);
+  document.querySelectorAll('[data-pac-book]').forEach((b) => b.onclick = () => {
+    selectPatient(state.pacList.find((p) => p.id === b.dataset.pacBook));
+    document.querySelector('#tabs [data-tab="novo"]').click();
+  });
+  document.querySelectorAll('[data-pac-edit]').forEach((b) => b.onclick = run(async () => {
+    const saved = await patientForm(state.pacList.find((p) => p.id === b.dataset.pacEdit));
+    if (saved) { toast('Cadastro atualizado'); if (state.patient?.id === saved.id) selectPatient(saved); loadPatients($('#pacBusca').value.trim()); }
+  }));
+});
+$('#pacSearch').onsubmit = (ev) => { ev.preventDefault(); loadPatients($('#pacBusca').value.trim()); };
+$('#pacNovo').onclick = run(async () => {
+  const saved = await patientForm();
+  if (!saved) return;
+  toast(`Paciente cadastrado: ${saved.prontuario}`);
+  $('#pacBusca').value = saved.cpf; loadPatients(saved.cpf);
+});
+
+/** Paciente escolhido para o agendamento: a busca de horários já checa conflito e carteirinha dele. */
+function selectPatient(p) {
+  state.patient = p;
+  $('#nvPacRes').innerHTML = '';
+  $('#nvPacBusca').value = '';
+  $('#nvPacSel').hidden = !p;
+  if (!p) return;
+  $('#nvPacSel').innerHTML = `${patientCard(p)}<button type="button" class="link" id="nvPacTroca">Trocar paciente</button>`;
+  $('#nvPacTroca').onclick = () => { selectPatient(null); $('#nvPacBusca').focus(); };
+}
+
+$('#nvPacBusca').onkeydown = run(async (ev) => {
+  if (ev.key !== 'Enter') return;
+  ev.preventDefault();
+  const term = $('#nvPacBusca').value.trim();
+  if (term.length < 2) return;
+  const { pacientes } = await api('GET', `/patients?busca=${encodeURIComponent(term)}`);
+  $('#nvPacRes').innerHTML = pacientes.map((p, i) => `<button type="button" class="pick" data-i="${i}">${patientCard(p)}</button>`).join('') +
+    (isFront() ? `<button type="button" class="link" id="nvPacNovo">+ Cadastrar novo paciente</button>` : '') +
+    (pacientes.length ? '' : '<p class="muted">Ninguém encontrado.</p>');
+  $('#nvPacRes').querySelectorAll('.pick').forEach((b) => b.onclick = () => selectPatient(pacientes[b.dataset.i]));
+  if ($('#nvPacNovo')) $('#nvPacNovo').onclick = run(async () => { const s = await patientForm(); if (s) selectPatient(s); });
 });
 
 // ------------------------------------------------------------------ estoque / financeiro / fila / auditoria / webhooks

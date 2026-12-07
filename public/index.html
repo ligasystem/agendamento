@@ -15,15 +15,9 @@
       <label>API Key do usuário/estação
         <input id="apiKey" type="password" autocomplete="off" placeholder="ls_xxxxxx_..." required>
       </label>
-      <details class="demo-keys">
-        <summary>Chaves de demonstração (seed)</summary>
-        <button type="button" data-key="ls_recesp01_demoRecepcao2026">Recepção — Hospital Esperança</button>
-        <button type="button" data-key="ls_faresp01_demoFarmacia2026">Farmácia — Hospital Esperança</button>
-        <button type="button" data-key="ls_fatesp01_demoFaturamento2026">Faturamento — Hospital Esperança</button>
-        <button type="button" data-key="ls_admesp01_demoAdmin2026">Administrador — Hospital Esperança</button>
-        <button type="button" data-key="ls_recvid01_demoRecepcaoVida2026">Recepção — Clínica Onco Vida (outro tenant)</button>
-      </details>
-      <button class="primary" type="submit">Entrar</button>
+      <p class="muted small">A chave é criada pelo administrador com <code>npm run key:create</code>.</p>
+      <button class="primary" type="submit" id="loginBtn">Entrar</button>
+      <p id="loginWake" class="muted small" hidden>Acordando o servidor… no plano gratuito a primeira entrada pode levar até 1 minuto.</p>
       <p id="loginError" class="error"></p>
     </form>
   </section>
@@ -33,6 +27,7 @@
       <div class="brand">LigaSystem <span id="tenantName"></span></div>
       <nav id="tabs">
         <button data-tab="agenda" class="active">Agenda</button>
+        <button data-tab="pacientes">Pacientes</button>
         <button data-tab="novo">Novo agendamento</button>
         <button data-tab="estoque">Estoque</button>
         <button data-tab="financeiro">Financeiro</button>
@@ -66,6 +61,16 @@
         <div id="agList"></div>
       </section>
 
+      <!-- PACIENTES -->
+      <section id="tab-pacientes" class="tab" hidden>
+        <form id="pacSearch" class="toolbar">
+          <input id="pacBusca" placeholder="Nome, CPF, telefone ou prontuário" style="min-width:320px">
+          <button type="submit">Buscar</button>
+          <button type="button" id="pacNovo" class="primary" data-front>Novo paciente</button>
+        </form>
+        <div id="pacList"><p class="muted">Busque um paciente ou cadastre um novo.</p></div>
+      </section>
+
       <!-- NOVO AGENDAMENTO -->
       <section id="tab-novo" class="tab" hidden>
         <div class="grid2">
@@ -81,9 +86,12 @@
               <label>Procedimento <select name="procedimento_id" id="nvProc"></select></label>
             </div>
             <label id="nvProtoWrap" hidden>Protocolo terapêutico <select name="protocolo" id="nvProto"></select></label>
-            <div class="row">
-              <label>CPF do paciente <input name="cpf" placeholder="somente números"></label>
-              <label>ou WhatsApp <input name="telefone" placeholder="+5511999990001"></label>
+            <div class="patient-pick">
+              <label>Paciente
+                <input id="nvPacBusca" placeholder="Digite nome, CPF ou telefone e tecle Enter" autocomplete="off">
+              </label>
+              <div id="nvPacRes"></div>
+              <div id="nvPacSel" class="notice info" hidden></div>
             </div>
             <div class="row">
               <label>Convênio <select name="convenio_id" id="nvConv"><option value="">(do cadastro)</option></select></label>
@@ -103,7 +111,7 @@
                 <label>Início <input type="datetime-local" id="encInicio"></label>
                 <label>Sala <select id="encSala"></select></label>
               </div>
-              <label>Profissional <select id="encProf"></select></label>
+              <label>Profissional <select id="encProf"><option value="">(nenhum)</option></select></label>
               <label>Justificativa <input id="encMotivo" placeholder="Ex.: neutropenia febril, reavaliação urgente"></label>
               <button type="button" id="encBtn">Registrar encaixe</button>
             </details>

@@ -16,6 +16,7 @@ const KEYS = {
   faturamento: 'ls_fatesp01_demoFaturamento2026',
   admin: 'ls_admesp01_demoAdmin2026',
   botVida: 'ls_botvid01_demoBotVida2026',
+  recVida: 'ls_recvid01_demoRecepcaoVida2026',
 };
 const MARIA = '+5511999990001', JOAO = '+5511999990002', ANA = '+5511999990003', PEDRO = '+5511999990004';
 
@@ -214,6 +215,27 @@ async function main() {
     'waitlist.slot_available', 'appointment.pharma_validated', 'appointment.rescheduled', 'inventory.low_stock'].every((t) => events.some((e) => e.event_type === t)));
   check(`webhooks entregues e assinados (${events.length} eventos recebidos)`, gotAll && events.every((e) => e.signature_ok),
         [...new Set(events.map((e) => e.event_type))]);
+
+  section('16. Cadastro de pacientes pela recepção');
+  const novo = { nome: 'Clara Recepção Souza', cpf: '935.411.347-80', data_nascimento: '1985-04-02', telefone: '(11) 98888-1234',
+                 convenio_id: '50000000-0000-4000-8000-000000000002', plano_id: '51000000-0000-4000-8000-000000000001' };
+  const pc = await call('recepcao', 'POST', '/api/v1/patients', novo);
+  check('cadastro: CPF e telefone normalizados, prontuário gerado, convênio/plano gravados',
+        pc.status === 201 && pc.body.cpf === '93541134780' && pc.body.telefone === '+5511988881234'
+        && /^PR-\d{6}$/.test(pc.body.prontuario) && pc.body.plano === 'Unimed Nacional', pc.body);
+  check('CPF repetido → 409 PACIENTE_JA_EXISTE', (await call('recepcao', 'POST', '/api/v1/patients', novo)).body?.erro?.codigo === 'PACIENTE_JA_EXISTE');
+  check('CPF inválido → 400', (await call('recepcao', 'POST', '/api/v1/patients', { ...novo, cpf: '11111111111' })).status === 400);
+  check('plano de outro convênio → 422 PLANO_INVALIDO', (await call('recepcao', 'POST', '/api/v1/patients',
+    { ...novo, cpf: '15350946056', plano_id: '51000000-0000-4000-8000-000000000003' })).body?.erro?.codigo === 'PLANO_INVALIDO');
+  const busca = await call('recepcao', 'GET', `/api/v1/patients?busca=${encodeURIComponent('clara rec')}`);
+  check('busca por parte do nome (sem diferenciar maiúsculas)', busca.body?.pacientes?.length === 1, busca.body);
+  check('busca por CPF formatado', (await call('recepcao', 'GET', `/api/v1/patients?busca=${encodeURIComponent('935.411.347-80')}`)).body?.pacientes?.[0]?.id === pc.body.id);
+  const ed = await call('recepcao', 'PATCH', `/api/v1/patients/${pc.body.id}`, { convenio_id: '50000000-0000-4000-8000-000000000003' });
+  check('trocar convênio limpa o plano do convênio anterior', ed.body?.convenio === 'Bradesco Saúde' && ed.body?.plano_id === null, ed.body);
+  const auP = await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${pc.body.id}`);
+  check('cadastro e edição auditados', ['cadastro', 'atualizacao_cadastro'].every((a) => auP.body?.eventos?.some((e: any) => e.acao === a)), auP.body);
+  check('bot do WhatsApp não acessa a lista de pacientes', (await call('bot', 'GET', '/api/v1/patients?busca=clara')).status === 403);
+  check('recepção de outro hospital não enxerga o paciente (RLS) → 404', (await call('recVida', 'GET', `/api/v1/patients/${pc.body.id}`)).status === 404);
 
   console.log(`\n${failed ? '❌' : '✅'} ${passed} verificações OK, ${failed} falha(s)`);
   worker.kill(); receiver.close(); server.close(); await pool.end();

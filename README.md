@@ -87,6 +87,16 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 - **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
 
+## Painel (Web UI)
+
+Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, `faturamento` ou `admin`.
+
+- **Pacientes:** busca por nome, CPF, telefone ou prontuário; cadastro completo (convênio, plano, carteirinha) e edição, ambos auditados.
+- **Novo agendamento:** escolhe o paciente, busca horários já checando cobertura, carteirinha, estoque e preparo, e agenda. Encaixe usa o fuso do hospital.
+- **Agenda do dia**, estoque, financeiro, fila de espera, auditoria e webhooks (admin).
+
+Rotas usadas só pelo painel: `GET /patients?busca=`, `GET /patients/:id`, `POST /patients`, `PATCH /patients/:id`.
+
 ## Cadastrar um hospital real
 
 O cadastro (especialidades, profissionais, salas, equipamentos, leitos, convênios e cobertura,
