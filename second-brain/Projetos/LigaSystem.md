@@ -54,7 +54,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 ## Pendências
 - [x] Login por usuário (e-mail e senha), troca obrigatória da senha provisória, aba Usuários do admin → [[ADR-007 Login por usuário]]
 - [ ] Criar o primeiro admin real com `npm run user:create` e parar de usar chaves para pessoas
-- [ ] Conectar o WhatsApp (provedor) ao agente de IA
+- [x] Integração com o LigaZap pronta na API (rotas `/api/v1/ligazap`, migration 010) → [[ADR-008 Integração com o LigaZap]]
+- [ ] Ligar o conector no painel do LigaZap e cadastrar lá a grade dos profissionais → [[Ligar o LigaZap]]
 - [x] Painel: aba Pacientes (busca, cadastro, edição) e seleção de paciente no agendamento; login sem chaves de demonstração; encaixe no fuso do hospital
 - [x] Desativar os tenants de demonstração `esperanca`/`oncovida` (e seus webhooks) no Supabase
 - [ ] Cadastrar o hospital real com `npm run tenant:import` → [[Cadastrar hospital]] (por ora o ambiente de testes é o fictício `hospital-exemplo`)

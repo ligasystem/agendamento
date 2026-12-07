@@ -12,6 +12,7 @@ import {
   rescheduleSchema, statusSchema, updateAuthorization, cancelAppointment,
 } from '../services/appointments.js';
 import { audit } from '../services/audit.js';
+import { ligazap } from './ligazap.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
@@ -30,6 +31,9 @@ const uuidParam = (req: Request) => z.string().uuid({ message: 'id inválido' })
 
 export const api = Router();
 api.use(authenticate);
+
+// Conector de API do LigaZap (atendimento de WhatsApp): rotas no formato que ele já sabe chamar
+api.use('/ligazap', allow('api_bot_whatsapp'), ligazap);
 
 // =====================================================================================
 // Endpoints do AGENTE DE IA (WhatsApp) — também acessíveis à recepção

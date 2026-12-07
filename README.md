@@ -129,6 +129,12 @@ npm run user:create -- rec@hospital.com.br "Recepção 1" hospital-exemplo recep
 - Senha guardada só como hash scrypt; sessão expira após 2 h sem uso ou 12 h no total; 5 senhas erradas bloqueiam por 15 min.
 - O admin cria, edita o papel, desativa (a pessoa perde o acesso na hora) e redefine senhas. O hospital nunca fica sem admin ativo.
 
+## Integração com o LigaZap (WhatsApp)
+
+O assistente do LigaZap agenda direto no LigaSystem pelo conector de API dele (sem mudar o código do LigaZap):
+rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o JSON das operações:
+[docs/INTEGRACAO-LIGAZAP.md](docs/INTEGRACAO-LIGAZAP.md).
+
 ## Criar API Keys reais
 
 Com a API configurada (`.env`), em **outro** terminal na pasta do projeto:

@@ -9,6 +9,7 @@
     "worker": "tsx --env-file-if-exists=.env src/worker.ts",
     "mock:whatsapp": "tsx scripts/mock-whatsapp.ts",
     "e2e": "bash scripts/db-reset.sh && tsx --env-file=.env scripts/e2e.ts",
+    "ligazap:contract": "tsx --env-file=.env scripts/ligazap-contract.ts",
     "typecheck": "tsc --noEmit",
     "verify:targets": "bash scripts/verify-targets.sh",
     "key:create": "tsx --env-file=.env scripts/create-api-key.ts",

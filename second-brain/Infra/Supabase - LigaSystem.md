@@ -25,6 +25,7 @@ Migrations, na ordem:
 7. `db/migrations/006_fk_indexes.sql`: 33 índices para as FKs compostas (lint 0001 resolvido)
 8. `db/migrations/007_worker_sql.sql`: regras do worker em SQL (`enqueue_reminders`, `webhook_body`, `worker_housekeeping`)
 H. `db/migrations/009_users.sql`: usuários (login por e-mail e senha, hash scrypt) e sessões (token em SHA-256), com RLS e funções `auth_*` SECURITY DEFINER; advisor de segurança limpo após aplicar
+11. `db/migrations/010_ligazap.sql`: `external_ref` em `appointments` e `waitlist` (índices únicos parciais por tenant) para a integração com o LigaZap ser idempotente
 
 Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 
