@@ -24,7 +24,7 @@ Migrations, na ordem:
 6. `db/supabase/005_rename_ligasystem.sql`: renomeia `onco_app`/`onco_worker` (nomes antigos) para `ligasystem_app`/`ligasystem_worker`
 7. `db/migrations/006_fk_indexes.sql`: 33 índices para as FKs compostas (lint 0001 resolvido)
 8. `db/migrations/007_worker_sql.sql`: regras do worker em SQL (`enqueue_reminders`, `webhook_body`, `worker_housekeeping`)
-9. `db/supabase/008_worker_pg_cron.sql`: `pg_cron` + `pg_net`, `webhook_tick()` e três jobs; o `pg_net` fica no schema `extensions` (ajuste `008b`)
+H. `db/migrations/009_users.sql`: usuários (login por e-mail e senha, hash scrypt) e sessões (token em SHA-256), com RLS e funções `auth_*` SECURITY DEFINER; advisor de segurança limpo após aplicar
 
 Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 

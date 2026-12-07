@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "verify:targets": "bash scripts/verify-targets.sh",
     "key:create": "tsx --env-file=.env scripts/create-api-key.ts",
-    "tenant:import": "tsx --env-file=.env scripts/tenant-import.ts"
+    "tenant:import": "tsx --env-file=.env scripts/tenant-import.ts",
+    "user:create": "tsx --env-file=.env scripts/create-user.ts"
   },
   "author": "",
   "license": "ISC",

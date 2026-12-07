@@ -20,7 +20,7 @@ export const idempotency = (opts: { requiredForBot?: boolean } = {}) =>
         return next();
       }
       if (key.length > 200) throw new AppError(400, 'IDEMPOTENCY_KEY_INVALIDA', 'Idempotency-Key muito longa');
-      const { tenantId, apiKeyId } = req.ctx;
+      const { tenantId, actorId } = req.ctx;
       const route = `${req.method} ${req.baseUrl}${req.path}`;
       const hash = crypto.createHash('sha256').update(route + JSON.stringify(req.body ?? {})).digest('hex');
 
@@ -28,7 +28,7 @@ export const idempotency = (opts: { requiredForBot?: boolean } = {}) =>
         const ins = await db.query(
           `INSERT INTO idempotency_keys (tenant_id, key, api_key_id, method, path, request_hash)
            VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING key`,
-          [tenantId, key, apiKeyId, req.method, route, hash]);
+          [tenantId, key, actorId, req.method, route, hash]);
         if (ins.rowCount) return null;
         const { rows } = await db.query(`SELECT * FROM idempotency_keys WHERE key = $1`, [key]);
         return rows[0];

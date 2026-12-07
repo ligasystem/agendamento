@@ -22,6 +22,8 @@ async function api(method, path, body, extraHeaders = {}) {
   if (!r.ok) {
     const e = new Error(json?.erro?.mensagem ?? `HTTP ${r.status}`);
     e.code = json?.erro?.codigo; e.details = json?.erro?.detalhes; e.status = r.status;
+    // Sessão expirou no meio do uso: volta para o login com o aviso
+    if (r.status === 401 && state.me) { endSession('Sua sessão foi encerrada (expirou ou o acesso foi alterado). Entre de novo.'); }
     throw e;
   }
   return json;
@@ -47,25 +49,80 @@ function ask(title, html, fields = []) {
 }
 
 // ------------------------------------------------------------------ login
+// A credencial (token de sessão ou chave) fica só nesta aba do navegador (sessionStorage): fechou a aba, saiu.
+let keyMode = false;
+$('#loginMode').onclick = () => {
+  keyMode = !keyMode;
+  $('#loginUser').hidden = keyMode; $('#loginKey').hidden = !keyMode;
+  $('#loginEmail').required = !keyMode; $('#loginPass').required = !keyMode; $('#apiKey').required = keyMode;
+  $('#loginMode').textContent = keyMode ? 'Entrar com e-mail e senha' : 'Entrar com chave de API';
+};
+
 $('#loginForm').onsubmit = async (ev) => {
   ev.preventDefault();
-  state.key = $('#apiKey').value.trim();
   $('#loginError').textContent = '';
   $('#loginBtn').disabled = true;
   const wake = setTimeout(() => { $('#loginWake').hidden = false; }, 2500);   // Render Free hiberna
-  try { await boot(); sessionStorage.setItem('ligasystemKey', state.key); }
-  catch (e) { $('#loginError').textContent = e.status === 401 ? 'Chave inválida, desativada ou de hospital inativo.' : e.message; }
-  finally { clearTimeout(wake); $('#loginWake').hidden = true; $('#loginBtn').disabled = false; }
+  try {
+    if (keyMode) state.key = $('#apiKey').value.trim();
+    else {
+      const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: $('#loginEmail').value.trim(), senha: $('#loginPass').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.erro?.mensagem ?? `Falha no login (HTTP ${r.status})`);
+      state.key = j.token;
+      $('#loginPass').value = '';
+    }
+    sessionStorage.setItem('ligasystemKey', state.key);
+    await boot();
+  } catch (e) {
+    sessionStorage.removeItem('ligasystemKey'); state.key = null;
+    $('#loginError').textContent = e.status === 401 ? 'Chave inválida, desativada ou de hospital inativo.' : e.message;
+  } finally { clearTimeout(wake); $('#loginWake').hidden = true; $('#loginBtn').disabled = false; }
 };
-$('#logout').onclick = () => { sessionStorage.removeItem('ligasystemKey'); location.reload(); };
+
+function endSession(msg) {
+  sessionStorage.removeItem('ligasystemKey');
+  state.key = null; state.me = null;
+  $('#app').hidden = true; $('#pwScreen').hidden = true; $('#login').hidden = false;
+  $('#loginError').textContent = msg ?? '';
+}
+
+$('#logout').onclick = async () => {
+  if (state.me?.tipo_acesso === 'usuario') await api('POST', '/auth/logout').catch(() => {});
+  sessionStorage.removeItem('ligasystemKey'); location.reload();
+};
+
+// ------------------------------------------------------------------ troca de senha
+function showPasswordScreen(forced) {
+  $('#login').hidden = true; $('#app').hidden = true; $('#pwScreen').hidden = false;
+  $('#pwIntro').textContent = forced ? 'Por segurança, troque a senha provisória antes de continuar.' : 'Escolha uma nova senha.';
+  $('#pwCancel').textContent = forced ? 'Sair' : 'Cancelar';
+  $('#pwError').textContent = ''; $('#pwForm').reset(); $('#pwOld').focus();
+  $('#pwCancel').onclick = () => (forced ? $('#logout').click() : ($('#pwScreen').hidden = true, $('#app').hidden = false));
+}
+$('#changePw').onclick = () => showPasswordScreen(false);
+$('#pwForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  if ($('#pwNew').value !== $('#pwNew2').value) { $('#pwError').textContent = 'As duas senhas novas não são iguais'; return; }
+  try {
+    await api('POST', '/auth/password', { senha_atual: $('#pwOld').value, nova_senha: $('#pwNew').value });
+    $('#pwForm').reset(); $('#pwScreen').hidden = true;
+    toast('Senha alterada');
+    await boot();
+  } catch (e) { $('#pwError').textContent = e.message; }
+};
 
 async function boot() {
   state.me = await api('GET', '/me');
   if (state.me.papel === 'api_bot_whatsapp') throw new Error('Chave do agente de IA não acessa a interface web');
+  if (state.me.troca_senha_obrigatoria) return showPasswordScreen(true);
   state.tz = state.me.fuso_horario;
   state.catalog = await api('GET', '/catalog');
-  $('#login').hidden = true; $('#app').hidden = false;
+  $('#login').hidden = true; $('#pwScreen').hidden = true; $('#app').hidden = false;
   $('#tenantName').textContent = state.me.tenant;
+  $('#userName').textContent = state.me.tipo_acesso === 'usuario' ? state.me.nome : `chave: ${state.me.nome}`;
+  $('#changePw').hidden = state.me.tipo_acesso !== 'usuario';
   $('#roleBadge').textContent = state.me.papel;
   document.querySelectorAll('[data-role]').forEach((el) => { el.hidden = state.me.papel !== el.dataset.role; });
   document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
@@ -77,7 +134,7 @@ async function boot() {
 document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
-  ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit, webhooks: loadHooks })[b.dataset.tab]?.();
+  ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -189,7 +246,7 @@ function fillNewForm() {
   $('#nvTipo').onchange = () => { fillProcs(); fillEncSalas(); };
   $('#nvProc').onchange = () => { fillProtos(); fillEncSalas(); };
   fillProcs(); fillEncSalas();
-  $('#nvConv').innerHTML += c.convenios.map((i) => `<option value="${i.id}">${esc(i.nome)}</option>`).join('');
+  $('#nvConv').innerHTML = '<option value="">(do cadastro)</option>' + c.convenios.map((i) => `<option value="${i.id}">${esc(i.nome)}</option>`).join('');
   $('#nvConv').onchange = () => {
     const ins = c.convenios.find((i) => i.id === $('#nvConv').value);
     $('#nvPlano').innerHTML = '<option value="">—</option>' + (ins?.planos ?? []).map((p) => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
@@ -454,6 +511,69 @@ const loadAudit = run(async () => {
     ['Status', (e) => `${badge(e.status_anterior)} → ${badge(e.status_novo)}`], ['Origem', (e) => badge(e.origem)],
     ['Ator', (e) => esc(e.ator)], ['Motivo', (e) => esc(e.motivo ?? '')],
   ], eventos);
+});
+
+// ------------------------------------------------------------------ usuários (admin)
+const PAPEIS = [['recepcao', 'Recepção'], ['farmacia', 'Farmácia'], ['faturamento', 'Faturamento'], ['admin', 'Administrador']];
+const papelNome = (p) => PAPEIS.find((x) => x[0] === p)?.[1] ?? p;
+
+/** Mostra a senha provisória uma única vez, com botão de copiar. */
+function showTempPassword(u, senha, title) {
+  $('#modalBody').innerHTML = `<h2>${esc(title)}</h2>
+    <p><b>${esc(u.nome)}</b> · ${esc(u.email)} · ${esc(papelNome(u.papel))}</p>
+    <div class="notice warn">Senha provisória (aparece só agora): <code id="tmpPw" class="pw">${esc(senha)}</code>
+      <button type="button" class="sm" id="copyPw">Copiar</button></div>
+    <p class="muted small">Entregue pessoalmente ou por um canal seguro. No primeiro acesso o sistema pede uma senha nova.</p>`;
+  $('#copyPw').onclick = () => navigator.clipboard?.writeText(senha).then(() => toast('Senha copiada'));
+  $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+}
+
+const loadUsers = run(async () => {
+  const { usuarios } = await api('GET', '/users');
+  state.users = usuarios;
+  $('#userList').innerHTML = table([
+    ['Nome', (u) => `<b>${esc(u.nome)}</b><div class="sub">${esc(u.email)}</div>`],
+    ['Papel', (u) => esc(papelNome(u.papel))],
+    ['Situação', (u) => `${badge(u.ativo ? 'ativo' : 'inativo')}${u.bloqueado ? ' ' + badge('bloqueado') : ''}${
+      u.troca_senha_pendente ? '<div class="sub">aguardando primeiro acesso</div>' : ''}`],
+    ['Último acesso', (u) => (u.ultimo_acesso ? new Date(u.ultimo_acesso).toLocaleString('pt-BR', { timeZone: state.tz }) : '<span class="muted">nunca</span>')],
+    ['', (u) => u.email === state.me.email ? '<span class="muted small">você</span>' : `<div class="actions">
+      <button class="sm" data-u-edit="${u.id}">Editar</button>
+      <button class="sm" data-u-toggle="${u.id}">${u.ativo ? 'Desativar' : 'Reativar'}</button>
+      <button class="sm" data-u-reset="${u.id}">Redefinir senha</button></div>`],
+  ], usuarios);
+  const find = (id) => state.users.find((u) => u.id === id);
+  document.querySelectorAll('[data-u-edit]').forEach((b) => b.onclick = run(async () => {
+    const u = find(b.dataset.uEdit);
+    const r = await ask('Editar usuário', `<p class="muted">${esc(u.email)}</p>`, [
+      { name: 'nome', label: 'Nome', value: u.nome, required: true },
+      { name: 'papel', label: 'Papel', options: [[u.papel, papelNome(u.papel)], ...PAPEIS.filter((p) => p[0] !== u.papel)] }]);
+    if (!r) return;
+    await api('PATCH', `/users/${u.id}`, { nome: r.nome, papel: r.papel });
+    toast(r.papel !== u.papel ? 'Papel alterado: vale a partir do próximo login dele' : 'Usuário atualizado'); loadUsers();
+  }));
+  document.querySelectorAll('[data-u-toggle]').forEach((b) => b.onclick = run(async () => {
+    const u = find(b.dataset.uToggle);
+    if (u.ativo && !confirm(`Desativar ${u.nome}? A pessoa perde o acesso na hora.`)) return;
+    await api('PATCH', `/users/${u.id}`, { ativo: !u.ativo });
+    toast(u.ativo ? 'Usuário desativado' : 'Usuário reativado'); loadUsers();
+  }));
+  document.querySelectorAll('[data-u-reset]').forEach((b) => b.onclick = run(async () => {
+    const u = find(b.dataset.uReset);
+    if (!confirm(`Gerar uma senha provisória nova para ${u.nome}? As sessões abertas dele serão encerradas.`)) return;
+    const out = await api('POST', `/users/${u.id}/reset-password`);
+    showTempPassword(out.usuario, out.senha_provisoria, 'Senha redefinida'); loadUsers();
+  }));
+});
+
+$('#userNew').onclick = run(async () => {
+  const r = await ask('Novo usuário', '<p class="muted small">O sistema gera uma senha provisória; no primeiro acesso a pessoa escolhe a dela.</p>', [
+    { name: 'nome', label: 'Nome completo', required: true },
+    { name: 'email', label: 'E-mail (é o login)', type: 'email', required: true },
+    { name: 'papel', label: 'Papel', options: PAPEIS }]);
+  if (!r) return;
+  const out = await api('POST', '/users', r);
+  showTempPassword(out.usuario, out.senha_provisoria, 'Usuário criado'); loadUsers();
 });
 
 const loadHooks = run(async () => {

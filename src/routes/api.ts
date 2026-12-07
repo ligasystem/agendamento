@@ -16,6 +16,10 @@ import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
 } from '../services/patientAdmin.js';
+import {
+  changePassword, changePasswordSchema, createUser, listUsers, logout, resetPassword, updateUser,
+  userCreateSchema, userUpdateSchema,
+} from '../services/users.js';
 
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
@@ -31,8 +35,47 @@ api.use(authenticate);
 // Endpoints do AGENTE DE IA (WhatsApp) — também acessíveis à recepção
 // =====================================================================================
 api.get('/me', h(async (req, res) => {
-  const { tenantId, tenantName, role, actorName, timezone, settings, licenses } = req.ctx;
-  res.json({ tenant_id: tenantId, tenant: tenantName, papel: role, chave: actorName, fuso_horario: timezone, licencas: licenses, politicas: settings });
+  const { tenantId, tenantName, role, actorName, actorType, email, mustChangePassword, timezone, settings, licenses } = req.ctx;
+  res.json({
+    tenant_id: tenantId, tenant: tenantName, papel: role, tipo_acesso: actorType === 'user' ? 'usuario' : 'chave',
+    nome: actorName, chave: actorType === 'api_key' ? actorName : undefined, email,
+    troca_senha_obrigatoria: !!mustChangePassword, fuso_horario: timezone, licencas: licenses, politicas: settings,
+  });
+}));
+
+// ------------------------------------------------------------------ sessão do usuário
+api.post('/auth/logout', h(async (req, res) => {
+  await tx(req, (db) => logout(db, req.ctx));
+  res.json({ ok: true });
+}));
+
+api.post('/auth/password', h(async (req, res) => {
+  const b = changePasswordSchema.parse(req.body);
+  res.json(await tx(req, (db) => changePassword(db, req.ctx, b)));
+}));
+
+// ------------------------------------------------------------------ usuários do hospital (somente admin)
+api.get('/users', allow('admin'), h(async (req, res) => {
+  res.json({ usuarios: await tx(req, (db) => listUsers(db)) });
+}));
+
+api.post('/users', allow('admin'), h(async (req, res) => {
+  const b = userCreateSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => createUser(db, req.ctx, b)));
+}));
+
+api.patch('/users/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = userUpdateSchema.parse(req.body);
+  if (id === req.ctx.actorId && (b.ativo === false || (b.papel && b.papel !== 'admin')))
+    throw new AppError(422, 'AUTO_REBAIXAMENTO', 'Você não pode desativar nem tirar o papel de admin do seu próprio usuário');
+  res.json(await tx(req, (db) => updateUser(db, req.ctx, id, b)));
+}));
+
+api.post('/users/:id/reset-password', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  if (id === req.ctx.actorId) throw new AppError(422, 'USE_TROCA_DE_SENHA', 'Para a sua própria senha, use "Trocar senha"');
+  res.json(await tx(req, (db) => resetPassword(db, req.ctx, id)));
 }));
 
 /** Catálogo para o agente: códigos de procedimentos, especialidades, convênios e protocolos. */

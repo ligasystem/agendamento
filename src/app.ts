@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { api } from './routes/api.js';
 import { errorHandler } from './middleware/errors.js';
 import { pool } from './db.js';
+import { login, loginSchema } from './services/users.js';
 
 export function buildApp() {
   const app = express();
@@ -24,6 +25,12 @@ export function buildApp() {
     } catch {
       res.status(503).json({ status: 'db_indisponivel', ts: new Date().toISOString() });
     }
+  });
+  // Login por e-mail e senha: única rota da API sem credencial.
+  app.post('/api/v1/auth/login', async (req, res, next) => {
+    try {
+      res.json(await login(loginSchema.parse(req.body), req.ip ?? '', req.header('user-agent') ?? ''));
+    } catch (e) { next(e); }
   });
   app.use('/api/v1', api);
   app.get('/docs/openapi.yaml', (_req, res) => res.sendFile(path.resolve(root, 'docs/openapi.yaml')));

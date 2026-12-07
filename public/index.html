@@ -12,13 +12,33 @@
     <form id="loginForm" class="card login-card">
       <h1>LigaSystem</h1>
       <p class="muted">Central de Agendamento Oncológico Integrado</p>
-      <label>API Key do usuário/estação
-        <input id="apiKey" type="password" autocomplete="off" placeholder="ls_xxxxxx_..." required>
-      </label>
-      <p class="muted small">A chave é criada pelo administrador com <code>npm run key:create</code>.</p>
+      <div id="loginUser">
+        <label>E-mail <input id="loginEmail" type="email" autocomplete="username" required></label>
+        <label>Senha <input id="loginPass" type="password" autocomplete="current-password" required></label>
+      </div>
+      <div id="loginKey" hidden>
+        <label>Chave de API <input id="apiKey" type="password" autocomplete="off" placeholder="ls_xxxxxx_..."></label>
+      </div>
       <button class="primary" type="submit" id="loginBtn">Entrar</button>
+      <button type="button" class="link small" id="loginMode">Entrar com chave de API</button>
       <p id="loginWake" class="muted small" hidden>Acordando o servidor… no plano gratuito a primeira entrada pode levar até 1 minuto.</p>
       <p id="loginError" class="error"></p>
+      <p class="muted small">Esqueceu a senha? Peça ao administrador do hospital para redefinir.</p>
+    </form>
+  </section>
+
+  <!-- Troca de senha (obrigatória no primeiro acesso e após redefinição) -->
+  <section id="pwScreen" class="login" hidden>
+    <form id="pwForm" class="card login-card">
+      <h1>Nova senha</h1>
+      <p class="muted" id="pwIntro">Por segurança, troque a senha provisória antes de continuar.</p>
+      <label>Senha atual <input id="pwOld" type="password" autocomplete="current-password" required></label>
+      <label>Nova senha <input id="pwNew" type="password" autocomplete="new-password" required minlength="10"></label>
+      <label>Repita a nova senha <input id="pwNew2" type="password" autocomplete="new-password" required minlength="10"></label>
+      <p class="muted small">Pelo menos 10 caracteres, com letras e números.</p>
+      <button class="primary" type="submit">Salvar e continuar</button>
+      <button type="button" class="link" id="pwCancel">Cancelar</button>
+      <p id="pwError" class="error"></p>
     </form>
   </section>
 
@@ -33,9 +53,11 @@
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="auditoria">Auditoria</button>
+        <button data-tab="usuarios" data-role="admin">Usuários</button>
         <button data-tab="webhooks" data-role="admin">Webhooks</button>
       </nav>
-      <div class="user"><span id="roleBadge" class="badge"></span><button id="logout" class="link">Sair</button></div>
+      <div class="user"><span id="userName" class="muted"></span><span id="roleBadge" class="badge"></span>
+        <button id="changePw" class="link" hidden>Trocar senha</button><button id="logout" class="link">Sair</button></div>
     </header>
 
     <main>
@@ -133,6 +155,13 @@
       </section>
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
       <section id="tab-auditoria" class="tab" hidden><div id="auditList"></div></section>
+      <section id="tab-usuarios" class="tab" hidden>
+        <div class="toolbar">
+          <button id="userNew" class="primary">Novo usuário</button>
+          <span class="muted small">Cada pessoa com o seu login: a auditoria registra quem fez cada ação.</span>
+        </div>
+        <div id="userList"></div>
+      </section>
       <section id="tab-webhooks" class="tab" hidden><div id="hookList"></div></section>
     </main>
   </div>

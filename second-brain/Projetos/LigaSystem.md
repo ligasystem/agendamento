@@ -52,6 +52,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [[ADR-006 Infraestrutura 100% gratuita]]
 
 ## Pendências
+- [x] Login por usuário (e-mail e senha), troca obrigatória da senha provisória, aba Usuários do admin → [[ADR-007 Login por usuário]]
+- [ ] Criar o primeiro admin real com `npm run user:create` e parar de usar chaves para pessoas
+- [ ] Conectar o WhatsApp (provedor) ao agente de IA
 - [x] Painel: aba Pacientes (busca, cadastro, edição) e seleção de paciente no agendamento; login sem chaves de demonstração; encaixe no fuso do hospital
 - [x] Desativar os tenants de demonstração `esperanca`/`oncovida` (e seus webhooks) no Supabase
 - [ ] Cadastrar o hospital real com `npm run tenant:import` → [[Cadastrar hospital]] (por ora o ambiente de testes é o fictício `hospital-exemplo`)

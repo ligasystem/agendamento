@@ -237,6 +237,62 @@ async function main() {
   check('bot do WhatsApp não acessa a lista de pacientes', (await call('bot', 'GET', '/api/v1/patients?busca=clara')).status === 403);
   check('recepção de outro hospital não enxerga o paciente (RLS) → 404', (await call('recVida', 'GET', `/api/v1/patients/${pc.body.id}`)).status === 404);
 
+  section('17. Login por usuário (e-mail e senha), troca de senha e gestão pelo admin');
+  const raw = async (method: string, path: string, body?: unknown, token?: string) => {
+    const r = await fetch(BASE + path, { method, body: body ? JSON.stringify(body) : undefined,
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+    return { status: r.status, body: (await r.json().catch(() => null)) as any };
+  };
+  const nu = await call('admin', 'POST', '/api/v1/users', { nome: 'Rita Recepção', email: 'Rita@Hospital.Test', papel: 'recepcao' });
+  const tmp = nu.body?.senha_provisoria;
+  check('admin cria usuário: e-mail em minúsculas, senha provisória de 12 caracteres', nu.status === 201 && nu.body.usuario.email === 'rita@hospital.test' && tmp?.length === 12, nu.body);
+  check('e-mail repetido → 409 EMAIL_EM_USO', (await call('admin', 'POST', '/api/v1/users', { nome: 'Outra', email: 'rita@hospital.test', papel: 'recepcao' })).body?.erro?.codigo === 'EMAIL_EM_USO');
+  check('recepção não gerencia usuários → 403', (await call('recepcao', 'GET', '/api/v1/users')).status === 403);
+  const bad = await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'errada123' });
+  const ghost = await raw('POST', '/api/v1/auth/login', { email: 'ninguem@hospital.test', senha: 'errada123' });
+  check('senha errada e e-mail inexistente dão a MESMA resposta (não revela quem existe)',
+        bad.status === 401 && ghost.status === 401 && bad.body?.erro?.mensagem === ghost.body?.erro?.mensagem, [bad.body, ghost.body]);
+  const lg = await raw('POST', '/api/v1/auth/login', { email: 'RITA@hospital.test ', senha: tmp });
+  const tok = lg.body?.token;
+  check('login com a senha provisória devolve token de sessão', lg.status === 200 && /^lss_/.test(tok ?? ''), lg.body);
+  const me1 = await raw('GET', '/api/v1/me', undefined, tok);
+  check('/me: usuário com troca de senha obrigatória', me1.body?.tipo_acesso === 'usuario' && me1.body?.troca_senha_obrigatoria === true && me1.body?.nome === 'Rita Recepção', me1.body);
+  check('antes de trocar a senha, as demais rotas são bloqueadas', (await raw('GET', '/api/v1/catalog', undefined, tok)).body?.erro?.codigo === 'TROCA_DE_SENHA_OBRIGATORIA');
+  check('senha fraca recusada', (await raw('POST', '/api/v1/auth/password', { senha_atual: tmp, nova_senha: 'curta1' }, tok)).body?.erro?.codigo === 'SENHA_FRACA');
+  check('senha atual errada recusada', (await raw('POST', '/api/v1/auth/password', { senha_atual: 'x', nova_senha: 'NovaSenha2026' }, tok)).body?.erro?.codigo === 'SENHA_ATUAL_INCORRETA');
+  check('troca de senha ok', (await raw('POST', '/api/v1/auth/password', { senha_atual: tmp, nova_senha: 'NovaSenha2026' }, tok)).status === 200);
+  check('depois da troca, acesso liberado', (await raw('GET', '/api/v1/catalog', undefined, tok)).status === 200);
+  const prR = await raw('POST', '/api/v1/patients', { nome: 'Paciente da Rita', cpf: '15350946056', data_nascimento: '1970-01-01', telefone: '11977770000' }, tok);
+  const auR = await call('admin', 'GET', `/api/v1/audit?entidade_id=${prR.body?.id}`);
+  check('auditoria registra a PESSOA (actor user), não a chave',
+        auR.body?.eventos?.some((e: any) => e.acao === 'cadastro' && /Rita Recepção/.test(e.ator)), auR.body?.eventos);
+  check('senha provisória antiga não entra mais', (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: tmp })).status === 401);
+  const lg2 = await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'NovaSenha2026' });
+  check('logout encerra a sessão', (await raw('POST', '/api/v1/auth/logout', undefined, lg2.body?.token)).status === 200
+        && (await raw('GET', '/api/v1/me', undefined, lg2.body?.token)).body?.erro?.codigo === 'SESSAO_EXPIRADA');
+  await call('admin', 'PATCH', `/api/v1/users/${nu.body.usuario.id}`, { ativo: false });
+  check('usuário desativado perde a sessão na hora e não entra mais',
+        (await raw('GET', '/api/v1/me', undefined, tok)).status === 401
+        && (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'NovaSenha2026' })).status === 401);
+  await call('admin', 'PATCH', `/api/v1/users/${nu.body.usuario.id}`, { ativo: true });
+  for (let i = 0; i < 4; i++) await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'errada' + i });
+  const lock = await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'errada5' });
+  check('5 senhas erradas → bloqueio de 15 min (mesmo com a senha certa)', lock.status === 423
+        && (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'NovaSenha2026' })).status === 423, lock.body);
+  const rs2 = await call('admin', 'POST', `/api/v1/users/${nu.body.usuario.id}/reset-password`);
+  check('admin redefine a senha: desbloqueia e exige troca de novo',
+        (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: rs2.body?.senha_provisoria })).status === 200, rs2.body);
+  const ad = await call('admin', 'POST', '/api/v1/users', { nome: 'Único Admin', email: 'admin@hospital.test', papel: 'admin' });
+  check('não deixa o hospital sem admin ativo', (await call('admin', 'PATCH', `/api/v1/users/${ad.body.usuario.id}`, { papel: 'recepcao' })).body?.erro?.codigo === 'ULTIMO_ADMIN');
+  const cli = await pool.connect();
+  await cli.query('BEGIN');
+  await cli.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const dbu = await cli.query(`SELECT password_hash FROM users WHERE email = 'rita@hospital.test'`);
+  const ses = await cli.query(`SELECT token_hash FROM user_sessions LIMIT 1`);
+  await cli.query('ROLLBACK'); cli.release();
+  check('banco guarda só hashes (scrypt da senha, sha256 do token)',
+        dbu.rows[0]?.password_hash.startsWith('scrypt$') && /^[0-9a-f]{64}$/.test(ses.rows[0]?.token_hash ?? ''), dbu.rows[0]);
+
   console.log(`\n${failed ? '❌' : '✅'} ${passed} verificações OK, ${failed} falha(s)`);
   worker.kill(); receiver.close(); server.close(); await pool.end();
   process.exit(failed ? 1 : 0);

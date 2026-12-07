@@ -114,6 +114,21 @@ npm run key:create -- admin "Administrador" <slug>
   e agendas que saíram do arquivo são desativadas. Tudo roda numa transação só.
 - Usa `WORKER_DATABASE_URL` do `.env`, como o `key:create`.
 
+## Usuários e login
+
+Cada pessoa entra no painel com **e-mail e senha** (a auditoria registra quem fez cada ação).
+O primeiro administrador de cada hospital é criado no terminal; os demais, pelo admin no painel (aba **Usuários**).
+
+```bash
+npm run user:create -- ana@hospital.com.br "Ana Souza" hospital-exemplo            # admin
+npm run user:create -- rec@hospital.com.br "Recepção 1" hospital-exemplo recepcao
+```
+
+- Mostra uma **senha provisória** uma única vez; no primeiro acesso a pessoa escolhe a dela (10+ caracteres, letras e números).
+- Rodar de novo com o mesmo e-mail **redefine** a senha (para o admin que esqueceu a dele).
+- Senha guardada só como hash scrypt; sessão expira após 2 h sem uso ou 12 h no total; 5 senhas erradas bloqueiam por 15 min.
+- O admin cria, edita o papel, desativa (a pessoa perde o acesso na hora) e redefine senhas. O hospital nunca fica sem admin ativo.
+
 ## Criar API Keys reais
 
 Com a API configurada (`.env`), em **outro** terminal na pasta do projeto:
@@ -124,7 +139,7 @@ npm run key:create -- recepcao "Recepção 1"     # papel e nome
 npm run key:create -- api_bot_whatsapp "Bot"    # chave do agente de IA
 ```
 
-A chave aparece uma única vez; o banco guarda só o SHA-256.
+A chave aparece uma única vez; o banco guarda só o SHA-256. Use chaves para **integrações** (agente do WhatsApp); para pessoas, use usuários.
 
 ## Deploy gratuito (GitHub + Supabase + Render)
 
