@@ -1,7 +1,7 @@
 {
   "name": "ligasystem",
   "version": "1.0.0",
-  "description": "Sistema de Agendamento Hospitalar Oncol\u00f3gico multi-tenant com API para agente de IA no WhatsApp",
+  "description": "Sistema de Agendamento Hospitalar Oncológico multi-tenant com API para agente de IA no WhatsApp",
   "scripts": {
     "db:reset": "bash scripts/db-reset.sh",
     "dev": "tsx watch --env-file=.env src/server.ts",
@@ -10,7 +10,8 @@
     "mock:whatsapp": "tsx scripts/mock-whatsapp.ts",
     "e2e": "bash scripts/db-reset.sh && tsx --env-file=.env scripts/e2e.ts",
     "typecheck": "tsc --noEmit",
-    "verify:targets": "bash scripts/verify-targets.sh"
+    "verify:targets": "bash scripts/verify-targets.sh",
+    "key:create": "tsx --env-file=.env scripts/create-api-key.ts"
   },
   "author": "",
   "license": "ISC",

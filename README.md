@@ -86,3 +86,15 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 - **Gestão de segredos:** rotação de chaves e criptografia de PII em repouso (CPF/telefone com `pgcrypto` ou KMS).
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 - **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
+
+## Criar API Keys reais
+
+Com a API configurada (`.env`), em **outro** terminal na pasta do projeto:
+
+```bash
+npm run key:create                              # admin do tenant "esperanca"
+npm run key:create -- recepcao "Recepção 1"     # papel e nome
+npm run key:create -- api_bot_whatsapp "Bot"    # chave do agente de IA
+```
+
+A chave aparece uma única vez; o banco guarda só o SHA-256.
