@@ -22,6 +22,7 @@ Migrations, na ordem:
 4. `db/migrations/003_scheduling_functions.sql`
 5. `db/migrations/004_supabase_hardening.sql`: revoga `anon` e `authenticated` (as tabelas não ficam expostas no PostgREST)
 6. `db/supabase/005_rename_ligasystem.sql`: renomeia `onco_app`/`onco_worker` (nomes antigos) para `ligasystem_app`/`ligasystem_worker`
+7. `db/migrations/006_fk_indexes.sql`: 33 índices para as FKs compostas (lint 0001 resolvido)
 
 Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 
@@ -43,3 +44,8 @@ Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 - Advisor de performance: apenas INFO
   - 35 FKs compostas sem índice de cobertura ([lint 0001](https://supabase.com/docs/guides/database/database-linter?lint=0001_unindexed_foreign_keys))
   - 13 índices ainda não usados, o que é esperado em banco novo ([lint 0005](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index))
+
+## Acesso (2026-12-07)
+- Senhas dos papéis definidas **por hash SCRAM**, então nada aparece em texto puro nos logs. Não troque as senhas pelo SQL Editor, porque o comando fica registrado nos logs.
+- API rodando localmente no Windows contra o Supabase (Session pooler); 1 chave **admin** real criada com `npm run key:create`.
+- O ambiente em nuvem do Claude **não** alcança o Postgres (proxy só HTTPS). Para rodar a API contra o Supabase, use a máquina local ou uma hospedagem.

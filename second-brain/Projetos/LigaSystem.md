@@ -44,10 +44,10 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [[ADR-005 Supabase como banco gerenciado]]
 
 ## Pendências
-- [ ] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
-- [ ] Criar API keys reais por tenant (as de demonstração estão **desativadas** no Supabase)
+- [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
+- [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
 - [ ] Hospedar a API e o worker (Render, Fly.io ou Railway) apontando para o Supabase
 - [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde)
-- [ ] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
+- [x] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
 - [ ] (Opcional) Renomear o repositório GitHub `ligasystem/agendamento` e atualizar `github_repo` acima e o `git remote`
-- [ ] Migration futura: índices para as FKs compostas apontadas pelo advisor de performance do Supabase
+- [x] Migration 006: índices para as FKs compostas (advisor de performance do Supabase)
