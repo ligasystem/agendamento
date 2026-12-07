@@ -1,11 +1,12 @@
-# Blueprint do Render: um único serviço web roda a API e o worker (RUN_WORKER=true).
-# Passo a passo: second-brain/Runbooks/Deploy no Render.md
+# Blueprint do Render (plano GRATUITO): só a API + Web UI.
+# Webhooks e lembretes rodam DENTRO do Supabase (pg_cron + pg_net), então não dependem deste serviço
+# estar acordado. Ver second-brain/Decisões/ADR-006 Infraestrutura 100% gratuita.md
 services:
   - type: web
     name: ligasystem-api
     runtime: node
+    plan: free                  # hiberna sem tráfego; o ping do GitHub Actions (.github/workflows/keepalive.yml) o mantém acordado
     region: virginia            # região do Render mais próxima de São Paulo (Supabase sa-east-1)
-    plan: starter               # o plano free hiberna após 15 min: o agente do WhatsApp esperaria ~1 min para acordar
     branch: main
     autoDeploy: true
     buildCommand: npm ci
@@ -17,9 +18,11 @@ services:
       - key: NODE_ENV
         value: production
       - key: RUN_WORKER
-        value: "true"
+        value: "false"          # o worker é o pg_cron do Supabase (db/supabase/008_worker_pg_cron.sql)
       - key: DATABASE_SSL
         value: require
+      - key: DB_POOL_MAX
+        value: "5"
       - key: SUPABASE_PROJECT_REF
         value: kurxfcibitxlwierplta
       - key: SLOT_TOKEN_TTL_SECONDS
@@ -27,6 +30,5 @@ services:
       - key: SLOT_TOKEN_SECRET
         generateValue: true     # o Render gera um valor aleatório
       - key: DATABASE_URL
-        sync: false             # preenchido no painel (nunca no git)
-      - key: WORKER_DATABASE_URL
-        sync: false
+        sync: false             # preenchido no painel (nunca no git). Só o papel ligasystem_app (com RLS):
+                                # a credencial do worker (BYPASSRLS) NÃO fica na hospedagem.

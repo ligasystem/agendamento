@@ -99,9 +99,15 @@ npm run key:create -- api_bot_whatsapp "Bot"    # chave do agente de IA
 
 A chave aparece uma única vez; o banco guarda só o SHA-256.
 
-## Deploy (Render)
+## Deploy gratuito (GitHub + Supabase + Render)
 
-O `render.yaml` cria um serviço web que roda a API e o worker (`RUN_WORKER=true`), com conexão criptografada ao Supabase (`DATABASE_SSL=require`).
-Passo a passo: `second-brain/Runbooks/Deploy no Render.md`.
+| Peça | Onde |
+|---|---|
+| Banco + worker (webhooks, lembretes) | Supabase Free: `pg_cron` + `pg_net` (`db/supabase/008_worker_pg_cron.sql`) |
+| API + Web UI | Render Free (`render.yaml`, `RUN_WORKER=false`) |
+| Manter a API acordada | GitHub Actions (`.github/workflows/keepalive.yml`, variável `API_URL`) |
+
+Passo a passo: `second-brain/Runbooks/Deploy no Render.md`. Decisão e limites: `second-brain/Decisões/ADR-006 Infraestrutura 100% gratuita.md`.
 
 Em produção (`NODE_ENV=production`) a API não usa valores padrão. Variável ausente ou `SLOT_TOKEN_SECRET` fraco impedem a partida.
+Localmente, `npm run worker` executa as mesmas regras do worker (`db/migrations/007_worker_sql.sql`) contra o Postgres local.

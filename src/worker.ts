@@ -1,5 +1,6 @@
 /**
- * Worker de integração (processo separado da API):
+ * Worker de integração para DESENVOLVIMENTO LOCAL (no Supabase quem faz isso é o pg_cron + pg_net,
+ * ver db/supabase/008_worker_pg_cron.sql). As regras ficam em SQL (db/migrations/007_worker_sql.sql):
  *  1. Despacha o outbox de webhooks para a plataforma de WhatsApp (HMAC-SHA256, retry exponencial)
  *  2. Gera lembretes D-2/D-1 com orientações de preparo (deduplicados por notification_log)
  *  3. Expira chaves de idempotência antigas
@@ -9,8 +10,8 @@ import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { config } from './config.js';
-import { fmtLocal } from './lib/format.js';
 
+if (!config.workerDatabaseUrl) throw new Error('WORKER_DATABASE_URL não definido');
 const db = new pg.Pool({ connectionString: config.workerDatabaseUrl, ssl: config.dbSsl, max: 3 });
 const MAX_ATTEMPTS = 8;
 
@@ -25,13 +26,12 @@ async function dispatchBatch(): Promise<number> {
     `UPDATE webhook_outbox o SET next_attempt_at = now() + interval '60 seconds', attempts = attempts + 1
       WHERE o.id IN (SELECT id FROM webhook_outbox WHERE status = 'pendente' AND next_attempt_at <= now()
                       ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
-      RETURNING o.*, (SELECT url FROM webhook_subscriptions s WHERE s.id = o.subscription_id) AS url,
+      RETURNING o.*, webhook_body(o)::text AS body, (SELECT url FROM webhook_subscriptions s WHERE s.id = o.subscription_id) AS url,
                      (SELECT secret FROM webhook_subscriptions s WHERE s.id = o.subscription_id) AS secret`);
   // Sequencial e em ordem de criação: o paciente recebe "agendado" antes do "preparo"
   rows.sort((a, b) => Number(a.id) - Number(b.id));
   for (const ev of rows) {
-    const body = JSON.stringify({ event_id: ev.event_id, event_type: ev.event_type, tenant_id: ev.tenant_id,
-                                  occurred_at: ev.created_at, data: ev.payload });
+    const body: string = ev.body; // mesmo texto que o pg_net envia no Supabase
     try {
       const r = await fetch(ev.url, {
         method: 'POST', body, signal: AbortSignal.timeout(5000),
@@ -52,56 +52,14 @@ async function dispatchBatch(): Promise<number> {
   return rows.length;
 }
 
-/** Lembretes: para cada janela (ex.: 48h e 24h), envia uma vez se o agendamento existia antes da janela abrir. */
+/** Lembretes D-2/D-1 (regra em SQL: enqueue_reminders) */
 async function enqueueReminders() {
-  const tenants = (await db.query(`SELECT id, timezone, settings FROM tenants WHERE active AND (licenses->>'whatsapp')::boolean`)).rows;
-  for (const t of tenants) {
-    const hours: number[] = [...(t.settings.reminder_hours ?? [48, 24])].sort((a, b) => a - b);
-    for (let i = 0; i < hours.length; i++) {
-      const h = hours[i], lower = i === 0 ? 0 : hours[i - 1];
-      const client = await db.connect();
-      try {
-        await client.query('BEGIN');
-        const { rows } = await client.query(
-          `WITH due AS (
-             SELECT a.id FROM appointments a
-              WHERE a.tenant_id = $1 AND a.status IN ('agendado','confirmado')
-                AND a.start_at > now() + make_interval(hours => $3) AND a.start_at <= now() + make_interval(hours => $2)
-                AND a.created_at < a.start_at - make_interval(hours => $2))
-           INSERT INTO notification_log (tenant_id, appointment_id, kind)
-           SELECT $1, id, 'reminder_' || $2 || 'h' FROM due ON CONFLICT DO NOTHING RETURNING appointment_id`,
-          [t.id, h, lower]);
-        for (const r of rows) {
-          const { rows: [a] } = await client.query(
-            `SELECT a.id, a.protocol, a.status, a.type, a.start_at, p.name, p.phone_whatsapp, pr.name AS proc, rm.name AS room,
-                    prep.whatsapp_text, prof.name AS prof
-               FROM appointments a JOIN patients p ON p.id = a.patient_id JOIN procedures pr ON pr.id = a.procedure_id
-               JOIN rooms rm ON rm.id = a.room_id LEFT JOIN preparos prep ON prep.id = pr.preparo_id
-               LEFT JOIN professionals prof ON prof.id = a.professional_id WHERE a.id = $1`, [r.appointment_id]);
-          await client.query(
-            `INSERT INTO webhook_outbox (tenant_id, subscription_id, event_type, payload)
-             SELECT tenant_id, id, 'appointment.reminder', $2 FROM webhook_subscriptions
-              WHERE tenant_id = $1 AND active AND ('appointment.reminder' = ANY(events) OR '*' = ANY(events))`,
-            [t.id, JSON.stringify({
-              id: a.id, protocolo: a.protocol, status: a.status, tipo: a.type, antecedencia_horas: h,
-              paciente: { nome: a.name, telefone: a.phone_whatsapp }, procedimento: a.proc, profissional: a.prof,
-              inicio: a.start_at, inicio_local: fmtLocal(a.start_at, t.timezone), local: a.room,
-              preparo_texto_whatsapp: a.whatsapp_text, requer_confirmacao: a.status === 'agendado',
-              acao_sugerida: a.status === 'agendado' ? 'Pedir confirmação: PATCH /api/v1/appointments/{id}/confirm' : undefined,
-            })]);
-        }
-        await client.query('COMMIT');
-        if (rows.length) console.log(`[lembretes] tenant ${t.id}: ${rows.length} lembrete(s) de ${h}h`);
-      } catch (e) {
-        await client.query('ROLLBACK');
-        console.error('[lembretes]', e);
-      } finally { client.release(); }
-    }
-  }
+  const { rows: [r] } = await db.query('SELECT enqueue_reminders() AS n');
+  if (r.n) console.log(`[lembretes] ${r.n} lembrete(s) enfileirado(s)`);
 }
 
 async function housekeeping() {
-  await db.query(`DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'`);
+  await db.query('SELECT worker_housekeeping()');
 }
 
 let ticks = 0;

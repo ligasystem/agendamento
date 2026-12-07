@@ -23,6 +23,8 @@ Migrations, na ordem:
 5. `db/migrations/004_supabase_hardening.sql`: revoga `anon` e `authenticated` (as tabelas não ficam expostas no PostgREST)
 6. `db/supabase/005_rename_ligasystem.sql`: renomeia `onco_app`/`onco_worker` (nomes antigos) para `ligasystem_app`/`ligasystem_worker`
 7. `db/migrations/006_fk_indexes.sql`: 33 índices para as FKs compostas (lint 0001 resolvido)
+8. `db/migrations/007_worker_sql.sql`: regras do worker em SQL (`enqueue_reminders`, `webhook_body`, `worker_housekeeping`)
+9. `db/supabase/008_worker_pg_cron.sql`: `pg_cron` + `pg_net`, `webhook_tick()` e três jobs; o `pg_net` fica no schema `extensions` (ajuste `008b`)
 
 Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 
@@ -49,3 +51,14 @@ Por fim, o seed de demonstração, com as API keys demo **desativadas**.
 - Senhas dos papéis definidas **por hash SCRAM**, então nada aparece em texto puro nos logs. Não troque as senhas pelo SQL Editor, porque o comando fica registrado nos logs.
 - API rodando localmente no Windows contra o Supabase (Session pooler); 1 chave **admin** real criada com `npm run key:create`.
 - O ambiente em nuvem do Claude **não** alcança o Postgres (proxy só HTTPS). Para rodar a API contra o Supabase, use a máquina local ou uma hospedagem.
+
+## Worker no banco (pg_cron + pg_net)
+| Job | Agenda | O que faz |
+|---|---|---|
+| `ligasystem-webhooks` | a cada 10 s | `webhook_tick()`: coleta respostas e envia até 50 webhooks (HMAC, backoff, ordem por agendamento) |
+| `ligasystem-lembretes` | a cada 1 min | `enqueue_reminders()`: lembretes de 48h e 24h (deduplicados) |
+| `ligasystem-limpeza` | de hora em hora | `worker_housekeeping()` e apaga histórico do cron com mais de 2 dias |
+
+- Para acompanhar, abra **Integrations → Cron** (histórico) e rode `SELECT * FROM net._http_response ORDER BY created DESC` (respostas dos últimos 6 h).
+- Para pausar os envios: `SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'ligasystem-webhooks'), active := false);`
+- Testado em 2026-12-07 com httpbin: os 2 eventos foram entregues em ordem, o corpo recebido é igual ao assinado, a assinatura é válida e os acentos e emojis chegam corretos.

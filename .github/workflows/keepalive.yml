@@ -1,0 +1,24 @@
+# Mantém a API do plano gratuito do Render acordada e gera a atividade diária que evita a pausa
+# do projeto gratuito no Supabase (/health faz uma consulta ao banco).
+# Gratuito em repositório PÚBLICO. Em repositório privado consome minutos do GitHub Actions.
+# Configure a URL em: Settings → Secrets and variables → Actions → Variables → API_URL
+name: Manter API acordada
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: GET /health
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "API_URL não definida (Settings → Secrets and variables → Actions → Variables). Nada a fazer."
+            exit 0
+          fi
+          curl -fsS --retry 4 --retry-delay 20 --retry-all-errors --max-time 90 "${API_URL%/}/health"

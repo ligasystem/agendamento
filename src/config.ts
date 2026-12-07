@@ -30,7 +30,9 @@ export const config = {
   isProd,
   port: Number(process.env.PORT ?? 3000),
   databaseUrl: req('DATABASE_URL', 'postgres://ligasystem_app:ligasystem_app@localhost:5432/ligasystem'),
-  workerDatabaseUrl: req('WORKER_DATABASE_URL', 'postgres://ligasystem_worker:ligasystem_worker@localhost:5432/ligasystem'),
+  /** Papel com BYPASSRLS: só o worker Node e o `key:create` usam. Opcional na API em produção (menor privilégio). */
+  workerDatabaseUrl: process.env.WORKER_DATABASE_URL
+    ?? (isProd ? '' : 'postgres://ligasystem_worker:ligasystem_worker@localhost:5432/ligasystem'),
   dbSsl: pgSsl(),
   slotTokenSecret: req('SLOT_TOKEN_SECRET', 'dev-only-change-me-0123456789abcdef'),
   slotTokenTtlSeconds: Number(process.env.SLOT_TOKEN_TTL_SECONDS ?? 900),
@@ -38,6 +40,10 @@ export const config = {
   /** true → o worker (webhooks + lembretes) roda dentro do processo da API: um único serviço na hospedagem. */
   runWorkerInProcess: process.env.RUN_WORKER === 'true',
 };
+
+if (config.runWorkerInProcess && !config.workerDatabaseUrl) {
+  throw new Error('RUN_WORKER=true exige WORKER_DATABASE_URL');
+}
 
 if (isProd && (config.slotTokenSecret.length < 32 || config.slotTokenSecret.startsWith('dev-only'))) {
   throw new Error('SLOT_TOKEN_SECRET de produção deve ter >= 32 caracteres aleatórios');

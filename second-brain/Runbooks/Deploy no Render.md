@@ -3,32 +3,34 @@ tipo: runbook
 projeto: "[[LigaSystem]]"
 tags: [runbook, deploy, render]
 ---
-# Deploy no Render
+# Deploy no Render (gratuito)
 
-Coloca o [[LigaSystem]] online em [[Render - ligasystem-api]], usando o banco [[Supabase - LigaSystem]].
+Coloca o [[LigaSystem]] online em [[Render - ligasystem-api]], usando o banco [[Supabase - LigaSystem]], sem custo ([[ADR-006 Infraestrutura 100% gratuita]]).
 
 ## Antes
 1. `npm run verify:targets` deve terminar com ✅ (confere GitHub, Supabase e `render.yaml`).
-2. Tenha à mão as duas URLs do `.env` local (`DATABASE_URL` e `WORKER_DATABASE_URL`), as mesmas que já funcionam no seu computador.
+2. Tenha à mão a linha `DATABASE_URL` do `.env` local (a que já funciona no seu computador).
 
 ## Criar o serviço (uma vez)
-1. Acesse https://dashboard.render.com e entre com a conta do GitHub.
-2. **New → Blueprint**, autorize o acesso ao repositório `ligasystem/agendamento` e selecione-o.
-3. O Render lê o `render.yaml` e mostra o serviço `ligasystem-api`. Ele pede os valores marcados como secretos:
-   - `DATABASE_URL`: cole a linha do `.env` (só o que vem depois do `=`)
-   - `WORKER_DATABASE_URL`: idem
+1. Acesse https://dashboard.render.com e entre com a conta do GitHub. Não é preciso cartão para o plano gratuito.
+2. **New → Blueprint**, autorize o repositório `ligasystem/agendamento` e selecione-o.
+3. O Render mostra o serviço `ligasystem-api` (plano **Free**) e pede um valor secreto:
+   - `DATABASE_URL`: cole o que vem depois do `=` na linha do `.env`
 4. **Apply**. O primeiro build leva ~2–4 min.
-5. Copie a URL pública (ex.: `https://ligasystem-api.onrender.com`) para `api_url` no frontmatter de [[LigaSystem]].
+5. Copie a URL pública (ex.: `https://ligasystem-api.onrender.com`):
+   - em `api_url` no frontmatter de [[LigaSystem]];
+   - no GitHub: **Settings → Secrets and variables → Actions → Variables → New repository variable**, nome `API_URL`.
+6. No GitHub, **Actions → Manter API acordada → Run workflow** para testar o ping.
 
 ## Conferir
-- Abra `https://<url>/health` → `{"status":"ok",...}`.
-- Abra `https://<url>/` e entre com sua API Key de admin.
-- Em **Logs**: `LigaSystem worker iniciado (webhooks + lembretes)`.
+- `https://<url>/health` → `{"status":"ok",...}`.
+- `https://<url>/` → login com sua API Key de admin.
+- Supabase → **Integrations → Cron**: jobs `ligasystem-webhooks`, `ligasystem-lembretes` e `ligasystem-limpeza` ativos.
 
 ## Depois
 - Cada `git push` na `main` faz deploy automático.
-- Trocar senha do banco: atualize no Supabase (por hash, ver [[Supabase - LigaSystem]]) **e** nas duas variáveis no Render (Environment) → o serviço reinicia sozinho.
-- Registre o deploy no diário do dia.
+- Trocar a senha do `ligasystem_app`: por hash no Supabase (ver [[Supabase - LigaSystem]]) **e** em `DATABASE_URL` no Render (Environment).
+- **Não** rode `npm run worker` apontando para o Supabase: lá o worker já é o `pg_cron`.
 
 > [!warning] Conexões no Supabase
-> O Session pooler limita conexões simultâneas. A API em produção usa até 10 + 3 (worker). Se a API local também estiver ligada apontando para o Supabase, as duas somam. Se aparecer erro `max clients reached`, desligue a local ou reduza `DB_POOL_MAX`.
+> O Session pooler limita conexões simultâneas. A API no Render usa até 5. Se a API local também estiver ligada no Supabase, as duas somam. Com erro `max clients reached`, desligue a local.

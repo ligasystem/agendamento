@@ -14,6 +14,8 @@ banco_local: ligasystem
 hospedagem: render
 render_servico: ligasystem-api
 render_regiao: virginia
+render_plano: free
+custo_mensal: 0
 api_url: ""
 # -------------------------------------------------------------------------------
 stack: [Node.js 22, TypeScript, Express, PostgreSQL, Supabase]
@@ -28,8 +30,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 | Plataforma | Alvo | Nota |
 |---|---|---|
 | GitHub | `ligasystem/agendamento` | [[GitHub - ligasystem-agendamento]] |
-| Supabase | **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 | [[Supabase - LigaSystem]] |
-| Render | serviço `ligasystem-api` (API + worker) · virginia | [[Render - ligasystem-api]] |
+| Supabase | **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 · banco + worker (pg_cron) | [[Supabase - LigaSystem]] |
+| Render | serviço `ligasystem-api` (API, plano Free) · virginia | [[Render - ligasystem-api]] |
 | Local (dev) | Postgres 16, banco `ligasystem` | `npm run db:reset` |
 
 > [!warning] Não confundir
@@ -47,12 +49,13 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [[ADR-003 Slot token assinado para o agente de IA]]
 - [[ADR-004 Outbox transacional para webhooks]]
 - [[ADR-005 Supabase como banco gerenciado]]
+- [[ADR-006 Infraestrutura 100% gratuita]]
 
 ## Pendências
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
 - [ ] Hospedar a API e o worker no Render → [[Deploy no Render]]
-- [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde)
+- [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde). Atenção: o ping gratuito depende do repositório público ([[ADR-006 Infraestrutura 100% gratuita]])
 - [x] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
 - [ ] (Opcional) Renomear o repositório GitHub `ligasystem/agendamento` e atualizar `github_repo` acima e o `git remote`
 - [x] Migration 006: índices para as FKs compostas (advisor de performance do Supabase)
