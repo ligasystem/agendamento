@@ -55,7 +55,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
 - [x] Hospedar a API no Render Free (worker roda no Supabase) → [[Deploy no Render]] — no ar em https://ligasystem-api.onrender.com
-- [ ] Criar a variável `API_URL` no GitHub (Settings → Secrets and variables → Actions → Variables) e rodar o workflow "Manter API acordada"
+- [x] Criar a variável `API_URL` no GitHub (Settings → Secrets and variables → Actions → Variables) e rodar o workflow "Manter API acordada"
 - [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde). Atenção: o ping gratuito depende do repositório público ([[ADR-006 Infraestrutura 100% gratuita]])
 - [x] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
 - [ ] (Opcional) Renomear o repositório GitHub `ligasystem/agendamento` e atualizar `github_repo` acima e o `git remote`
