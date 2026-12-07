@@ -1,3 +1,7 @@
 node_modules/
 .env
 dist/
+
+# Cadastros reais de hospitais (só o modelo vai para o Git)
+cadastro/*
+!cadastro/exemplo.yaml

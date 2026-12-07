@@ -1,0 +1,226 @@
+# =====================================================================
+# LigaSystem — MODELO de cadastro de hospital (dados FICTÍCIOS)
+#
+# Como usar:
+#   1. Copie este arquivo:   copy cadastro\exemplo.yaml cadastro\meu-hospital.yaml
+#   2. Troque pelos dados reais (o arquivo copiado NÃO vai para o GitHub).
+#   3. Teste sem gravar:     npm run tenant:import -- cadastro/meu-hospital.yaml --simular
+#   4. Grave:                npm run tenant:import -- cadastro/meu-hospital.yaml
+#   5. Crie a chave admin:   npm run key:create -- admin "Administrador" <slug>
+#
+# Pode rodar de novo sempre que mudar algo: os itens são atualizados pelo código/nome.
+# Nada é apagado. Agendas removidas do arquivo são desativadas.
+#
+# Regras do formato (YAML):
+#   - A indentação (espaços no começo da linha) importa. Use espaços, nunca TAB.
+#   - Texto com ":" ou "#" deve ir entre aspas.
+#   - Linhas começando com "#" são comentários.
+#   - Campos marcados (opcional) podem ser apagados.
+# =====================================================================
+
+hospital:
+  slug: hospital-exemplo          # identificador curto e fixo: minúsculas, números e hífen
+  nome: Hospital Exemplo de Oncologia
+  cnpj: "00000000000000"          # (opcional) 14 dígitos, entre aspas
+  fuso: America/Sao_Paulo         # ex.: America/Manaus, America/Recife, America/Cuiaba
+  regras:                         # (opcional) só o que quiser mudar do padrão
+    antecedencia_minima_bot_horas: 2       # o WhatsApp só agenda com X horas de antecedência
+    cancelamento_minimo_bot_horas: 12      # o WhatsApp só cancela até X horas antes
+    bot_pode_cadastrar_paciente: true
+    bloquear_com_pendencia_financeira: true
+    politica_estoque: block                # block = bloqueia sem estoque | alert = só avisa
+    lembretes_horas: [48, 24]              # lembretes por WhatsApp X horas antes
+
+# ---------------------------------------------------------------------
+# Especialidades: "codigo" é usado para ligar com profissionais, procedimentos e agendas.
+especialidades:
+  - { codigo: ONC_CLIN, nome: Oncologia Clínica }
+  - { codigo: MASTO,    nome: Mastologia }
+  - { codigo: RADIO,    nome: Radiologia }
+  - { codigo: CIR_ONC,  nome: Cirurgia Oncológica }
+
+# ---------------------------------------------------------------------
+# Profissionais. tipo: medico | enfermeiro | farmaceutico | nutricionista | psicologo | anestesista
+profissionais:
+  - { nome: Dra. Exemplo Silva,  tipo: medico, conselho: CRM-SP 000001, especialidade: ONC_CLIN }
+  - { nome: Dr. Exemplo Santos,  tipo: medico, conselho: CRM-SP 000002, especialidade: MASTO }
+  - { nome: Dr. Exemplo Cirurgião, tipo: medico, conselho: CRM-SP 000003, especialidade: CIR_ONC }
+
+# ---------------------------------------------------------------------
+# Salas. tipo: consultorio | sala_exame | sala_cirurgica | infusao | rpa | laboratorio
+# Salas de exame têm equipamentos. "modalidade" liga o equipamento aos procedimentos de exame
+# (ex.: pet_ct, tomografia, ressonancia, ultrassom, mamografia, laboratorio).
+# Central de infusão: liste os códigos das poltronas e dos leitos.
+salas:
+  - { nome: Consultório 1, tipo: consultorio, andar: 1º }
+  - { nome: Consultório 2, tipo: consultorio, andar: 1º }
+  - nome: Sala Tomografia
+    tipo: sala_exame
+    andar: Térreo
+    equipamentos:
+      - { nome: Tomógrafo 64 canais, modalidade: tomografia }
+  - nome: Sala Mamografia
+    tipo: sala_exame
+    andar: Térreo
+    equipamentos:
+      - { nome: Mamógrafo digital, modalidade: mamografia }
+  - { nome: Sala Cirúrgica 1, tipo: sala_cirurgica, andar: 3º }
+  - { nome: RPA, tipo: rpa, andar: 3º }
+  - nome: Central de Infusão
+    tipo: infusao
+    andar: 2º
+    poltronas: [P01, P02, P03, P04]
+    leitos_infusao: [L01]
+
+# ---------------------------------------------------------------------
+# Leitos de internação (usados no pós-operatório). tipo: enfermaria | apartamento | uti
+leitos:
+  - { codigo: ENF-101, tipo: enfermaria, unidade: Internação }
+  - { codigo: UTI-01,  tipo: uti,        unidade: UTI Adulto }
+
+# ---------------------------------------------------------------------
+# Preparos: orientação ao paciente. "whatsapp" é o texto curto enviado pelo bot.
+# Use | para texto em várias linhas. *negrito* funciona no WhatsApp.
+preparos:
+  - codigo: PREP_TC
+    titulo: Tomografia com contraste
+    jejum_horas: 4
+    suspender_medicacoes: "Metformina: suspender no dia e por 48h após"
+    contraste: true
+    acompanhante: false
+    instrucoes: Jejum de 4 horas. Trazer creatinina recente. Informar alergia a contraste.
+    whatsapp: |
+      🩻 *Preparo Tomografia com contraste*
+      • Jejum de *4h*
+      • Traga *creatinina* recente
+      • Avise se tiver *alergia a iodo/contraste*
+  - codigo: PREP_QT
+    titulo: Sessão de quimioterapia
+    acompanhante: true
+    instrucoes: Refeição leve antes. Trazer exames recentes. Roupa confortável.
+    whatsapp: |
+      💉 *Sua sessão de infusão*
+      • Faça uma *refeição leve* antes
+      • Traga seus *exames de sangue*
+      • Venha com *acompanhante*
+
+# ---------------------------------------------------------------------
+# Procedimentos (catálogo do que pode ser agendado). "codigo": use o TUSS do hospital.
+#   tipo:      consulta | exame | cirurgia | medicacao
+#   subtipo:   primeira_consulta | retorno | parecer | encaixe | exame | cirurgia | infusao
+#   tipo_sala: o tipo de sala onde acontece (igual aos tipos de sala acima)
+#   modalidade: obrigatório para exame; igual à de um equipamento
+#   duracao_min / intervalo_min: duração e tempo de limpeza/preparo da sala depois
+#   bot_pode_agendar: false = só a recepção agenda (ex.: cirurgias, biópsias)
+#   validacao_farmaceutica: true para quimio/imunoterapia
+#   rpa_min, leito_pos_op, dias_pos_op: só cirurgias
+procedimentos:
+  - { codigo: "10101012-ONC1", nome: Primeira consulta - Oncologia Clínica, tipo: consulta, subtipo: primeira_consulta,
+      especialidade: ONC_CLIN, duracao_min: 40, tipo_sala: consultorio, preco_particular: 600 }
+  - { codigo: "10101012-ONCR", nome: Retorno - Oncologia Clínica, tipo: consulta, subtipo: retorno,
+      especialidade: ONC_CLIN, duracao_min: 20, tipo_sala: consultorio, preco_particular: 0 }
+  - { codigo: "10101012-MAS1", nome: Consulta - Mastologia, tipo: consulta, subtipo: primeira_consulta,
+      especialidade: MASTO, duracao_min: 30, tipo_sala: consultorio, preco_particular: 450 }
+  - { codigo: "41001095-TC", nome: TC de tórax com contraste, tipo: exame, subtipo: exame, modalidade: tomografia,
+      especialidade: RADIO, duracao_min: 30, tipo_sala: sala_exame, preparo: PREP_TC, preco_particular: 900 }
+  - { codigo: "40808041-MAMO", nome: Mamografia digital bilateral, tipo: exame, subtipo: exame, modalidade: mamografia,
+      especialidade: RADIO, duracao_min: 20, tipo_sala: sala_exame, preco_particular: 250 }
+  - { codigo: "30602238-MAST", nome: Mastectomia, tipo: cirurgia, subtipo: cirurgia, especialidade: CIR_ONC,
+      duracao_min: 180, intervalo_min: 30, tipo_sala: sala_cirurgica, bot_pode_agendar: false,
+      rpa_min: 90, leito_pos_op: enfermaria, dias_pos_op: 2, preco_particular: 25000 }
+  - { codigo: "20104219-QT", nome: Sessão de quimioterapia, tipo: medicacao, subtipo: infusao, especialidade: ONC_CLIN,
+      duracao_min: 30, intervalo_min: 15, tipo_sala: infusao, preparo: PREP_QT, validacao_farmaceutica: true,
+      preco_particular: 900 }
+
+# ---------------------------------------------------------------------
+# (opcional) Protocolos de infusão: a duração da sessão = pré-medicação + infusão + observação.
+# exige_leito: true para protocolos longos (usa leito de infusão em vez de poltrona).
+protocolos:
+  - { codigo: FOLFOX6, nome: mFOLFOX6, procedimento: "20104219-QT", pre_medicacao_min: 30, infusao_min: 150, observacao_min: 30 }
+  - { codigo: AC,      nome: AC (doxorrubicina + ciclofosfamida), procedimento: "20104219-QT", pre_medicacao_min: 30, infusao_min: 90, observacao_min: 15 }
+
+# ---------------------------------------------------------------------
+# Convênios, planos e cobertura.
+# Sem regra de cobertura, o convênio NÃO cobre o procedimento (a recepção pode agendar como particular).
+# As regras valem em ordem: comece com "todos" e depois liste as exceções.
+# "plano" vazio = vale para todos os planos do convênio.
+convenios:
+  - { nome: Particular, tipo: particular }
+  - nome: Convênio Exemplo
+    ans: "000000"
+    planos: [Exemplo Nacional, Exemplo Regional]
+    cobertura:
+      - procedimentos: todos
+        coberto: true
+        coparticipacao: 0
+      - procedimentos: ["30602238-MAST", "20104219-QT"]
+        exige_autorizacao: true
+        prazo_autorizacao_dias: 5
+      - procedimentos: ["41001095-TC"]
+        plano: Exemplo Regional
+        coberto: false
+  - { nome: SUS, tipo: sus }
+
+# ---------------------------------------------------------------------
+# Agendas (grade de horários). Uma agenda vira uma linha por dia da semana.
+#   dias: seg ter qua qui sex sab dom
+#   intervalo_min: de quantos em quantos minutos os horários começam
+#   procedimentos: (opcional) quais procedimentos cabem; vazio = todos do tipo
+#   profissional / equipamento: (opcional) quando a agenda é de alguém ou de um aparelho
+#   bot: false = o WhatsApp não oferece estes horários
+agendas:
+  - nome: Oncologia - Dra. Exemplo
+    tipo: consulta
+    profissional: Dra. Exemplo Silva
+    especialidade: ONC_CLIN
+    sala: Consultório 1
+    procedimentos: ["10101012-ONC1", "10101012-ONCR"]
+    dias: [seg, ter, qua, qui, sex]
+    inicio: "08:00"
+    fim: "12:00"
+    intervalo_min: 20
+  - nome: Mastologia - Dr. Exemplo
+    tipo: consulta
+    profissional: Dr. Exemplo Santos
+    especialidade: MASTO
+    sala: Consultório 2
+    procedimentos: ["10101012-MAS1"]
+    dias: [ter, qui]
+    inicio: "13:00"
+    fim: "17:00"
+    intervalo_min: 30
+  - nome: Tomografia
+    tipo: exame
+    sala: Sala Tomografia
+    equipamento: Tomógrafo 64 canais
+    procedimentos: ["41001095-TC"]
+    dias: [seg, ter, qua, qui, sex]
+    inicio: "07:00"
+    fim: "19:00"
+    intervalo_min: 30
+  - nome: Mamografia
+    tipo: exame
+    sala: Sala Mamografia
+    equipamento: Mamógrafo digital
+    procedimentos: ["40808041-MAMO"]
+    dias: [seg, qua, sex]
+    inicio: "08:00"
+    fim: "12:00"
+    intervalo_min: 20
+  - nome: Centro Cirúrgico - Dr. Exemplo
+    tipo: cirurgia
+    profissional: Dr. Exemplo Cirurgião
+    especialidade: CIR_ONC
+    sala: Sala Cirúrgica 1
+    dias: [seg, qua]
+    inicio: "07:00"
+    fim: "19:00"
+    intervalo_min: 60
+    bot: false
+  - nome: Central de Infusão
+    tipo: medicacao
+    sala: Central de Infusão
+    dias: [seg, ter, qua, qui, sex]
+    inicio: "07:00"
+    fim: "18:00"
+    intervalo_min: 30

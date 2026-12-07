@@ -11,7 +11,8 @@
     "e2e": "bash scripts/db-reset.sh && tsx --env-file=.env scripts/e2e.ts",
     "typecheck": "tsc --noEmit",
     "verify:targets": "bash scripts/verify-targets.sh",
-    "key:create": "tsx --env-file=.env scripts/create-api-key.ts"
+    "key:create": "tsx --env-file=.env scripts/create-api-key.ts",
+    "tenant:import": "tsx --env-file=.env scripts/tenant-import.ts"
   },
   "author": "",
   "license": "ISC",
@@ -19,6 +20,7 @@
     "express": "^4.22.3",
     "pg": "^8.23.1",
     "tsx": "^4.23.15",
+    "yaml": "^2.9.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {

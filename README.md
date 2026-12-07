@@ -87,6 +87,23 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 - **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
 
+## Cadastrar um hospital real
+
+O cadastro (especialidades, profissionais, salas, equipamentos, leitos, convênios e cobertura,
+preparos, procedimentos, protocolos de infusão e grade de agendas) fica num arquivo YAML.
+
+```bash
+copy cadastro\exemplo.yaml cadastro\meu-hospital.yaml        # Windows (Linux/macOS: cp)
+npm run tenant:import -- cadastro/meu-hospital.yaml --simular  # valida e testa, não grava
+npm run tenant:import -- cadastro/meu-hospital.yaml            # grava
+npm run key:create -- admin "Administrador" <slug>
+```
+
+- `cadastro/exemplo.yaml` é o modelo comentado (dados fictícios). Os demais arquivos de `cadastro/` ficam **fora do Git**.
+- Pode rodar de novo a cada mudança: os itens são atualizados pelo código ou nome, nada é apagado,
+  e agendas que saíram do arquivo são desativadas. Tudo roda numa transação só.
+- Usa `WORKER_DATABASE_URL` do `.env`, como o `key:create`.
+
 ## Criar API Keys reais
 
 Com a API configurada (`.env`), em **outro** terminal na pasta do projeto:
