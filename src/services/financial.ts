@@ -1,0 +1,92 @@
+import type { Db } from '../db.js';
+import type { Procedure } from './catalog.js';
+
+export type FinancialStatus = 'pendente_autorizacao' | 'autorizado' | 'negado' | 'isento_coberto'
+  | 'particular_pendente' | 'particular_pago' | 'faturado' | 'cancelado';
+
+export interface Coverage {
+  tipo_pagamento: 'convenio' | 'particular';
+  convenio: { id: string; nome: string } | null;
+  plano: { id: string; nome: string } | null;
+  coberto: boolean;
+  exige_autorizacao: boolean;
+  prazo_autorizacao_dias: number;
+  coparticipacao: number;
+  valor_previsto: number;
+  status_financeiro_inicial: FinancialStatus | null;
+  avisos: string[];
+  bloqueios: { codigo: string; mensagem: string }[];
+}
+
+interface PatientFin { insurer_id: string | null; plan_id: string | null; card_valid_until: string | null }
+
+/**
+ * Regra de cobertura: convênio/plano × procedimento → status financeiro inicial do agendamento.
+ * Regra específica do plano tem precedência sobre a regra genérica do convênio (plan_id NULL).
+ */
+export async function evaluateCoverage(db: Db, args: {
+  procedure: Procedure; insurerId?: string | null; planId?: string | null;
+  patient?: PatientFin | null; startAt?: Date | null; acceptParticular?: boolean;
+}): Promise<Coverage> {
+  const { procedure: p, patient, startAt } = args;
+  const insurerId = args.insurerId ?? patient?.insurer_id ?? null;
+  const planId = args.planId ?? (args.insurerId ? null : patient?.plan_id) ?? null;
+
+  const particular = (avisos: string[] = []): Coverage => ({
+    tipo_pagamento: 'particular', convenio: null, plano: null, coberto: true, exige_autorizacao: false,
+    prazo_autorizacao_dias: 0, coparticipacao: 0, valor_previsto: Number(p.price_particular),
+    status_financeiro_inicial: 'particular_pendente', avisos, bloqueios: [],
+  });
+
+  if (!insurerId) return particular();
+  const ins = (await db.query(`SELECT id, name, kind FROM insurers WHERE id = $1 AND active`, [insurerId])).rows[0];
+  if (!ins) return { ...particular(), bloqueios: [{ codigo: 'CONVENIO_INVALIDO', mensagem: 'Convênio não encontrado ou inativo' }] };
+  if (ins.kind === 'particular') return particular();
+
+  const plan = planId ? (await db.query(`SELECT id, name FROM insurance_plans WHERE id = $1`, [planId])).rows[0] : null;
+  const rule = (await db.query(
+    `SELECT * FROM coverage_rules WHERE insurer_id = $1 AND procedure_id = $2 AND (plan_id = $3 OR plan_id IS NULL)
+     ORDER BY plan_id NULLS LAST LIMIT 1`, [insurerId, p.id, planId])).rows[0];
+
+  const base: Coverage = {
+    tipo_pagamento: 'convenio', convenio: { id: ins.id, nome: ins.name },
+    plano: plan ? { id: plan.id, nome: plan.name } : null,
+    coberto: !!rule?.covered, exige_autorizacao: !!rule?.requires_authorization,
+    prazo_autorizacao_dias: rule?.auth_lead_days ?? 0, coparticipacao: Number(rule?.copay_amount ?? 0),
+    valor_previsto: Number(rule?.negotiated_price ?? p.price_particular),
+    status_financeiro_inicial: null, avisos: [], bloqueios: [],
+  };
+
+  if (!rule?.covered) {
+    const msg = `${p.name} não tem cobertura em ${ins.name}${plan ? ` (${plan.name})` : ''}.`;
+    if (args.acceptParticular) return particular([`${msg} Agendado como PARTICULAR (R$ ${Number(p.price_particular).toFixed(2)}).`]);
+    base.bloqueios.push({ codigo: 'NAO_COBERTO', mensagem: `${msg} Pode ser agendado como particular (aceita_particular=true).` });
+    return base;
+  }
+
+  // Carteirinha vencida na data do atendimento
+  if (patient?.card_valid_until && startAt && new Date(patient.card_valid_until + 'T23:59:59') < startAt
+      && patient.insurer_id === insurerId)
+    base.bloqueios.push({ codigo: 'CARTEIRINHA_VENCIDA',
+      mensagem: `Carteirinha do convênio vencida em ${patient.card_valid_until.split('-').reverse().join('/')}. Solicite a carteirinha atualizada.` });
+
+  if (rule.requires_authorization) {
+    base.status_financeiro_inicial = 'pendente_autorizacao';
+    base.avisos.push(`Exige guia/autorização prévia da operadora (prazo usual: ${rule.auth_lead_days} dia(s)).`);
+    if (startAt && (startAt.getTime() - Date.now()) / 86_400_000 < rule.auth_lead_days)
+      base.avisos.push('Atenção: antecedência menor que o prazo de autorização da operadora — risco de reagendamento.');
+  } else {
+    base.status_financeiro_inicial = 'isento_coberto';
+  }
+  if (base.coparticipacao > 0) base.avisos.push(`Coparticipação estimada: R$ ${base.coparticipacao.toFixed(2)}.`);
+  return base;
+}
+
+/** Pendência financeira: atendimento particular já realizado e não quitado. */
+export async function financialPendency(db: Db, patientId: string) {
+  const { rows } = await db.query(
+    `SELECT count(*)::int AS n, coalesce(sum(f.amount_expected),0) AS total
+       FROM financial_records f JOIN appointments a ON a.id = f.appointment_id
+      WHERE f.patient_id = $1 AND f.status = 'particular_pendente' AND a.status = 'realizado'`, [patientId]);
+  return { quantidade: rows[0].n as number, total: Number(rows[0].total) };
+}

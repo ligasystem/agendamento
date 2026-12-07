@@ -1,0 +1,241 @@
+import { Router, type Request, type Response, type NextFunction } from 'express';
+import { z } from 'zod';
+import { withTenantTx } from '../db.js';
+import { AppError } from '../lib/errors.js';
+import { fmtLocal } from '../lib/format.js';
+import { allow, authenticate, BOT_AND_STAFF, STAFF } from '../middleware/auth.js';
+import { idempotency } from '../middleware/idempotency.js';
+import { availabilityQuerySchema, getAvailability } from '../services/availability.js';
+import {
+  authorizationSchema, cancelSchema, changeStatus, confirmAppointment, createAppointment, createAppointmentSchema,
+  getAppointment, listByPatient, ownershipSchema, pharmaSchema, pharmaValidate, publicView, rescheduleAppointment,
+  rescheduleSchema, statusSchema, updateAuthorization, cancelAppointment,
+} from '../services/appointments.js';
+import { audit } from '../services/audit.js';
+import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
+
+const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
+  (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
+
+/** Executa no contexto do tenant autenticado (RLS) e responde JSON. */
+const tx = <T>(req: Request, fn: (db: any) => Promise<T>) => withTenantTx(req.ctx.tenantId, fn);
+const uuidParam = (req: Request) => z.string().uuid({ message: 'id inválido' }).parse(req.params.id);
+
+export const api = Router();
+api.use(authenticate);
+
+// =====================================================================================
+// Endpoints do AGENTE DE IA (WhatsApp) — também acessíveis à recepção
+// =====================================================================================
+api.get('/me', h(async (req, res) => {
+  const { tenantId, tenantName, role, actorName, timezone, settings, licenses } = req.ctx;
+  res.json({ tenant_id: tenantId, tenant: tenantName, papel: role, chave: actorName, fuso_horario: timezone, licencas: licenses, politicas: settings });
+}));
+
+/** Catálogo para o agente: códigos de procedimentos, especialidades, convênios e protocolos. */
+api.get('/catalog', allow(...BOT_AND_STAFF, 'farmacia', 'faturamento'), h(async (req, res) => {
+  const bot = req.ctx.isBot;
+  res.json(await tx(req, async (db) => ({
+    especialidades: (await db.query(`SELECT id, code AS codigo, name AS nome FROM specialties ORDER BY name`)).rows,
+    procedimentos: (await db.query(
+      `SELECT p.id, p.code AS codigo, p.name AS nome, p.appointment_type AS tipo, p.default_subtype AS subtipo,
+              s.code AS especialidade, p.duration_minutes AS duracao_minutos, p.bot_bookable AS agendavel_pelo_whatsapp,
+              p.requires_pharma_validation AS exige_validacao_farmaceutica, pr.title AS preparo
+         FROM procedures p LEFT JOIN specialties s ON s.id = p.specialty_id LEFT JOIN preparos pr ON pr.id = p.preparo_id
+        WHERE p.active ORDER BY p.appointment_type, p.name`)).rows,
+    protocolos_terapeuticos: (await db.query(
+      `SELECT t.id, t.code AS codigo, t.name AS nome, p.code AS procedimento,
+              t.premedication_minutes + t.infusion_minutes + t.observation_minutes AS duracao_minutos, t.requires_bed AS exige_leito
+         FROM therapy_protocols t JOIN procedures p ON p.id = t.procedure_id ORDER BY t.code`)).rows,
+    profissionais: (await db.query(
+      `SELECT pf.id, pf.name AS nome, pf.kind AS categoria, s.code AS especialidade FROM professionals pf
+         LEFT JOIN specialties s ON s.id = pf.specialty_id WHERE pf.active ${bot ? "AND pf.kind = 'medico'" : ''} ORDER BY pf.name`)).rows,
+    convenios: (await db.query(
+      `SELECT i.id, i.name AS nome, i.kind AS tipo,
+              coalesce(json_agg(json_build_object('id', pl.id, 'nome', pl.name)) FILTER (WHERE pl.id IS NOT NULL), '[]') AS planos
+         FROM insurers i LEFT JOIN insurance_plans pl ON pl.insurer_id = i.id WHERE i.active GROUP BY i.id ORDER BY i.name`)).rows,
+    salas: bot ? undefined : (await db.query(`SELECT id, name AS nome, kind AS tipo FROM rooms WHERE active ORDER BY name`)).rows,
+  })));
+}));
+
+api.get('/availability', allow(...BOT_AND_STAFF), h(async (req, res) => {
+  const q = availabilityQuerySchema.parse(req.query);
+  res.json(await tx(req, (db) => getAvailability(db, req.ctx, q)));
+}));
+
+api.post('/appointments', allow(...BOT_AND_STAFF), idempotency({ requiredForBot: true }), h(async (req, res) => {
+  const body = createAppointmentSchema.parse(req.body);
+  const dto = await tx(req, (db) => createAppointment(db, req.ctx, body));
+  res.status(201).json(publicView(dto));
+}));
+
+api.get('/appointments/patient', allow(...BOT_AND_STAFF), h(async (req, res) => {
+  const q = z.object({ telefone: z.string().optional(), cpf: z.string().optional(), prontuario: z.string().optional(),
+                       incluir_passados: z.enum(['true', 'false']).optional() }).parse(req.query);
+  if (req.ctx.isBot && !q.telefone && !q.cpf)
+    throw new AppError(400, 'IDENTIFICACAO_OBRIGATORIA', 'O agente deve informar o telefone da conversa ou o CPF');
+  res.json(await tx(req, (db) => listByPatient(db, req.ctx, { ...q, incluir_passados: q.incluir_passados === 'true' })));
+}));
+
+api.get('/appointments/:id/preparo', allow(...BOT_AND_STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const o = ownershipSchema.parse(req.query);
+  res.json(await tx(req, async (db) => {
+    const dto = await getAppointment(db, req.ctx, id);
+    if (req.ctx.isBot) {
+      const { _internal } = dto;
+      const phoneOk = o.telefone && _internal.phone?.endsWith(o.telefone.replace(/\D/g, '').slice(-11));
+      const cpfOk = o.cpf && _internal.cpf === o.cpf.replace(/\D/g, '');
+      if (!phoneOk && !cpfOk) throw new AppError(403, 'ACESSO_NEGADO', 'Agendamento não pertence ao paciente desta conversa');
+    }
+    return {
+      agendamento_id: dto.id, protocolo: dto.protocolo, procedimento: dto.procedimento.nome,
+      inicio_local: dto.inicio_local, local: dto.local, preparo: dto.preparo,
+      mensagem_whatsapp: dto.preparo?.texto_whatsapp ?? 'Este atendimento não exige preparo especial. Chegue com 15 minutos de antecedência.',
+    };
+  }));
+}));
+
+api.patch('/appointments/:id/confirm', allow(...BOT_AND_STAFF), idempotency(), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ownershipSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => confirmAppointment(db, req.ctx, id, b)));
+}));
+
+api.patch('/appointments/:id/cancel', allow(...BOT_AND_STAFF), idempotency(), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = cancelSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelAppointment(db, req.ctx, id, b)));
+}));
+
+api.patch('/appointments/:id/reschedule', allow(...BOT_AND_STAFF), idempotency({ requiredForBot: true }), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = rescheduleSchema.parse(req.body);
+  res.json(await tx(req, (db) => rescheduleAppointment(db, req.ctx, id, b)));
+}));
+
+api.post('/waitlist', allow(...BOT_AND_STAFF), idempotency(), h(async (req, res) => {
+  const b = waitlistSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => addToWaitlist(db, req.ctx, b)));
+}));
+
+// =====================================================================================
+// Backoffice (Recepção, Farmácia, Faturamento, Admin) — usado pela Web UI
+// =====================================================================================
+api.get('/appointments', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), tipo: z.string().optional(), status: z.string().optional() }).parse(req.query);
+  const rows = await tx(req, async (db) => (await db.query(
+    `SELECT a.id, a.protocol AS protocolo, a.status, a.type AS tipo, a.subtype AS subtipo, a.start_at, a.end_at, a.source AS origem,
+            a.pharma_validation_status AS validacao_farmaceutica, a.encaixe_reason AS encaixe_motivo, a.inventory_alerts AS alertas_estoque,
+            p.name AS paciente, p.medical_record AS prontuario, pr.name AS procedimento, tp.code AS protocolo_terapeutico,
+            pf.name AS profissional, r.name AS sala, ch.code AS poltrona, e.name AS equipamento,
+            f.status AS status_financeiro, coalesce(i.name, 'Particular') AS convenio
+       FROM appointments a JOIN patients p ON p.id = a.patient_id JOIN procedures pr ON pr.id = a.procedure_id
+       JOIN rooms r ON r.id = a.room_id LEFT JOIN professionals pf ON pf.id = a.professional_id
+       LEFT JOIN chairs ch ON ch.id = a.chair_id LEFT JOIN equipments e ON e.id = a.equipment_id
+       LEFT JOIN therapy_protocols tp ON tp.id = a.therapy_protocol_id
+       LEFT JOIN financial_records f ON f.appointment_id = a.id LEFT JOIN insurers i ON i.id = f.insurer_id
+      WHERE (a.start_at AT TIME ZONE $2)::date = $1::date AND ($3::text IS NULL OR a.type::text = $3)
+        AND ($4::text IS NULL OR a.status::text = $4)
+      ORDER BY a.start_at, r.name`, [q.data, req.ctx.timezone, q.tipo || null, q.status || null])).rows);
+  res.json({ data: q.data, agendamentos: rows.map((r: any) => ({ ...r, inicio_local: fmtLocal(r.start_at, req.ctx.timezone) })) });
+}));
+
+api.get('/appointments/:id', allow(...STAFF, 'api_bot_whatsapp'), h(async (req, res) => {
+  const id = uuidParam(req);
+  if (req.ctx.isBot) throw new AppError(403, 'ACESSO_NEGADO', 'Use GET /appointments/patient com o telefone do paciente');
+  res.json(await tx(req, async (db) => publicView(await getAppointment(db, req.ctx, id))));
+}));
+
+api.patch('/appointments/:id/status', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = statusSchema.parse(req.body);
+  res.json(await tx(req, (db) => changeStatus(db, req.ctx, id, b)));
+}));
+
+api.patch('/appointments/:id/pharma-validation', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pharmaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pharmaValidate(db, req.ctx, id, b)));
+}));
+
+api.patch('/appointments/:id/authorization', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = authorizationSchema.parse(req.body);
+  res.json(await tx(req, (db) => updateAuthorization(db, req.ctx, id, b)));
+}));
+
+api.get('/inventory', allow(...STAFF), h(async (req, res) => {
+  res.json(await tx(req, async (db) => ({ itens: (await db.query(
+    `SELECT id, code AS codigo, name AS nome, category AS categoria, unit AS unidade, quantity_on_hand AS saldo,
+            quantity_reserved AS reservado, quantity_on_hand - quantity_reserved AS disponivel, min_stock AS minimo,
+            lot AS lote, expires_at AS validade,
+            CASE WHEN quantity_on_hand - quantity_reserved <= 0 THEN 'sem_saldo'
+                 WHEN quantity_on_hand - quantity_reserved < min_stock THEN 'abaixo_minimo' ELSE 'ok' END AS situacao
+       FROM inventory_items WHERE active ORDER BY category, name`)).rows })));
+}));
+
+api.post('/inventory/:id/entries', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({ quantidade: z.number().positive(), lote: z.string().optional(), validade: z.string().optional(),
+                       nota: z.string().optional() }).parse(req.body);
+  res.status(201).json(await tx(req, async (db) => {
+    const { rows: [it] } = await db.query(
+      `UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + $2, lot = coalesce($3, lot), expires_at = coalesce($4::date, expires_at)
+        WHERE id = $1 RETURNING id, code, quantity_on_hand, quantity_reserved`, [id, b.quantidade, b.lote ?? null, b.validade ?? null]);
+    if (!it) throw new AppError(404, 'NAO_ENCONTRADO', 'Item não encontrado');
+    await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'entrada',$3,$4,$5)`,
+                   [req.ctx.tenantId, id, b.quantidade, req.ctx.actorName, b.nota ?? null]);
+    await audit(db, req.ctx, { entity: 'inventory_item', entityId: id, action: 'entrada', reason: b.nota, diff: b });
+    return it;
+  }));
+}));
+
+api.get('/financial', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ status: z.string().optional() }).parse(req.query);
+  res.json(await tx(req, async (db) => ({ registros: (await db.query(
+    `SELECT f.id, f.status, f.guide_number AS guia, f.authorization_number AS senha, f.amount_expected AS valor_previsto,
+            f.copay_amount AS coparticipacao, f.warnings AS avisos, coalesce(i.name,'Particular') AS convenio, pl.name AS plano,
+            a.id AS agendamento_id, a.protocol AS protocolo, a.start_at, a.status AS status_agendamento, p.name AS paciente, pr.name AS procedimento
+       FROM financial_records f JOIN appointments a ON a.id = f.appointment_id JOIN patients p ON p.id = f.patient_id
+       JOIN procedures pr ON pr.id = a.procedure_id LEFT JOIN insurers i ON i.id = f.insurer_id LEFT JOIN insurance_plans pl ON pl.id = f.plan_id
+      WHERE ($1::text IS NULL OR f.status::text = $1) ORDER BY a.start_at DESC LIMIT 200`, [q.status || null])).rows })));
+}));
+
+api.patch('/financial/:id/payment', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({ forma: z.enum(['pix', 'cartao', 'dinheiro', 'boleto']), motivo: z.string().optional() }).parse(req.body);
+  res.json(await tx(req, async (db) => {
+    const { rows: [f] } = await db.query(`SELECT * FROM financial_records WHERE id = $1 FOR UPDATE`, [id]);
+    if (!f) throw new AppError(404, 'NAO_ENCONTRADO', 'Registro financeiro não encontrado');
+    if (f.status !== 'particular_pendente') throw new AppError(409, 'TRANSICAO_INVALIDA', `Status atual: ${f.status}`);
+    await db.query(`UPDATE financial_records SET status = 'particular_pago', billed_at = now() WHERE id = $1`, [id]);
+    await audit(db, req.ctx, { entity: 'financial_record', entityId: id, action: 'pagamento', oldStatus: f.status,
+                               newStatus: 'particular_pago', reason: b.motivo, diff: { forma: b.forma } });
+    return { id, status: 'particular_pago' };
+  }));
+}));
+
+api.get('/waitlist', allow(...STAFF), h(async (req, res) => {
+  res.json(await tx(req, async (db) => ({ fila: (await db.query(
+    `SELECT w.id, w.status, w.priority AS prioridade, w.type AS tipo, w.preferred_period AS periodo, w.source AS origem,
+            w.created_at, w.notified_at, p.name AS paciente, p.phone_whatsapp AS telefone, pr.name AS procedimento, s.name AS especialidade
+       FROM waitlist w JOIN patients p ON p.id = w.patient_id LEFT JOIN procedures pr ON pr.id = w.procedure_id
+       LEFT JOIN specialties s ON s.id = w.specialty_id
+      WHERE w.status IN ('aguardando','notificado')
+      ORDER BY CASE w.priority WHEN 'urgente' THEN 0 WHEN 'alta' THEN 1 ELSE 2 END, w.created_at`)).rows })));
+}));
+
+api.get('/audit', allow('recepcao', 'faturamento', 'farmacia'), h(async (req, res) => {
+  const q = z.object({ entidade_id: z.string().optional(), limite: z.coerce.number().int().max(500).default(100) }).parse(req.query);
+  res.json(await tx(req, async (db) => ({ eventos: (await db.query(
+    `SELECT id, created_at, entity AS entidade, entity_id AS entidade_id, action AS acao, old_status AS status_anterior,
+            new_status AS status_novo, reason AS motivo, origin AS origem, actor_name AS ator, request_id, diff
+       FROM audit_logs WHERE ($1::text IS NULL OR entity_id = $1) ORDER BY id DESC LIMIT $2`, [q.entidade_id ?? null, q.limite])).rows })));
+}));
+
+api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {
+  res.json(await tx(req, async (db) => ({ eventos: (await db.query(
+    `SELECT o.id, o.event_id, o.event_type, o.status, o.attempts, o.last_error, o.created_at, o.sent_at, s.url
+       FROM webhook_outbox o JOIN webhook_subscriptions s ON s.id = o.subscription_id ORDER BY o.id DESC LIMIT 100`)).rows })));
+}));

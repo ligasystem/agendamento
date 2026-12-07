@@ -1,0 +1,281 @@
+openapi: 3.1.0
+info:
+  title: OncoAgenda — API do Agente de IA (WhatsApp)
+  version: 1.0.0
+  description: |
+    Contrato das operações usadas pelo agente de IA no WhatsApp. Cada operação pode ser registrada
+    como uma *tool* do LLM, em qualquer framework que aceite OpenAPI/JSON Schema.
+
+    **Autenticação:** `Authorization: Bearer onco_<prefixo>_<segredo>`. A chave fica vinculada ao `tenant_id`
+    e ao papel `api_bot_whatsapp`.
+
+    **Regras para o agente**
+    - Sempre informe o `telefone` da conversa (E.164). As ações sobre um agendamento exigem telefone ou CPF do titular.
+    - Agende **somente** com um `slot_token` obtido em `/availability`. O token expira em 15 min.
+    - Envie `Idempotency-Key` em toda escrita. Use o ID da mensagem do WhatsApp (`wamid...`).
+    - Erros trazem `erro.codigo` estável. Use-o para decidir o próximo passo (veja `ErrorCodes`).
+servers:
+  - url: http://localhost:3000/api/v1
+security:
+  - bearer: []
+
+paths:
+  /catalog:
+    get:
+      operationId: listar_catalogo
+      summary: Lista procedimentos (códigos), especialidades, protocolos terapêuticos, médicos e convênios.
+      responses:
+        '200': { description: Catálogo do tenant }
+
+  /availability:
+    get:
+      operationId: consultar_disponibilidade
+      summary: Consulta horários livres, com cobertura do convênio, estoque crítico e preparo.
+      parameters:
+        - { name: tipo, in: query, required: true, schema: { type: string, enum: [consulta, exame, cirurgia, medicacao] } }
+        - { name: procedimento_codigo, in: query, schema: { type: string }, description: 'Código do catálogo (ex.: 41001060-PET). Também aceita procedimento_id (UUID).' }
+        - { name: especialidade, in: query, schema: { type: string }, description: 'Código (ONC_CLIN, HEMATO, MASTO...) quando o procedimento não é informado' }
+        - { name: protocolo, in: query, schema: { type: string }, description: 'Obrigatório para medicacao (ex.: FOLFOX6, AC, PEMBRO). Define a duração dinâmica.' }
+        - { name: profissional_id, in: query, schema: { type: string, format: uuid } }
+        - { name: convenio_id, in: query, schema: { type: string, format: uuid }, description: 'Se omitido, usa o convênio do cadastro do paciente' }
+        - { name: plano_id, in: query, schema: { type: string, format: uuid } }
+        - { name: telefone, in: query, schema: { type: string }, description: 'Telefone da conversa: identifica o paciente (carteirinha, conflitos)' }
+        - { name: cpf, in: query, schema: { type: string } }
+        - { name: data_inicio, in: query, required: true, schema: { type: string, format: date } }
+        - { name: data_fim, in: query, required: true, schema: { type: string, format: date } }
+        - { name: periodo, in: query, schema: { type: string, enum: [manha, tarde, qualquer] } }
+        - { name: limite, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+        - { name: max_por_dia, in: query, schema: { type: integer, default: 6 } }
+      responses:
+        '200':
+          description: Resultados por procedimento
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvailabilityResponse' }
+
+  /appointments:
+    post:
+      operationId: agendar
+      summary: Agenda o slot escolhido. Reserva o recurso e o estoque, registra o status financeiro e devolve o protocolo e o preparo.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot_token, paciente]
+              properties:
+                slot_token: { type: string }
+                paciente: { $ref: '#/components/schemas/PatientRef' }
+                subtipo: { type: string, enum: [primeira_consulta, retorno, parecer] }
+                aceita_particular: { type: boolean, default: false, description: 'Paciente concorda em pagar particular se não houver cobertura' }
+                ciclo: { type: integer, description: 'Ciclo da quimioterapia' }
+                waitlist_id: { type: string, format: uuid, description: 'Quando a vaga veio da fila de espera' }
+                observacoes: { type: string, maxLength: 500 }
+      responses:
+        '201': { description: Agendado, content: { application/json: { schema: { $ref: '#/components/schemas/Appointment' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+
+  /appointments/patient:
+    get:
+      operationId: consultar_agendamentos_paciente
+      summary: Agendamentos futuros do paciente, por telefone/WhatsApp, CPF ou prontuário.
+      parameters:
+        - { name: telefone, in: query, schema: { type: string } }
+        - { name: cpf, in: query, schema: { type: string } }
+        - { name: prontuario, in: query, schema: { type: string } }
+        - { name: incluir_passados, in: query, schema: { type: boolean } }
+      responses:
+        '200': { description: Pacientes e agendamentos }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /appointments/{id}/preparo:
+    get:
+      operationId: obter_preparo
+      summary: Orientações de preparo prontas para envio no WhatsApp.
+      parameters:
+        - $ref: '#/components/parameters/AppointmentId'
+        - { name: telefone, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Preparo }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /appointments/{id}/confirm:
+    patch:
+      operationId: confirmar_presenca
+      parameters: [ { $ref: '#/components/parameters/AppointmentId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/Ownership' } } }
+      responses:
+        '200': { description: Confirmado (idempotente; ja_confirmado=true se já estava) }
+
+  /appointments/{id}/cancel:
+    patch:
+      operationId: cancelar_agendamento
+      summary: Cancela, libera o horário, estorna o estoque e notifica a fila de espera.
+      parameters: [ { $ref: '#/components/parameters/AppointmentId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Ownership'
+                - { type: object, required: [motivo], properties: { motivo: { type: string } } }
+      responses:
+        '200': { description: Cancelado }
+        '422': { description: 'CANCELAMENTO_FORA_DO_PRAZO: encaminhar para humano' }
+
+  /appointments/{id}/reschedule:
+    patch:
+      operationId: reagendar
+      summary: Reagenda numa única transação. O antigo fica `reagendado` e um novo é criado a partir do slot_token.
+      parameters: [ { $ref: '#/components/parameters/AppointmentId' }, { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Ownership'
+                - { type: object, required: [slot_token, motivo], properties: { slot_token: { type: string }, motivo: { type: string } } }
+      responses:
+        '200': { description: '{ agendamento_anterior, novo_agendamento }' }
+
+  /waitlist:
+    post:
+      operationId: entrar_fila_espera
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paciente, tipo]
+              properties:
+                paciente: { $ref: '#/components/schemas/PatientRef' }
+                tipo: { type: string, enum: [consulta, exame, cirurgia, medicacao] }
+                procedimento_id: { type: string, description: UUID ou código }
+                especialidade: { type: string }
+                periodo_preferido: { type: string, enum: [manha, tarde, qualquer] }
+                prioridade: { type: string, enum: [urgente, alta, normal], description: 'urgente pelo bot vira alta (triagem humana)' }
+                observacoes: { type: string }
+      responses:
+        '201': { description: '{ id, status, prioridade, posicao_na_fila }' }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, maxLength: 200 }
+      description: 'Use o ID da mensagem do WhatsApp. A repetição devolve a resposta original com Idempotent-Replayed: true.'
+    AppointmentId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Erro de negócio
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              erro:
+                type: object
+                properties:
+                  codigo: { $ref: '#/components/schemas/ErrorCodes' }
+                  mensagem: { type: string }
+                  detalhes: {}
+              request_id: { type: string }
+  schemas:
+    ErrorCodes:
+      type: string
+      description: |
+        SLOT_INDISPONIVEL / SLOT_TOKEN_EXPIRADO / SLOT_DESATUALIZADO → consultar a disponibilidade de novo e oferecer outros horários.
+        ESTOQUE_INSUFICIENTE → oferecer outra data ou a fila de espera.
+        NAO_COBERTO → perguntar se aceita particular (aceita_particular=true).
+        CARTEIRINHA_VENCIDA / PENDENCIA_FINANCEIRA / REQUER_ATENDIMENTO_HUMANO /
+        CANCELAMENTO_FORA_DO_PRAZO / TELEFONE_DIVERGENTE → transferir para atendente humano.
+        PACIENTE_AMBIGUO → pedir o CPF. PACIENTE_NAO_ENCONTRADO → coletar nome, CPF e nascimento para cadastro mínimo.
+        PACIENTE_COM_CONFLITO → o paciente já tem atendimento no horário; oferecer outro.
+      enum: [SLOT_INDISPONIVEL, SLOT_TOKEN_EXPIRADO, SLOT_TOKEN_INVALIDO, SLOT_DESATUALIZADO, ESTOQUE_INSUFICIENTE,
+             NAO_COBERTO, CARTEIRINHA_VENCIDA, PENDENCIA_FINANCEIRA, REQUER_ATENDIMENTO_HUMANO, ANTECEDENCIA_INSUFICIENTE,
+             CANCELAMENTO_FORA_DO_PRAZO, REAGENDAMENTO_FORA_DO_PRAZO, PACIENTE_AMBIGUO, PACIENTE_NAO_ENCONTRADO,
+             PACIENTE_COM_CONFLITO, TELEFONE_DIVERGENTE, PROTOCOLO_OBRIGATORIO, IDEMPOTENCY_KEY_OBRIGATORIA,
+             IDEMPOTENCIA_CHAVE_REUTILIZADA, IDEMPOTENCIA_EM_PROCESSAMENTO, VALIDACAO, ACESSO_NEGADO, NAO_AUTENTICADO,
+             LICENCA_INATIVA, TRANSICAO_INVALIDA]
+    PatientRef:
+      type: object
+      description: Identificação do paciente. Para o cadastro mínimo envie nome, cpf, telefone e data_nascimento.
+      properties:
+        telefone: { type: string, example: '+5511999990001' }
+        cpf: { type: string, example: '52998224725' }
+        prontuario: { type: string }
+        nome: { type: string }
+        data_nascimento: { type: string, format: date }
+        convenio_id: { type: string, format: uuid }
+        plano_id: { type: string, format: uuid }
+        carteirinha: { type: string }
+        carteirinha_validade: { type: string, format: date }
+    Ownership:
+      type: object
+      properties:
+        telefone: { type: string }
+        cpf: { type: string }
+    AvailabilityResponse:
+      type: object
+      properties:
+        fuso_horario: { type: string }
+        paciente_identificado: { type: boolean }
+        resultados:
+          type: array
+          items:
+            type: object
+            properties:
+              procedimento: { type: object }
+              duracao_minutos: { type: integer }
+              agendavel: { type: boolean }
+              bloqueios: { type: array, items: { type: object, properties: { codigo: { type: string }, mensagem: { type: string } } } }
+              cobertura: { type: object, description: 'tipo_pagamento, coberto, exige_autorizacao, status_financeiro_inicial, avisos[]' }
+              estoque: { type: object, description: 'status: ok | alerta | insuficiente | nao_aplicavel' }
+              preparo: { type: object, nullable: true }
+              sugestao: { type: string }
+              slots:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    slot_token: { type: string }
+                    inicio: { type: string, format: date-time }
+                    inicio_local: { type: string, example: '09/12/2026 08:00' }
+                    dia_semana: { type: string }
+                    profissional: { type: object, nullable: true }
+                    local: { type: object }
+    Appointment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        protocolo: { type: string, example: ONC-2026-000042 }
+        status: { type: string, enum: [agendado, confirmado, em_atendimento, realizado, faltou, cancelado, reagendado] }
+        tipo: { type: string }
+        subtipo: { type: string }
+        inicio_local: { type: string }
+        local: { type: object }
+        validacao_farmaceutica: { type: string, enum: [nao_aplicavel, pendente, validado, reprovado] }
+        financeiro: { type: object, description: 'status: pendente_autorizacao | autorizado | isento_coberto | particular_pendente | ...' }
+        estoque: { type: object }
+        preparo: { type: object, nullable: true }
+        mensagem_whatsapp: { type: string, description: Texto pronto para enviar ao paciente }

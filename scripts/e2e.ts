@@ -1,0 +1,223 @@
+/**
+ * Teste ponta a ponta do fluxo do Agente de IA no WhatsApp + backoffice.
+ * Sobe a API em processo (porta 3999), o mock do WhatsApp (4010) e o worker (processo filho).
+ * Requer banco recém-semeado:  npm run e2e   (o script npm já executa db:reset antes)
+ */
+import { spawn } from 'node:child_process';
+import type { AddressInfo } from 'node:net';
+import { buildApp } from '../src/app.js';
+import { pool } from '../src/db.js';
+import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
+
+const KEYS = {
+  bot: 'onco_botesp01_demoBotEsperanca2026',
+  recepcao: 'onco_recesp01_demoRecepcao2026',
+  farmacia: 'onco_faresp01_demoFarmacia2026',
+  faturamento: 'onco_fatesp01_demoFaturamento2026',
+  admin: 'onco_admesp01_demoAdmin2026',
+  botVida: 'onco_botvid01_demoBotVida2026',
+};
+const MARIA = '+5511999990001', JOAO = '+5511999990002', ANA = '+5511999990003', PEDRO = '+5511999990004';
+
+let BASE = '';
+let passed = 0, failed = 0;
+const events: ReceivedEvent[] = [];
+
+async function call(key: keyof typeof KEYS, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const r = await fetch(BASE + path, {
+    method, headers: { authorization: `Bearer ${KEYS[key]}`, 'content-type': 'application/json', ...headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json: any = await r.json().catch(() => null);
+  return { status: r.status, body: json, headers: r.headers };
+}
+
+function check(name: string, cond: boolean, info?: unknown) {
+  if (cond) { passed++; console.log(`  ✔ ${name}`); }
+  else { failed++; console.log(`  ✘ ${name}`); if (info !== undefined) console.log('    ', JSON.stringify(info, null, 1).slice(0, 1200)); }
+}
+const section = (t: string) => console.log(`\n▶ ${t}`);
+
+/** Próximo dia útil a partir de hoje + n dias (YYYY-MM-DD). */
+function weekday(n: number, wanted?: number[]): string {
+  const d = new Date(Date.now() + n * 86_400_000);
+  while ([0, 6].includes(d.getUTCDay()) || (wanted && !wanted.includes(d.getUTCDay()))) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+function cpf(seed: number): string {
+  const base = String(100000000 + seed * 7919).slice(0, 9).split('').map(Number);
+  const dv = (arr: number[]) => { const s = arr.reduce((a, n, i) => a + n * (arr.length + 1 - i), 0); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  const d1 = dv(base); const d2 = dv([...base, d1]);
+  return [...base, d1, d2].join('');
+}
+const newPatient = (i: number) => ({ cpf: cpf(i), telefone: `+55119888${String(10000 + i).slice(-5)}`, nome: `Paciente Teste ${i}`, data_nascimento: '1970-01-01' });
+const avail = (key: keyof typeof KEYS, qs: Record<string, string | number>) =>
+  call(key, 'GET', '/api/v1/availability?' + new URLSearchParams(Object.entries(qs).map(([k, v]) => [k, String(v)])));
+const waitFor = async (pred: () => boolean, ms = 8000) => { const t = Date.now(); while (!pred() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 200)); return pred(); };
+
+async function main() {
+  const server = buildApp().listen(3999);
+  BASE = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const receiver = await startReceiver(4010, (e) => events.push(e), true);
+  const worker = spawn('npx', ['tsx', '--env-file=.env', 'src/worker.ts'], { stdio: 'ignore', env: { ...process.env, WORKER_POLL_MS: '300' } });
+
+  const D1 = weekday(3), D2 = weekday(10);
+
+  section('1. Autenticação, licença e catálogo');
+  check('sem API key → 401', (await fetch(BASE + '/api/v1/me')).status === 401);
+  const me = await call('bot', 'GET', '/api/v1/me');
+  check('bot autenticado com tenant e papel api_bot_whatsapp', me.body?.papel === 'api_bot_whatsapp', me.body);
+  const cat = await call('bot', 'GET', '/api/v1/catalog');
+  check('catálogo lista procedimentos e protocolos', cat.body?.procedimentos?.length > 5 && cat.body?.protocolos_terapeuticos?.length === 5);
+  check('bot não acessa backoffice (estoque) → 403', (await call('bot', 'GET', '/api/v1/inventory')).status === 403);
+
+  section('2. Identificação do paciente pelo WhatsApp');
+  const pm = await call('bot', 'GET', `/api/v1/appointments/patient?telefone=${encodeURIComponent(MARIA)}`);
+  check('paciente encontrado pelo telefone, CPF mascarado', pm.body?.pacientes?.[0]?.paciente?.cpf?.startsWith('***'), pm.body);
+
+  section('3. Disponibilidade PET-CT (Unimed Nacional) com cobertura, estoque e preparo');
+  const a1 = await avail('bot', { tipo: 'exame', procedimento_codigo: '41001060-PET', telefone: MARIA, data_inicio: D1, data_fim: D2, limite: 10 });
+  const pet = a1.body?.resultados?.[0];
+  check('slots retornados com slot_token', pet?.slots?.length > 0 && !!pet.slots[0].slot_token, a1.body);
+  check('cobertura: exige autorização (pendente_autorizacao)', pet?.cobertura?.status_financeiro_inicial === 'pendente_autorizacao');
+  check('estoque avaliado (FDG-18F)', ['ok', 'alerta'].includes(pet?.estoque?.status), pet?.estoque);
+  check('preparo PET-CT anexado (jejum 6h)', pet?.preparo?.jejum_horas === 6);
+
+  section('4. Agendamento automático + idempotência');
+  const body1 = { slot_token: pet.slots[0].slot_token, paciente: { telefone: MARIA } };
+  const c1 = await call('bot', 'POST', '/api/v1/appointments', body1, { 'idempotency-key': 'wamid.MARIA-PET-001' });
+  check('201 criado com protocolo', c1.status === 201 && /^ONC-\d{4}-\d{6}$/.test(c1.body?.protocolo), c1.body);
+  check('financeiro pendente_autorizacao', c1.body?.financeiro?.status === 'pendente_autorizacao');
+  check('reserva de estoque FDG-18F', c1.body?.estoque?.reservas?.some((r: any) => r.codigo === 'RF-FDG18F' && r.status === 'reservada'));
+  check('mensagem pronta para WhatsApp', c1.body?.mensagem_whatsapp?.includes(c1.body?.protocolo));
+  const c1b = await call('bot', 'POST', '/api/v1/appointments', body1, { 'idempotency-key': 'wamid.MARIA-PET-001' });
+  check('retry com mesma Idempotency-Key devolve o MESMO agendamento', c1b.body?.id === c1.body?.id && c1b.headers.get('idempotent-replayed') === 'true');
+  const c1c = await call('bot', 'POST', '/api/v1/appointments', { ...body1, observacoes: 'x' }, { 'idempotency-key': 'wamid.MARIA-PET-001' });
+  check('mesma chave com payload diferente → 422', c1c.status === 422 && c1c.body?.erro?.codigo === 'IDEMPOTENCIA_CHAVE_REUTILIZADA');
+  const c1d = await call('bot', 'POST', '/api/v1/appointments', body1);
+  check('bot sem Idempotency-Key → 400', c1d.status === 400);
+  const petId = c1.body.id;
+
+  section('5. Concorrência: 6 conversas disputando o MESMO horário de tomografia');
+  const tc = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001095-TC', data_inicio: D1, data_fim: D1, limite: 1 })).body.resultados[0];
+  const racers = await Promise.all(Array.from({ length: 6 }, (_, i) => call('bot', 'POST', '/api/v1/appointments',
+    { slot_token: tc.slots[0].slot_token, paciente: newPatient(i + 1) }, { 'idempotency-key': `race-${i}` })));
+  const ok = racers.filter((r) => r.status === 201), conflict = racers.filter((r) => r.status === 409);
+  check(`exatamente 1 sucesso e 5 × 409 SLOT_INDISPONIVEL (obtido ${ok.length}/${conflict.length})`,
+        ok.length === 1 && conflict.length === 5 && conflict.every((r) => r.body?.erro?.codigo === 'SLOT_INDISPONIVEL'),
+        racers.map((r) => [r.status, r.body?.erro?.codigo]));
+  check('cadastro mínimo criou paciente particular', ok[0]?.body?.financeiro?.status === 'particular_pendente');
+  const tcId = ok[0]?.body?.id;
+
+  section('6. Estoque crítico: cota de FDG-18F (4 doses) se esgota');
+  const petSlots = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001060-PET', data_inicio: D1, data_fim: D2, limite: 10, max_por_dia: 1 })).body.resultados[0].slots;
+  const extra = [];
+  for (let i = 0; i < 3; i++)
+    extra.push(await call('bot', 'POST', '/api/v1/appointments', { slot_token: petSlots[i].slot_token, paciente: newPatient(20 + i), aceita_particular: true },
+                          { 'idempotency-key': `pet-extra-${i}` }));
+  check('3 PET-CT adicionais agendados (4/4 doses)', extra.every((r) => r.status === 201), extra.map((r) => r.body?.erro ?? r.status));
+  const a6 = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001060-PET', data_inicio: D1, data_fim: D2 })).body.resultados[0];
+  check('disponibilidade sinaliza ESTOQUE_INSUFICIENTE e sugere fila', a6.agendavel === false && a6.bloqueios[0]?.codigo === 'ESTOQUE_INSUFICIENTE' && !!a6.sugestao, a6.bloqueios);
+  const c6 = await call('bot', 'POST', '/api/v1/appointments', { slot_token: petSlots[4].slot_token, paciente: newPatient(30) }, { 'idempotency-key': 'pet-sem-estoque' });
+  check('5º PET-CT recusado → 409 ESTOQUE_INSUFICIENTE (rollback total)', c6.status === 409 && c6.body?.erro?.codigo === 'ESTOQUE_INSUFICIENTE', c6.body);
+
+  section('7. Fila de espera + cancelamento libera vaga, estorna estoque e notifica a fila');
+  const w = await call('bot', 'POST', '/api/v1/waitlist', { paciente: { telefone: JOAO }, tipo: 'exame', procedimento_id: '41001060-PET', prioridade: 'urgente' });
+  check('João na fila; prioridade urgente do bot rebaixada para alta', w.status === 201 && w.body?.prioridade === 'alta', w.body);
+  const cx = await call('bot', 'PATCH', `/api/v1/appointments/${extra[0].body.id}/cancel`, { telefone: newPatient(20).telefone, motivo: 'Paciente viajará' });
+  check('cancelado com estorno de estoque e fila notificada', cx.body?.status === 'cancelado' && cx.body?.estoque_estornado_itens >= 1 && cx.body?.fila_espera_notificados === 1, cx.body);
+  const a7 = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001060-PET', data_inicio: D1, data_fim: D2 })).body.resultados[0];
+  check('PET-CT volta a ficar agendável após estorno', a7.agendavel === true && a7.slots.length > 0);
+  const notOwner = await call('bot', 'PATCH', `/api/v1/appointments/${petId}/cancel`, { telefone: JOAO, motivo: 'teste' });
+  check('bot não cancela agendamento de outro paciente → 403', notOwner.status === 403);
+
+  section('8. Regras financeiras');
+  const aj = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001060-PET', telefone: JOAO, data_inicio: D1, data_fim: D2 })).body.resultados[0];
+  check('Unimed Básico: PET-CT NAO_COBERTO sinalizado na disponibilidade', aj.bloqueios.some((b: any) => b.codigo === 'NAO_COBERTO'), aj.bloqueios);
+  const cj = await call('bot', 'POST', '/api/v1/appointments', { slot_token: aj.slots[0].slot_token, paciente: { telefone: JOAO } }, { 'idempotency-key': 'joao-1' });
+  check('sem aceite → 422 NAO_COBERTO', cj.status === 422 && cj.body?.erro?.codigo === 'NAO_COBERTO');
+  const cj2 = await call('bot', 'POST', '/api/v1/appointments', { slot_token: aj.slots[0].slot_token, paciente: { telefone: JOAO }, aceita_particular: true, waitlist_id: w.body.id }, { 'idempotency-key': 'joao-2' });
+  check('com aceita_particular → particular_pendente', cj2.status === 201 && cj2.body?.financeiro?.status === 'particular_pendente', cj2.body);
+  const us = (await avail('bot', { tipo: 'exame', procedimento_codigo: '40901122-US', data_inicio: D1, data_fim: D2 })).body.resultados[0];
+  const ca = await call('bot', 'POST', '/api/v1/appointments', { slot_token: us.slots[0].slot_token, paciente: { telefone: ANA } }, { 'idempotency-key': 'ana-1' });
+  check('Ana: carteirinha vencida → 422 CARTEIRINHA_VENCIDA', ca.body?.erro?.codigo === 'CARTEIRINHA_VENCIDA', ca.body);
+  const cp = await call('bot', 'POST', '/api/v1/appointments', { slot_token: us.slots[1].slot_token, paciente: { telefone: PEDRO } }, { 'idempotency-key': 'pedro-1' });
+  check('Pedro: pendência financeira → 422 PENDENCIA_FINANCEIRA', cp.body?.erro?.codigo === 'PENDENCIA_FINANCEIRA', cp.body);
+
+  section('9. Preparo e confirmação via WhatsApp');
+  const pr = await call('bot', 'GET', `/api/v1/appointments/${petId}/preparo?telefone=${encodeURIComponent(MARIA)}`);
+  check('preparo retornado com texto para WhatsApp', pr.body?.mensagem_whatsapp?.includes('Jejum'));
+  check('preparo de outro paciente → 403', (await call('bot', 'GET', `/api/v1/appointments/${petId}/preparo?telefone=${encodeURIComponent(JOAO)}`)).status === 403);
+  const cf = await call('bot', 'PATCH', `/api/v1/appointments/${petId}/confirm`, { telefone: MARIA });
+  check('presença confirmada', cf.body?.status === 'confirmado');
+
+  section('10. Central de Infusão: duração dinâmica + validação farmacêutica');
+  const inf = (await avail('bot', { tipo: 'medicacao', protocolo: 'FOLFOX6', telefone: MARIA, data_inicio: D1, data_fim: D2, limite: 3 })).body.resultados[0];
+  check('FOLFOX6 = 30 pré + 150 infusão + 30 obs + 15 setup = 225 min', inf?.duracao_minutos === 225, inf);
+  check('slot aloca poltrona', !!inf?.slots?.[0]?.local?.poltrona);
+  const ci = await call('bot', 'POST', '/api/v1/appointments', { slot_token: inf.slots[0].slot_token, paciente: { telefone: MARIA }, ciclo: 3 }, { 'idempotency-key': 'maria-qt-c3' });
+  check('infusão agendada com validação farmacêutica pendente e quimioterápicos reservados',
+        ci.status === 201 && ci.body?.validacao_farmaceutica === 'pendente' && ci.body?.estoque?.reservas?.length === 4, ci.body);
+  const start1 = await call('recepcao', 'PATCH', `/api/v1/appointments/${ci.body.id}/status`, { status: 'em_atendimento' });
+  check('início da infusão bloqueado sem validação → 422', start1.body?.erro?.codigo === 'VALIDACAO_FARMACEUTICA_PENDENTE');
+  const ph = await call('farmacia', 'PATCH', `/api/v1/appointments/${ci.body.id}/pharma-validation`, { status: 'validado' });
+  check('farmácia valida prescrição', ph.body?.validacao_farmaceutica === 'validado');
+  check('recepção não valida farmácia → 403', (await call('recepcao', 'PATCH', `/api/v1/appointments/${ci.body.id}/pharma-validation`, { status: 'validado' })).status === 403);
+  await call('faturamento', 'PATCH', `/api/v1/appointments/${ci.body.id}/authorization`, { status: 'autorizado', numero_guia: 'G-778899', senha: 'SENHA123' });
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${ci.body.id}/status`, { status: 'em_atendimento' });
+  const done = await call('recepcao', 'PATCH', `/api/v1/appointments/${ci.body.id}/status`, { status: 'realizado' });
+  check('realizado → baixa de estoque (consumida) e financeiro faturado',
+        done.body?.estoque?.reservas?.every((r: any) => r.status === 'consumida') && done.body?.financeiro?.status === 'faturado', done.body);
+
+  section('11. Mapa cirúrgico (somente equipe) com leito pós-operatório');
+  const sb = (await avail('bot', { tipo: 'cirurgia', procedimento_codigo: '30602238-MAST', data_inicio: D1, data_fim: D2 })).body.resultados[0];
+  check('bot: cirurgia → REQUER_ATENDIMENTO_HUMANO', sb.bloqueios[0]?.codigo === 'REQUER_ATENDIMENTO_HUMANO' && sb.slots.length === 0);
+  const sr = (await avail('recepcao', { tipo: 'cirurgia', procedimento_codigo: '30602238-MAST', cpf: '52998224725', data_inicio: D1, data_fim: D2, limite: 2 })).body.resultados[0];
+  const cs = await call('recepcao', 'POST', '/api/v1/appointments', {
+    slot_token: sr.slots[0].slot_token, paciente: { cpf: '52998224725' },
+    guia: { numero: 'G-55001', senha: 'AUT-9981' },
+    cirurgia: { anestesia: 'geral', lateralidade: 'esquerda', equipe: [{ profissional_id: '30000000-0000-4000-8000-000000000005', papel: 'anestesista' }] },
+  });
+  check('cirurgia agendada: RPA, equipe, OPME reservado e leito de enfermaria',
+        cs.status === 201 && cs.body?.cirurgia?.leito_pos_operatorio?.tipo === 'enfermaria' && cs.body?.cirurgia?.opme === true
+        && cs.body?.cirurgia?.equipe?.length === 2 && cs.body?.financeiro?.status === 'autorizado', cs.body);
+
+  section('12. Encaixe (recepção) com justificativa obrigatória');
+  const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
+                profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
+  check('encaixe sem motivo → 422', (await call('recepcao', 'POST', '/api/v1/appointments', enc)).status === 422);
+  const e1 = await call('recepcao', 'POST', '/api/v1/appointments', { ...enc, encaixe_motivo: 'Neutropenia febril — reavaliação urgente' });
+  check('encaixe criado', e1.status === 201 && e1.body?.subtipo === 'encaixe', e1.body);
+  check('bot não faz encaixe (sem slot_token) → 400', (await call('bot', 'POST', '/api/v1/appointments', enc, { 'idempotency-key': 'enc-bot' })).status === 400);
+
+  section('13. Reagendamento pelo WhatsApp');
+  const tcSlots = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001095-TC', data_inicio: D2, data_fim: D2, limite: 1 })).body.resultados[0].slots;
+  const rs = await call('bot', 'PATCH', `/api/v1/appointments/${tcId}/reschedule`, { slot_token: tcSlots[0].slot_token, telefone: newPatient(ok[0] ? Number(racers.indexOf(ok[0])) + 1 : 1).telefone, motivo: 'Conflito com trabalho' }, { 'idempotency-key': 'resched-1' });
+  check('antigo = reagendado, novo agendamento criado', rs.body?.agendamento_anterior?.status === 'reagendado' && rs.body?.novo_agendamento?.status === 'agendado', rs.body);
+
+  section('14. Isolamento multi-tenant');
+  const vida = await call('botVida', 'GET', `/api/v1/appointments/patient?telefone=${encodeURIComponent(MARIA)}`);
+  check('tenant B vê apenas a SUA Maria (prontuário OV-0001), sem agendamentos do tenant A',
+        vida.body?.pacientes?.length === 1 && vida.body.pacientes[0].paciente.prontuario === 'OV-0001' && vida.body.pacientes[0].agendamentos.length === 0, vida.body);
+  const forged = await call('botVida', 'POST', '/api/v1/appointments', { slot_token: tcSlots[0].slot_token, paciente: { telefone: MARIA } }, { 'idempotency-key': 'x-tenant' });
+  check('slot_token do tenant A rejeitado no tenant B', forged.status === 400 && forged.body?.erro?.codigo === 'SLOT_TOKEN_INVALIDO');
+  check('preparo de agendamento do tenant A pelo tenant B → 404', (await call('botVida', 'GET', `/api/v1/appointments/${petId}/preparo?telefone=${encodeURIComponent(MARIA)}`)).status === 404);
+
+  section('15. Auditoria e webhooks');
+  const au = await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${extra[0].body.id}`);
+  check('auditoria: criação e cancelamento com origem whatsapp_ia e motivo',
+        au.body?.eventos?.some((e: any) => e.acao === 'cancelado' && e.origem === 'whatsapp_ia' && e.status_anterior === 'agendado' && e.motivo === 'Paciente viajará'), au.body);
+  let immutable = false;
+  try { await pool.query(`UPDATE audit_logs SET reason = 'x'`); } catch { immutable = true; }
+  check('audit_logs é imutável para o papel da aplicação', immutable);
+  const gotAll = await waitFor(() => ['appointment.created', 'appointment.preparo', 'appointment.confirmed', 'appointment.cancelled',
+    'waitlist.slot_available', 'appointment.pharma_validated', 'appointment.rescheduled', 'inventory.low_stock'].every((t) => events.some((e) => e.event_type === t)));
+  check(`webhooks entregues e assinados (${events.length} eventos recebidos)`, gotAll && events.every((e) => e.signature_ok),
+        [...new Set(events.map((e) => e.event_type))]);
+
+  console.log(`\n${failed ? '❌' : '✅'} ${passed} verificações OK, ${failed} falha(s)`);
+  worker.kill(); receiver.close(); server.close(); await pool.end();
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,55 @@
+filters:
+  and:
+    - 'file.ext == "md"'
+    - or:
+        - 'tipo == "projeto"'
+        - 'tipo == "infra"'
+
+formulas:
+  github_link: 'if(github_repo, link("https://github.com/" + github_repo, github_repo), "")'
+  supabase_link: 'if(supabase_project_ref, link("https://supabase.com/dashboard/project/" + supabase_project_ref, supabase_project_name + " (" + supabase_project_ref + ")"), "")'
+  dias_sem_revisao: 'if(revisado_em, (today() - date(revisado_em)).days, "")'
+
+properties:
+  note.status:
+    displayName: Status
+  formula.github_link:
+    displayName: "GitHub"
+  formula.supabase_link:
+    displayName: "Supabase"
+  note.supabase_region:
+    displayName: "Região"
+  formula.dias_sem_revisao:
+    displayName: "Dias sem revisão"
+  note.plataforma:
+    displayName: Plataforma
+  note.projeto:
+    displayName: Projeto
+
+views:
+  - type: table
+    name: "Projetos"
+    filters: 'tipo == "projeto"'
+    order:
+      - file.name
+      - status
+      - formula.github_link
+      - formula.supabase_link
+      - supabase_region
+      - formula.dias_sem_revisao
+    sort:
+      - property: file.name
+        direction: ASC
+
+  - type: table
+    name: "Infraestrutura"
+    filters: 'tipo == "infra"'
+    groupBy:
+      property: projeto
+      direction: ASC
+    order:
+      - file.name
+      - plataforma
+      - projeto
+      - formula.github_link
+      - formula.supabase_link

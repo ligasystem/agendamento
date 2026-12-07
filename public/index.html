@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OncoAgenda — Central de Agendamento Oncológico</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Login por API Key (papéis: recepcao, farmacia, faturamento, admin) -->
+  <section id="login" class="login">
+    <form id="loginForm" class="card login-card">
+      <h1>OncoAgenda</h1>
+      <p class="muted">Central de Agendamento Oncológico Integrado</p>
+      <label>API Key do usuário/estação
+        <input id="apiKey" type="password" autocomplete="off" placeholder="onco_xxxxxx_..." required>
+      </label>
+      <details class="demo-keys">
+        <summary>Chaves de demonstração (seed)</summary>
+        <button type="button" data-key="onco_recesp01_demoRecepcao2026">Recepção — Hospital Esperança</button>
+        <button type="button" data-key="onco_faresp01_demoFarmacia2026">Farmácia — Hospital Esperança</button>
+        <button type="button" data-key="onco_fatesp01_demoFaturamento2026">Faturamento — Hospital Esperança</button>
+        <button type="button" data-key="onco_admesp01_demoAdmin2026">Administrador — Hospital Esperança</button>
+        <button type="button" data-key="onco_recvid01_demoRecepcaoVida2026">Recepção — Clínica Onco Vida (outro tenant)</button>
+      </details>
+      <button class="primary" type="submit">Entrar</button>
+      <p id="loginError" class="error"></p>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">OncoAgenda <span id="tenantName"></span></div>
+      <nav id="tabs">
+        <button data-tab="agenda" class="active">Agenda</button>
+        <button data-tab="novo">Novo agendamento</button>
+        <button data-tab="estoque">Estoque</button>
+        <button data-tab="financeiro">Financeiro</button>
+        <button data-tab="fila">Fila de espera</button>
+        <button data-tab="auditoria">Auditoria</button>
+        <button data-tab="webhooks" data-role="admin">Webhooks</button>
+      </nav>
+      <div class="user"><span id="roleBadge" class="badge"></span><button id="logout" class="link">Sair</button></div>
+    </header>
+
+    <main>
+      <!-- AGENDA -->
+      <section id="tab-agenda" class="tab">
+        <div class="toolbar">
+          <input type="date" id="agDate">
+          <select id="agType">
+            <option value="">Todas as agendas</option>
+            <option value="consulta">Consultas</option>
+            <option value="exame">Exames</option>
+            <option value="cirurgia">Mapa cirúrgico</option>
+            <option value="medicacao">Central de infusão</option>
+          </select>
+          <select id="agStatus">
+            <option value="">Todos os status</option>
+            <option>agendado</option><option>confirmado</option><option>em_atendimento</option>
+            <option>realizado</option><option>faltou</option><option>cancelado</option><option>reagendado</option>
+          </select>
+          <button id="agRefresh">Atualizar</button>
+          <span id="agSummary" class="muted"></span>
+        </div>
+        <div id="agList"></div>
+      </section>
+
+      <!-- NOVO AGENDAMENTO -->
+      <section id="tab-novo" class="tab" hidden>
+        <div class="grid2">
+          <form id="searchForm" class="card">
+            <h2>Buscar disponibilidade</h2>
+            <div class="row">
+              <label>Tipo
+                <select name="tipo" id="nvTipo">
+                  <option value="consulta">Consulta</option><option value="exame">Exame</option>
+                  <option value="cirurgia">Cirurgia</option><option value="medicacao">Medicação / Infusão</option>
+                </select>
+              </label>
+              <label>Procedimento <select name="procedimento_id" id="nvProc"></select></label>
+            </div>
+            <label id="nvProtoWrap" hidden>Protocolo terapêutico <select name="protocolo" id="nvProto"></select></label>
+            <div class="row">
+              <label>CPF do paciente <input name="cpf" placeholder="somente números"></label>
+              <label>ou WhatsApp <input name="telefone" placeholder="+5511999990001"></label>
+            </div>
+            <div class="row">
+              <label>Convênio <select name="convenio_id" id="nvConv"><option value="">(do cadastro)</option></select></label>
+              <label>Plano <select name="plano_id" id="nvPlano"><option value="">—</option></select></label>
+            </div>
+            <div class="row">
+              <label>De <input type="date" name="data_inicio" id="nvIni" required></label>
+              <label>Até <input type="date" name="data_fim" id="nvFim" required></label>
+              <label>Período <select name="periodo"><option value="qualquer">Qualquer</option><option value="manha">Manhã</option><option value="tarde">Tarde</option></select></label>
+            </div>
+            <label class="check"><input type="checkbox" id="nvParticular"> Aceita particular se não houver cobertura</label>
+            <button class="primary" type="submit">Buscar horários</button>
+            <hr>
+            <details>
+              <summary><b>Encaixe</b> (fora da grade, com justificativa obrigatória)</summary>
+              <div class="row">
+                <label>Início <input type="datetime-local" id="encInicio"></label>
+                <label>Sala <select id="encSala"></select></label>
+              </div>
+              <label>Profissional <select id="encProf"></select></label>
+              <label>Justificativa <input id="encMotivo" placeholder="Ex.: neutropenia febril, reavaliação urgente"></label>
+              <button type="button" id="encBtn">Registrar encaixe</button>
+            </details>
+          </form>
+          <div id="searchResult" class="card"><p class="muted">Selecione os filtros e busque os horários. A busca já verifica cobertura, estoque crítico e preparo.</p></div>
+        </div>
+      </section>
+
+      <section id="tab-estoque" class="tab" hidden><div id="stockList"></div></section>
+      <section id="tab-financeiro" class="tab" hidden>
+        <div class="toolbar">
+          <select id="finStatus">
+            <option value="">Todos</option><option>pendente_autorizacao</option><option>autorizado</option><option>negado</option>
+            <option>isento_coberto</option><option>particular_pendente</option><option>particular_pago</option><option>faturado</option><option>cancelado</option>
+          </select>
+          <button id="finRefresh">Atualizar</button>
+        </div>
+        <div id="finList"></div>
+      </section>
+      <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
+      <section id="tab-auditoria" class="tab" hidden><div id="auditList"></div></section>
+      <section id="tab-webhooks" class="tab" hidden><div id="hookList"></div></section>
+    </main>
+  </div>
+
+  <dialog id="modal"><form method="dialog" id="modalForm"><div id="modalBody"></div>
+    <menu><button value="cancel">Fechar</button><button id="modalOk" value="ok" class="primary">Confirmar</button></menu></form></dialog>
+  <div id="toast"></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

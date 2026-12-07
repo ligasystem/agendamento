@@ -1,0 +1,88 @@
+# OncoAgenda — Agendamento Hospitalar Oncológico Integrado
+
+Base de um sistema de agendamento oncológico multi-tenant, inspirado nas agendas do Philips Tasy:
+
+- **Agendas:** Consultas (primeira, retorno, parecer, encaixe), Exames (PET-CT, TC, RM, US, mamografia, biópsia, laboratório), **Mapa Cirúrgico** (sala, RPA, equipe, OPME e leito/UTI pós-op) e **Central de Infusão** (poltrona ou leito, duração dinâmica por protocolo, validação farmacêutica).
+- **Estoque integrado:** reserva de radiofármacos, contrastes, quimioterápicos, kits e OPME no agendamento. Baixa na realização e estorno no cancelamento ou na falta. Ledger imutável.
+- **Financeiro integrado:** cobertura por convênio, plano e procedimento; guia e autorização; coparticipação; carteirinha vencida; pendência financeira; status do agendamento até o faturamento.
+- **API para agente de IA no WhatsApp:** slots assinados, idempotência, controle de concorrência, mensagens prontas e webhooks assinados (outbox).
+- **Multi-tenant** com Row-Level Security no PostgreSQL, licenças por módulo (`agendamento` e `whatsapp`) e auditoria append-only.
+
+📐 Arquitetura, modelo de dados e fluxo transacional: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md)
+🔌 Contrato das tools do agente: [`docs/openapi.yaml`](docs/openapi.yaml)
+🧪 Payloads e roteiro de testes: [`docs/PAYLOADS.md`](docs/PAYLOADS.md)
+
+## Ambientes publicados
+| Plataforma | Alvo |
+|---|---|
+| GitHub | [`ligasystem/agendamento`](https://github.com/ligasystem/agendamento) |
+| Supabase | projeto **Agendamento** · ref `kurxfcibitxlwierplta` · sa-east-1 |
+
+O mapeamento fica registrado no **second brain** (vault do Obsidian em [`second-brain/`](second-brain/), nota `Projetos/OncoAgenda.md`).
+Antes de qualquer push ou migration, rode `npm run verify:targets`: o script confere o remoto git e o ref do Supabase contra essa nota.
+Setup do Supabase (papéis, senhas, pooler): `second-brain/Infra/Supabase - Agendamento.md`.
+
+## Stack
+Node.js 22 + TypeScript + Express + `pg`, validação com Zod. PostgreSQL 16 com `btree_gist`, RLS, `EXCLUDE` constraints e funções SQL. A Web UI é em JavaScript puro, sem build.
+
+## Como rodar
+
+```bash
+npm install
+cp .env.example .env
+```
+
+```bash
+sudo -u postgres psql -f db/roles.sql
+```
+
+```bash
+npm run db:reset
+```
+
+```bash
+npm start
+```
+
+Em outros terminais:
+
+```bash
+npm run worker
+```
+
+```bash
+npm run mock:whatsapp
+```
+
+Abra http://localhost:3000 e entre com `onco_recesp01_demoRecepcao2026` (Recepção). As outras chaves estão em `docs/PAYLOADS.md`.
+
+### Teste ponta a ponta
+
+```bash
+npm run e2e
+```
+O teste recria o banco e executa 52 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria e entrega dos webhooks.
+
+## Estrutura
+```
+db/roles.sql                      papéis do Postgres: onco_owner, onco_app (sem BYPASSRLS), onco_worker
+db/migrations/001_schema.sql      tabelas, enums, FKs compostas por tenant, EXCLUDE anti-overbooking
+db/migrations/002_security.sql    RLS em todas as tabelas, grants, auth de API key, protocolo sequencial
+db/migrations/003_scheduling_functions.sql  slot_conflicts() e free_bed()
+db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
+src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
+src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox
+src/routes/api.ts                 /api/v1 (bot + backoffice)
+src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
+public/                           Web UI
+scripts/                          db-reset, mock do WhatsApp, e2e
+```
+
+## Próximos passos sugeridos para produção
+- **Estoque por data:** saldo consciente do tempo, com cota diária de FDG-18F por lote do cíclotron e validade por lote (FEFO).
+- **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
+- **Integração HL7/FHIR** com o prontuário: prescrição oncológica eletrônica e resultados de exames.
+- **Usuários nominais** (SSO/OIDC) na UI. Hoje a UI usa API keys por estação.
+- **Gestão de segredos:** rotação de chaves e criptografia de PII em repouso (CPF/telefone com `pgcrypto` ou KMS).
+- **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
+- **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
