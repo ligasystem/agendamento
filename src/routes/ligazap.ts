@@ -11,7 +11,7 @@ import { errorHandler } from '../middleware/errors.js';
 import {
   connectorConfig, ligazapBusySchema, ligazapCancel, ligazapCancelSchema, ligazapCreate, ligazapCreateSchema, ligazapRequest,
   ligazapRequestSchema, ligazapReschedule, ligazapRescheduleSchema, ligazapStatus, ligazapStatusSchema, listBusy,
-  listInsurers, listProfessionals, listSpecialties,
+  listInsurers, listProfessionals, listSchedule, listSpecialties,
 } from '../services/ligazap.js';
 
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
@@ -32,6 +32,8 @@ ligazap.get('/configuracao', h(async (req, res) => {
 ligazap.get('/especialidades', h(async (req, res) => { res.json({ itens: await tx(req, listSpecialties) }); }));
 ligazap.get('/convenios', h(async (req, res) => { res.json({ itens: await tx(req, listInsurers) }); }));
 ligazap.get('/profissionais', h(async (req, res) => { res.json({ itens: await tx(req, listProfessionals) }); }));
+
+ligazap.get('/grade', h(async (req, res) => { res.json({ itens: await tx(req, listSchedule) }); }));
 
 ligazap.get('/ocupados', h(async (req, res) => {
   const q = ligazapBusySchema.parse(req.query);

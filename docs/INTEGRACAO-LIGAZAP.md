@@ -19,6 +19,7 @@ Paciente ─WhatsApp─▶ LigaZap (assistente)  ── conector (https, Bearer)
 | `listarEspecialidades` | `GET /especialidades` | `itens[]`: `id` (código, ex. `ONC_CLIN`), `nome`, `tipo` |
 | `listarConvenios` | `GET /convenios` | `itens[]`: `id`, `nome` |
 | `listarProfissionais` | `GET /profissionais` | `itens[]`: `id`, `nome`, `especialidade_id`, `registro` |
+| `listarGrade` (*) | `GET /grade` | `itens[]`: `profissional_id`, `dia_semana` (0 = domingo), `hora_inicio`, `hora_fim`, `duracao_min` |
 | `listarOcupados` | `GET /ocupados?inicio=&fim=` | `itens[]`: `profissional_id`, `inicio`, `fim` (até 92 dias) |
 | `criarAgendamento` | `POST /agendamentos` | `201 { id, protocolo, status }` (`id` vira o `externo_id` no LigaZap) |
 | `remarcarAgendamento` | `POST /agendamentos/{{anterior_externo_id}}/remarcar` | `201 { id, ... }` |
@@ -27,6 +28,9 @@ Paciente ─WhatsApp─▶ LigaZap (assistente)  ── conector (https, Bearer)
 | `enviarPedido` | `POST /pedidos` | `201 { id }` (entra na fila de espera) |
 | — | `GET /configuracao` | JSON pronto para colar no LigaZap |
 
+(*) `listarGrade` exige a versão do LigaZap com essa operação (a grade passa a ser cadastrada **só no LigaSystem** e fica
+só leitura no LigaZap). Na versão anterior, o LigaZap recusa salvar com `listarGrade`: tire esse item do JSON e cadastre a grade nos dois.
+
 Chave: papel `api_bot_whatsapp` (a chave da recepção ou de outros papéis recebe 403). Erros trazem `mensagem`
 no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPONIVEL: ...`).
 
@@ -34,6 +38,8 @@ no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPO
 
 - **Uma especialidade do LigaZap = um procedimento de consulta** agendável pelo WhatsApp (`bot_bookable`): o de
   primeira consulta; sem ele, o primeiro em ordem alfabética. Retorno e parecer continuam com a recepção.
+- **Grade** enviada: as grades de consulta liberadas para o WhatsApp e válidas hoje; `duracao_min` = duração da 1ª consulta,
+  com o mesmo início do LigaSystem (os horários do LigaZap caem na grade daqui).
 - **Profissionais** enviados: médicos ativos com grade de consulta liberada para o WhatsApp (`allow_bot`).
 - **Ocupados** = o dia inteiro do profissional **menos** os horários livres do LigaSystem para aquele procedimento
   (sala, bloqueios, antecedência mínima e conflitos já descontados). O LigaZap só oferece o que sobra.
@@ -60,10 +66,9 @@ no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPO
    - Tempo máximo: **20 s** (o Render gratuito pode demorar a acordar).
    - Ligue "sincronizar catálogo" e "sincronizar ocupados" (30 dias).
    - Operações: cole o JSON abaixo. Salve, teste `listarEspecialidades` e clique em "Sincronizar agora".
-3. **Grade no LigaZap:** para cada profissional sincronizado, cadastre a grade com o **mesmo início** do LigaSystem e
-   **duração = duração do procedimento** (ex.: Oncologia clínica 1ª consulta = 40 min, grade do LigaSystem de 20 em 20 min,
-   início 08:00 → no LigaZap 08:00 a 12:00, duração 40). Os ocupados escondem o que estiver tomado.
-   Alternativa sem grade: **modo solicitação** do assistente: cada pedido vira um item da fila de espera aqui.
+3. **Grade:** cadastre só no LigaSystem (importador `cadastro/*.yaml`). Com a operação `listarGrade`, o LigaZap copia a grade
+   junto com os cadastros (de hora em hora ou em "Sincronizar agora") e a mostra só para leitura em Agenda e assistente.
+   Sem ela (LigaZap antigo): cadastre no LigaZap o **mesmo início** e **duração = duração do procedimento**.
 4. Teste pelo **simulador** do LigaZap e confira o agendamento no painel do LigaSystem.
 
 ## Operações (colar no LigaZap)
@@ -83,6 +88,11 @@ no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPO
   "listarProfissionais": {
     "metodo": "GET",
     "caminho": "/profissionais",
+    "lista": "itens"
+  },
+  "listarGrade": {
+    "metodo": "GET",
+    "caminho": "/grade",
     "lista": "itens"
   },
   "listarOcupados": {
@@ -158,7 +168,7 @@ no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPO
 
 ## Teste de contrato
 
-Roda o `backend/conector.js` real do LigaZap contra a API local (23 verificações):
+Roda o `backend/conector.js` real do LigaZap contra a API local (24 verificações):
 
 ```bash
 npm run db:reset

@@ -12,8 +12,7 @@ tags: [runbook, ligazap, whatsapp]
    - tempo máximo **20 s**, sincronizar catálogo e ocupados (30 dias)
    - Operações: copiar o JSON de `docs/INTEGRACAO-LIGAZAP.md`
    - Testar `listarEspecialidades` → "Sincronizar agora"
-3. LigaZap → Agenda: grade de cada profissional sincronizado (mesmo início do LigaSystem; duração = procedimento).
-   `hospital-exemplo`: Dra. Exemplo Silva (Oncologia clínica) seg–sex 08:00–12:00, 40 min; Dr. Exemplo Santos (Mastologia) ter e qui 13:00–17:00, 30 min.
+3. Grade: **só no LigaSystem**. Com a operação `listarGrade` (versão do LigaZap com grade da integração), o LigaZap copia a grade a cada sincronização do catálogo e a mostra só para leitura.
 4. Testar pelo simulador do LigaZap e conferir no painel do LigaSystem.
 
 Problemas: diário da integração no LigaZap mostra `CODIGO: mensagem` (ex.: `HORARIO_INDISPONIVEL`).

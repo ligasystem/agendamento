@@ -23,7 +23,7 @@ reenvio automático, ordem por consulta e diário sem dados do paciente.
 - Pedidos (modo solicitação) viram itens da fila de espera.
 
 ## Consequências
-- A grade dos profissionais precisa ser cadastrada também no LigaZap (o conector não sincroniza grade), com o mesmo início e duração = procedimento.
+- Grade cadastrada **só no LigaSystem**: o conector do LigaZap ganhou a operação `listarGrade` (rota `GET /ligazap/grade`); no LigaZap a grade dos profissionais da integração fica só leitura e é refeita a cada sincronização do catálogo.
 - Retorno, parecer, exames, infusão e cirurgia seguem pela recepção.
 - Com o Render gratuito dormindo, a 1ª chamada pode falhar; o conector tenta de novo (2, 4, 8 min…). Tempo máximo no LigaZap: 20 s.
 - Próximo passo possível (exige mudar o LigaZap): consulta de horários em tempo real e aviso imediato ao paciente quando a recepção remarca.

@@ -53,6 +53,13 @@ async function main() {
     const prof = await chamar('listarProfissionais', {});
     check('profissionais com especialidade', prof.itens.length > 0 && prof.itens.every((i: any) => i.especialidade_id), prof.itens);
 
+    const grade = await chamar('listarGrade', {});
+    const ana = prof.itens.find((i: any) => i.nome === 'Dra. Ana Souza');
+    const gAna = grade.itens.filter((g: any) => g.profissional_id === ana?.id);
+    check('grade no formato do LigaZap (0 = domingo; duração = 1ª consulta)', gAna.length === 5
+      && gAna.every((g: any) => g.dia_semana >= 1 && g.dia_semana <= 5 && g.hora_inicio === '08:00' && g.hora_fim === '12:00' && g.duracao_min === 40)
+      && grade.itens.every((g: any) => prof.itens.some((p: any) => p.id === g.profissional_id)), grade.itens.slice(0, 6));
+
     console.log('\n▶ Horários ocupados');
     const de = new Date(), ate = new Date(Date.now() + 14 * 864e5);
     const oc = await chamar('listarOcupados', { inicio: de.toISOString(), fim: ate.toISOString() });

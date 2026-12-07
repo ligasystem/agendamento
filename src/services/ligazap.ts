@@ -25,7 +25,7 @@ import { AppError, notFound } from '../lib/errors.js';
 import { isValidCpf, normalizePhone } from '../lib/format.js';
 import { encodeSlot } from '../lib/slotToken.js';
 import { audit } from './audit.js';
-import { getProcedure, type Procedure } from './catalog.js';
+import { getProcedure, occupancyMinutes, type Procedure } from './catalog.js';
 import { findSlots, type SlotRow } from './availability.js';
 import { cancelAppointment, confirmAppointment, createAppointment, getAppointment, rescheduleAppointment } from './appointments.js';
 import { addToWaitlist } from './waitlist.js';
@@ -126,6 +126,33 @@ async function bookableProfessionals(db: Db) {
   return rows as { id: string; nome: string; especialidade_id: string; registro: string | null }[];
 }
 export const listProfessionals = bookableProfessionals;
+
+// =====================================================================================
+// Grade (a grade é cadastrada só no LigaSystem; o LigaZap copia de hora em hora)
+// =====================================================================================
+/**
+ * Uma linha por grade de consulta liberada para o WhatsApp e válida hoje. dia_semana no padrão do LigaZap
+ * (0 = domingo); duracao_min = ocupação do procedimento da especialidade (os inícios do LigaZap caem na grade daqui).
+ */
+export async function listSchedule(db: Db) {
+  const procs = await mainProcedures(db);
+  const profs = await bookableProfessionals(db);
+  if (!profs.length) return [];
+  const { rows } = await db.query(
+    `SELECT t.professional_id, t.weekday % 7 AS dia_semana, to_char(t.start_time, 'HH24:MI') AS hora_inicio,
+            to_char(t.end_time, 'HH24:MI') AS hora_fim, t.procedure_ids
+       FROM schedule_templates t
+      WHERE t.active AND t.allow_bot AND t.appointment_type = 'consulta' AND t.professional_id = ANY($1)
+        AND t.valid_from <= current_date AND (t.valid_until IS NULL OR t.valid_until >= current_date)
+      ORDER BY t.professional_id, t.weekday, t.start_time`, [profs.map((p) => p.id)]);
+  const specOf = new Map(profs.map((p) => [p.id, p.especialidade_id]));
+  return rows.flatMap((r: any) => {
+    const p = procs.get(specOf.get(r.professional_id)!);
+    if (!p || (r.procedure_ids && !r.procedure_ids.includes(p.id))) return [];
+    return [{ profissional_id: r.professional_id, dia_semana: r.dia_semana, hora_inicio: r.hora_inicio, hora_fim: r.hora_fim,
+              duracao_min: occupancyMinutes(p, null) }];
+  });
+}
 
 // =====================================================================================
 // Horários ocupados
@@ -343,6 +370,7 @@ export function connectorConfig(baseUrl: string) {
       listarEspecialidades: { metodo: 'GET', caminho: '/especialidades', lista: 'itens' },
       listarConvenios: { metodo: 'GET', caminho: '/convenios', lista: 'itens' },
       listarProfissionais: { metodo: 'GET', caminho: '/profissionais', lista: 'itens' },
+      listarGrade: { metodo: 'GET', caminho: '/grade', lista: 'itens' },
       listarOcupados: { metodo: 'GET', caminho: '/ocupados', query: { inicio: '{{inicio}}', fim: '{{fim}}' }, lista: 'itens' },
       criarAgendamento: {
         metodo: 'POST', caminho: '/agendamentos',
