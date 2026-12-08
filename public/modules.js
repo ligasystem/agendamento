@@ -61,7 +61,7 @@ export const MODULOS = [
       { nome: 'Controle de Infecção (CCIH)', desc: 'Liberação de antimicrobiano com revisão no 3º dia, vigilância de IRAS e germe multirresistente, precauções de isolamento.', status: 'integrado', ir: { tab: 'ccih' } },
       { nome: 'Manutenção', desc: 'Ordens de serviço e planos de preventiva; equipamento parado sai da agenda.', status: 'integrado', ir: { tab: 'manutencao' } },
       { nome: 'Qualidade / Acreditação', desc: 'Trilha de auditoria de todas as ações do sistema.', status: 'integrado', ir: { tab: 'auditoria' } },
-      { nome: 'SAME', desc: 'Arquivo médico e estatística.', status: 'em_breve' },
+      { nome: 'SAME', desc: 'Arquivo de prontuários físicos: volumes e local, pedidos com prazo, devolução, extravio e separação da agenda.', status: 'integrado', ir: { tab: 'same' } },
       { nome: 'SOS / Emergência Interna', desc: 'Códigos azul, amarelo e não clínicos, cronologia da parada com metas de choque e adrenalina, debriefing e carrinho de emergência.', status: 'integrado', ir: { tab: 'sos' } },
       { nome: 'Segurança do Paciente', desc: 'Notificação de incidentes e eventos adversos, análise de causa, plano de ação e prazo da ANVISA (Notivisa).', status: 'integrado', ir: { tab: 'seguranca' } },
       { nome: 'Usuários e Acessos', desc: 'Logins, papéis e redefinição de senha.', status: 'integrado', ir: { tab: 'usuarios' }, role: 'admin' },

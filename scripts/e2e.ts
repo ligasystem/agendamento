@@ -2090,6 +2090,69 @@ async function main() {
   check('desativar caixa; abrir em caixa inativo → 422', (await call('admin', 'POST', `/api/v1/cash/registers/${cx_g1?.id}/deactivate`, {})).body?.caixas?.find((c: any) => c.id === cx_g1?.id)?.ativo === false
         && (await call('recepcao', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g1?.id, troco: 0 })).body?.erro?.codigo === 'CAIXA_INATIVO');
 
+  section('11zl. SAME: volumes físicos, pedidos com prazo por finalidade, devolução, extravio e separação da agenda');
+  const sm_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => call(role, 'POST', `/api/v1/same${path}`, b);
+  check('paciente sem volume físico', (await call('recepcao', 'GET', '/api/v1/same/patient?prontuario=PR-000101')).body?.volumes?.length === 0);
+  check('prontuário inexistente → 404', (await call('recepcao', 'GET', '/api/v1/same/patient?prontuario=PR-999999')).status === 404);
+  await sm_post('/volumes', { prontuario: 'pr-000101', local: 'Arquivo A · Estante 3 · Prateleira 2' });
+  const sm_q = await sm_post('/volumes', { prontuario: 'PR-000101', local: 'Arquivo A · Estante 3 · Prateleira 2', observacao: 'Quimioterapia 2026' });
+  const [sm_v1, sm_v2] = sm_q.body?.volumes ?? [];
+  check('volumes 1 e 2 abertos no arquivo', sm_q.status === 201 && sm_v1?.numero === 1 && sm_v2?.numero === 2 && sm_v2.situacao === 'arquivado' && sm_v1.historico[0]?.tipo === 'abertura', sm_q.body);
+  const sm_p1 = await sm_post('/loans', { volume_id: sm_v1?.id, setor: 'Faturamento', solicitante: 'Ana do faturamento', finalidade: 'faturamento' });
+  check('pedido de faturamento com prazo de 3 dias úteis', sm_p1.status === 201 && /^SM-\d{4}-\d{6}$/.test(sm_p1.body.codigo) && sm_p1.body.situacao === 'solicitado'
+        && sm_p1.body.prazo > addD(today(), 2) && sm_p1.body.prazo <= addD(today(), 7), sm_p1.body);
+  check('segundo pedido do mesmo volume → 409', (await sm_post('/loans', { volume_id: sm_v1?.id, setor: 'Ambulatório', solicitante: 'Dra. Paula', finalidade: 'assistencial' })).body?.erro?.codigo === 'VOLUME_JA_SOLICITADO');
+  check('jurídico pela recepção → 403', (await sm_post('/loans', { volume_id: sm_v2?.id, setor: 'Jurídico', solicitante: 'Dr. Marcos', finalidade: 'juridico' })).body?.erro?.codigo === 'AUTORIZACAO_NECESSARIA');
+  const sm_pj = await sm_post('/loans', { volume_id: sm_v2?.id, setor: 'Jurídico', solicitante: 'Dr. Marcos', finalidade: 'juridico' }, 'admin');
+  check('jurídico autorizado pelo admin', sm_pj.status === 201 && /admin/.test(sm_pj.body.autorizado_por), sm_pj.body);
+  check('devolver antes da entrega → 409', (await sm_post(`/loans/${sm_pj.body?.id}/return`, {})).body?.erro?.codigo === 'SITUACAO_INVALIDA');
+  check('cancelar sem motivo → 400', (await sm_post(`/loans/${sm_pj.body?.id}/cancel`, {})).status === 400);
+  const sm_cn = await sm_post(`/loans/${sm_pj.body?.id}/cancel`, { motivo: 'Processo arquivado pelo jurídico' });
+  check('pedido cancelado', sm_cn.body?.situacao === 'cancelado' && sm_cn.body.motivo === 'Processo arquivado pelo jurídico');
+  check('prazo além de 30 dias → 422', (await sm_post('/loans', { volume_id: sm_v2?.id, setor: 'Auditoria', solicitante: 'Enf. Rita', finalidade: 'auditoria', prazo: addD(today(), 40) })).body?.erro?.codigo === 'PRAZO_INVALIDO');
+  const sm_e1 = await sm_post(`/loans/${sm_p1.body?.id}/deliver`, { entregue_a: 'Ana do faturamento' });
+  const sm_c1 = (await call('recepcao', 'GET', '/api/v1/same/patient?prontuario=PR-000101')).body;
+  check('entregue: volume emprestado e pedido aberto no volume', sm_e1.body?.situacao === 'entregue' && sm_e1.body.entrega?.a === 'Ana do faturamento'
+        && sm_c1?.volumes?.[0]?.situacao === 'emprestado' && sm_c1.volumes[0].pedido_aberto?.codigo === sm_p1.body.codigo, sm_c1?.volumes?.[0]);
+  check('mudar local de volume emprestado → 409', (await sm_post(`/volumes/${sm_v1?.id}/location`, { local: 'Arquivo B' })).body?.erro?.codigo === 'VOLUME_FORA_DO_ARQUIVO');
+  await ov_sql(`UPDATE record_loans SET due_on = current_date - 2 WHERE id = $1`, [sm_p1.body?.id]);
+  const sm_at = (await call('faturamento', 'GET', '/api/v1/same/loans?situacao=atrasados')).body;
+  check('lista de atrasados com dias de atraso', sm_at?.pedidos?.length === 1 && sm_at.pedidos[0].dias_atraso === 2 && sm_at.pedidos[0].atrasado, sm_at);
+  const sm_pn = (await call('recepcao', 'GET', '/api/v1/same')).body;
+  check('painel: emprestado, atrasado e por setor', sm_pn?.volumes?.emprestados === 1 && sm_pn.atrasados === 1 && sm_pn.por_setor[0]?.setor === 'Faturamento' && sm_pn.por_setor[0].atrasados === 1, sm_pn);
+  const sm_d1 = await sm_post(`/loans/${sm_p1.body?.id}/return`, { local: 'Arquivo B · Estante 1' });
+  const sm_c2 = (await call('recepcao', 'GET', '/api/v1/same/patient?prontuario=PR-000101')).body;
+  check('devolvido com atraso; volume de volta ao arquivo no novo local', sm_d1.body?.situacao === 'devolvido' && sm_d1.body.devolucao?.no_prazo === false
+        && sm_c2?.volumes?.[0]?.situacao === 'arquivado' && sm_c2.volumes[0].local === 'Arquivo B · Estante 1' && sm_c2.volumes[0].pedido_aberto === null
+        && sm_c2.volumes[0].historico[0]?.nota?.includes('com atraso'), sm_c2?.volumes?.[0]);
+  const sm_p2 = await sm_post('/loans', { volume_id: sm_v2?.id, setor: 'Centro de infusão', solicitante: 'Enf. Rita', finalidade: 'assistencial' });
+  await sm_post(`/loans/${sm_p2.body?.id}/deliver`, { entregue_a: 'Enf. Rita' });
+  check('extravio pela recepção → 403', (await sm_post(`/loans/${sm_p2.body?.id}/lost`, { motivo: 'Não encontrado no setor após busca' })).status === 403);
+  const sm_x = await sm_post(`/loans/${sm_p2.body?.id}/lost`, { motivo: 'Não encontrado no setor após busca' }, 'admin');
+  check('extraviado; novo pedido do volume → 409', sm_x.body?.situacao === 'extraviado'
+        && (await sm_post('/loans', { volume_id: sm_v2?.id, setor: 'Ambulatório', solicitante: 'Dra. Paula', finalidade: 'assistencial' })).body?.erro?.codigo === 'VOLUME_EXTRAVIADO'
+        && (await call('recepcao', 'GET', '/api/v1/same')).body?.extraviados?.[0]?.numero === 2);
+  const sm_lz = await sm_post(`/volumes/${sm_v2?.id}/found`, { local: 'Arquivo A · Estante 3', nota: 'Achado na sala de prescrição' });
+  check('volume localizado volta ao arquivo', sm_lz.body?.volumes?.[1]?.situacao === 'arquivado' && sm_lz.body.volumes[1].historico[0]?.tipo === 'localizado'
+        && (await sm_post(`/volumes/${sm_v2?.id}/found`, { local: 'Arquivo A', nota: 'De novo, por engano' })).body?.erro?.codigo === 'VOLUME_NAO_EXTRAVIADO');
+  // separação da agenda
+  const { rows: [sm_ag] } = await ov_sql(
+    `SELECT (a.start_at AT TIME ZONE 'America/Sao_Paulo')::date::text AS d FROM appointments a JOIN patients p ON p.id = a.patient_id
+      WHERE p.medical_record = 'PR-000101' AND a.status IN ('agendado','confirmado') AND a.start_at > now() ORDER BY a.start_at LIMIT 1`);
+  await sm_post('/volumes', { prontuario: 'PR-000102', local: 'Arquivo A · Estante 4' });
+  const sm_sp = (await call('recepcao', 'GET', `/api/v1/same/pull-list?data=${sm_ag?.d}`)).body;
+  const sm_it = sm_sp?.itens?.find((i: any) => i.prontuario === 'PR-000101');
+  check('lista de separação: volume mais recente do paciente agendado', !!sm_ag && sm_it?.volume?.numero === 2 && sm_it.a_separar && sm_sp.a_separar >= 1, sm_sp);
+  const sm_lt = await sm_post('/pull-list', { data: sm_ag?.d, setor: 'Ambulatório', solicitante: 'Recepção do ambulatório' });
+  check('pedido em lote para os volumes a separar; de novo não duplica', sm_lt.status === 201 && sm_lt.body.criados.length === sm_sp.a_separar && sm_lt.body.a_separar === 0
+        && sm_lt.body.itens.find((i: any) => i.prontuario === 'PR-000101')?.pedido?.situacao === 'solicitado'
+        && (await sm_post('/pull-list', { data: sm_ag?.d, setor: 'Ambulatório', solicitante: 'Recepção do ambulatório' })).body?.criados?.length === 0, sm_lt.body);
+  const sm_ab = (await call('recepcao', 'GET', '/api/v1/same/loans')).body?.pedidos ?? [];
+  check('pedido do lote ligado ao atendimento', sm_ab.some((p: any) => p.paciente.prontuario === 'PR-000101' && p.atendimento && p.finalidade === 'assistencial'));
+  const { rows: [sm_au] } = await ov_sql(`SELECT count(*) FILTER (WHERE action = 'extravio')::int AS ex, count(*) FILTER (WHERE action = 'localizado')::int AS lz
+    FROM audit_logs WHERE entity IN ('record_loan','record_volume')`);
+  check('auditoria do extravio e da localização', sm_au?.ex === 1 && sm_au.lz === 1, sm_au);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

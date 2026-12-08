@@ -72,6 +72,7 @@
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="visitas">Visitas</button>
         <button data-tab="sac">SAC / Ouvidoria</button>
+        <button data-tab="same">Arquivo (SAME)</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -698,6 +699,24 @@
         <div id="cxResumo" class="ld-resumo"></div>
         <div id="cxTurnos"></div>
         <div id="cxFora"></div>
+      </section>
+
+      <section id="tab-same" class="tab" hidden>
+        <div class="toolbar">
+          <input id="smProntuario" placeholder="Prontuário do paciente (PR-…)" style="width:14rem">
+          <button id="smBuscar" class="primary">Buscar</button>
+          <select id="smSituacao"><option value="abertos">Pedidos em aberto</option><option value="atrasados">Em atraso</option><option value="devolvido">Devolvidos</option><option value="todos">Todos</option></select>
+          <button id="smRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Prontuário físico em volumes, com local no arquivo. Pedido → entrega (a quem) → devolução; prazo em dias úteis pela finalidade (assistencial 1, faturamento e auditoria 3, jurídico e pesquisa 5 com autorização do admin). Nada é descartado: guarda mínima de 20 anos (Lei 13.787/2018).</p>
+        <div id="smPaciente"></div>
+        <div id="smResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Pedidos</h3>
+        <div id="smPedidos"></div>
+        <div id="smExtraviados"></div>
+        <h3 class="mn-h">Separação da agenda</h3>
+        <div class="toolbar"><label class="small muted">Dia <input id="smDia" type="date"></label><button id="smLote">Pedir os volumes a separar</button></div>
+        <div id="smSeparacao"></div>
       </section>
 
       <section id="tab-sac" class="tab" hidden>
