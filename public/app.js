@@ -5,7 +5,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
   iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido', disponivel: 'disponível',
   concluida: 'concluída', emergencia: 'emergência', aguardando_triagem: 'aguardando triagem',
-  aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu' };
+  aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu', em_analise: 'em análise' };
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2147,6 +2147,7 @@ async function qtPrescrever(atendimento) {
                  creatinina: n(f.creatinina), limitar_sc: f.limitar_sc === 'sim', ciclo: n(f.ciclo) };
   let calc = await api('POST', '/chemo/calculate', base);
   const g = await ask(`${calc.protocolo.codigo} · ${calc.paciente.nome}`, `<p class="small">SC ${num(calc.sc, 2)} m²${calc.sc_limitada ? ` (real ${num(calc.sc_real, 2)})` : ''}${calc.clcr != null ? ` · ClCr ${num(calc.clcr)} mL/min` : ''} · ${calc.idade} anos</p>
+    ${Object.keys(calc.laboratorio ?? {}).length ? `<p class="muted small">Laboratório (7 dias): ${Object.values(calc.laboratorio).map((l) => `${esc(l.nome)} ${Number(l.valor).toLocaleString('pt-BR')} ${esc(l.unidade)}${l.sinal !== 'normal' ? ' ⚠' : ''}`).join(' · ')}${calc.creatinina_do_laboratorio ? ' (creatinina usada no cálculo)' : ''}</p>` : ''}
     ${qtAlertas(calc.alertas)}${qtItens(calc.itens)}<p class="muted small">Para reduzir uma dose, informe a porcentagem abaixo.</p>`,
     [...calc.itens.map((i) => ({ name: `red_${i.protocolo_droga_id}`, label: `Redução de ${i.droga} (%)`, type: 'number', step: '1' })),
      ...(calc.passou_cumulativa ? [{ name: 'ciencia_cumulativa', label: 'Ciência do médico sobre a dose cumulativa (justificativa)', required: true }] : []),
@@ -2198,6 +2199,145 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Laboratório
+const LB_FLAG = { baixo: '↓ baixo', alto: '↑ alto', critico_baixo: '⚠ crítico baixo', critico_alto: '⚠ crítico alto' };
+const lbFlag = (f) => (f && f !== 'normal' ? `<span class="lb-f lb-f-${esc(f)}">${LB_FLAG[f]}</span>` : '');
+const lbVal = (r) => (r.valor == null ? '—' : Number(r.valor).toLocaleString('pt-BR', { minimumFractionDigits: r.casas, maximumFractionDigits: r.casas }));
+const lbRef = (r) => (r.ref_min != null || r.ref_max != null ? `${r.ref_min != null ? num(r.ref_min, r.casas) : '…'} a ${r.ref_max != null ? num(r.ref_max, r.casas) : '…'} ${esc(r.unidade)}` : '');
+let lbCache = null;
+const loadLab = run(async () => {
+  const r = lbCache = await api('GET', `/lab?situacao=${$('#lbSituacao').value}`);
+  const s = r.resumo;
+  $('#lbResumo').innerHTML = `<div><b>${s.solicitados}</b>a coletar</div><div><b>${s.coletados}</b>coletados</div><div><b>${s.em_analise}</b>em análise</div>
+    <div class="${s.criticos_sem_comunicacao ? 'err' : ''}"><b>${s.criticos_sem_comunicacao}</b>críticos sem comunicação</div><div><b>${s.liberados_hoje}</b>liberados hoje</div>
+    <div><b>${s.tempo_medio_coleta_liberacao_min ?? '—'}${s.tempo_medio_coleta_liberacao_min != null ? ' min' : ''}</b>coleta até liberação (30 d)</div>`;
+  $('#lbLista').innerHTML = table([
+    ['Pedido', (o) => `<b>${esc(o.codigo)}</b>${o.prioridade === 'urgente' ? ` ${badge('urgente')}` : ''}<div class="sub">${dataHora(o.solicitado.em)} · ${esc(o.solicitante)}</div>`],
+    ['Paciente', (o) => `${esc(o.paciente.nome)}<div class="sub">${esc(o.paciente.prontuario ?? '')}${o.atendimento ? ` · ${esc(o.atendimento)}` : ''}</div>`],
+    ['Exames', (o) => esc(o.exames.join(', '))],
+    ['Resultados', (o) => `${o.resultados.filter((x) => x.valor != null).length}/${o.resultados.length}${o.alterados ? ` · ${o.alterados} alterado(s)` : ''}${o.criticos_pendentes ? `<div class="sub ps-alerta">${o.criticos_pendentes} crítico(s) sem comunicação</div>` : ''}`],
+    ['Situação', (o) => badge(o.situacao)],
+    ['', (o) => `<button class="sm primary" data-lb-det="${o.id}">Abrir</button>`],
+  ], r.pedidos);
+  document.querySelectorAll('#tab-laboratorio [data-lb-det]').forEach((b) => b.onclick = run(() => lbDetalhe(b.dataset.lbDet)));
+});
+async function lbDetalhe(id) {
+  const o = await api('GET', `/lab/orders/${id}`);
+  const aberto = ['coletado', 'em_analise'].includes(o.situacao);
+  $('#lbDet').hidden = false;
+  $('#lbDet').innerHTML = `<h3>${esc(o.codigo)} · ${esc(o.paciente.nome)} ${badge(o.situacao)}${o.prioridade === 'urgente' ? ` ${badge('urgente')}` : ''}</h3>
+    <p class="muted small">${esc(o.exames.join(', '))} · solicitante ${esc(o.solicitante)} · pedido por ${esc(o.solicitado.por)} em ${dataHora(o.solicitado.em)}
+      ${o.coleta ? `<br>Coleta ${dataHora(o.coleta.em)} (${esc(o.coleta.por)}), amostra ${esc(o.coleta.amostra)}` : ''}
+      ${o.resultado ? ` · resultados por ${esc(o.resultado.por)}` : ''}${o.liberacao ? ` · liberado por ${esc(o.liberacao.por)} em ${dataHora(o.liberacao.em)}` : ''}
+      ${o.cancelamento ? `<br><span class="ps-alerta">Cancelado: ${esc(o.cancelamento.motivo)}</span>` : ''}${o.observacao ? `<br>${esc(o.observacao)}` : ''}</p>
+    <div class="actions">${o.situacao === 'solicitado' ? '<button class="primary" id="lbColetar">Registrar coleta</button>' : ''}
+      ${aberto ? '<button class="primary" id="lbLancar">Lançar resultados</button>' : ''}
+      ${o.situacao === 'em_analise' ? '<button id="lbLiberar">Liberar laudo</button>' : ''}
+      ${['solicitado', 'coletado', 'em_analise'].includes(o.situacao) ? '<button id="lbCancelar">Cancelar</button>' : ''}</div>
+    ${table([
+      ['Exame', (r) => `<b>${esc(r.nome)}</b><div class="sub">${esc(r.exame)}</div>`],
+      ['Resultado', (r) => `<span class="lb-val">${lbVal(r)}</span> ${r.valor != null ? esc(r.unidade) : ''} ${lbFlag(r.sinal)}`],
+      ['Referência', (r) => lbRef(r)],
+      ['Valor crítico', (r) => (r.comunicacao ? `comunicado a ${esc(r.comunicacao.a)}<div class="sub">${dataHora(r.comunicacao.em)} · leitura confirmada</div>`
+        : r.sinal?.startsWith('critico') ? `<button class="sm primary" data-lb-com="${r.resultado_id}">Comunicar</button>` : '')],
+    ], o.resultados)}`;
+  const fim = async (msg, err) => { toast(msg, err); await loadLab(); lbDetalhe(id); };
+  if ($('#lbColetar')) $('#lbColetar').onclick = run(async () => { await api('POST', `/lab/orders/${id}/collect`, {}); fim('Coleta registrada'); });
+  if ($('#lbLancar')) $('#lbLancar').onclick = run(async () => {
+    const f = await ask(`Resultados · ${o.codigo}`, '<p class="muted small">Deixe em branco o que ainda não saiu. Valor alterado depois de comunicado precisa ser comunicado de novo.</p>',
+      o.resultados.map((r) => ({ name: r.codigo, label: `${r.nome} (${r.unidade})${lbRef(r) ? ` · ref. ${lbRef(r)}` : ''}`, type: 'number', step: 'any', value: r.valor ?? '' })));
+    if (!f) return;
+    const valores = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(String(v).replace(',', '.'))]));
+    const x = await api('POST', `/lab/orders/${id}/results`, { valores });
+    fim(x.criticos_pendentes ? `Resultados lançados: ${x.criticos_pendentes} valor(es) crítico(s) para comunicar agora` : 'Resultados lançados', x.criticos_pendentes > 0);
+  });
+  if ($('#lbLiberar')) $('#lbLiberar').onclick = run(async () => {
+    if (!(await ask(`Liberar ${o.codigo}`, '<p class="small">Confira os resultados: quem lançou não pode liberar.</p>', []))) return;
+    await api('POST', `/lab/orders/${id}/release`, {}); fim('Laudo liberado');
+  });
+  if ($('#lbCancelar')) $('#lbCancelar').onclick = run(async () => {
+    const f = await ask(`Cancelar ${o.codigo}`, '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/lab/orders/${id}/cancel`, f); fim('Pedido cancelado', true);
+  });
+  document.querySelectorAll('#lbDet [data-lb-com]').forEach((b) => b.onclick = run(async () => {
+    const r = o.resultados.find((x) => x.resultado_id === b.dataset.lbCom);
+    const f = await ask(`Comunicar valor crítico`, `<p class="small"><b>${esc(r.nome)}: ${lbVal(r)} ${esc(r.unidade)}</b> ${lbFlag(r.sinal)}</p>
+      <p class="muted small">Ligue para o médico ou o enfermeiro responsável e peça que repita o valor (leitura de volta).</p>`, [
+      { name: 'comunicado_a', label: 'Comunicado a (nome e função)', required: true },
+      { name: 'leitura', label: 'Repetiu o valor corretamente?', options: [['sim', 'Sim, leitura confirmada'], ['nao', 'Não']] }]);
+    if (!f) return;
+    await api('POST', `/lab/results/${r.resultado_id}/communicate`, { comunicado_a: f.comunicado_a, leitura_confirmada: f.leitura === 'sim' });
+    fim('Comunicação registrada');
+  }));
+  $('#lbDet').scrollIntoView({ behavior: 'smooth' });
+}
+async function lbCatalogo() {
+  const { exames } = await api('GET', '/lab/analytes');
+  const admin = state.me?.papel === 'admin';
+  $('#lbDet').hidden = false;
+  $('#lbDet').innerHTML = `<h3>Catálogo de exames</h3>
+    <p class="muted small">${admin ? 'Faixas de referência e valores críticos. Revise conforme o método do laboratório.' : 'Só o administrador altera.'}</p>
+    ${admin ? `<div class="actions"><button id="lbPadrao">Carregar catálogo padrão</button><button id="lbIncluir">Incluir analito</button></div>` : ''}
+    ${exames.length ? exames.map((e) => `<h4>${esc(e.nome)} <span class="muted">(${esc(e.codigo)})</span></h4>${table([
+      ['Analito', (a) => `<b>${esc(a.nome)}</b> <span class="muted">${esc(a.codigo)}</span>${a.ativo ? '' : ' <span class="muted">(inativo)</span>'}`],
+      ['Referência', (a) => lbRef(a)],
+      ['Crítico', (a) => [a.critico_min != null ? `< ${num(a.critico_min, a.casas)}` : '', a.critico_max != null ? `> ${num(a.critico_max, a.casas)}` : ''].filter(Boolean).join(' ou ') || '—'],
+      ['', (a) => (admin ? `<button class="sm" data-lb-alt="${a.id}">Alterar</button>` : '')],
+    ], e.analitos)}`).join('') : '<p>Nenhum exame cadastrado.</p>'}`;
+  const todos = exames.flatMap((e) => e.analitos);
+  if ($('#lbPadrao')) $('#lbPadrao').onclick = run(async () => {
+    const r = await api('POST', '/lab/analytes/default', {}); toast(`${r.incluidos} analito(s) incluído(s)`); lbCatalogo();
+  });
+  if ($('#lbIncluir')) $('#lbIncluir').onclick = run(async () => {
+    const f = await ask('Incluir analito', '', [{ name: 'exame', label: 'Código do exame (ex.: TIREOIDE)', required: true }, { name: 'exame_nome', label: 'Nome do exame', required: true },
+      { name: 'codigo', label: 'Código do analito (ex.: TSH)', required: true }, { name: 'nome', label: 'Nome do analito', required: true },
+      { name: 'unidade', label: 'Unidade', required: true }, { name: 'casas', label: 'Casas decimais', type: 'number', step: '1', value: '1' },
+      { name: 'ref_min', label: 'Referência mínima', type: 'number', step: 'any' }, { name: 'ref_max', label: 'Referência máxima', type: 'number', step: 'any' },
+      { name: 'critico_min', label: 'Crítico abaixo de', type: 'number', step: 'any' }, { name: 'critico_max', label: 'Crítico acima de', type: 'number', step: 'any' }]);
+    if (!f) return;
+    const nn = (x) => (x === '' ? undefined : Number(x));
+    await api('POST', '/lab/analytes', { ...f, casas: Number(f.casas || 1), ref_min: nn(f.ref_min), ref_max: nn(f.ref_max), critico_min: nn(f.critico_min), critico_max: nn(f.critico_max) });
+    toast('Analito incluído'); lbCatalogo();
+  });
+  document.querySelectorAll('#lbDet [data-lb-alt]').forEach((b) => b.onclick = run(async () => {
+    const a = todos.find((x) => x.id === b.dataset.lbAlt);
+    const p = ask(`Alterar ${a.nome}`, '<p class="muted small">Vale para os próximos resultados.</p>', [
+      { name: 'ref_min', label: 'Referência mínima', type: 'number', step: 'any', value: a.ref_min ?? '' },
+      { name: 'ref_max', label: 'Referência máxima', type: 'number', step: 'any', value: a.ref_max ?? '' },
+      { name: 'critico_min', label: 'Crítico abaixo de', type: 'number', step: 'any', value: a.critico_min ?? '' },
+      { name: 'critico_max', label: 'Crítico acima de', type: 'number', step: 'any', value: a.critico_max ?? '' },
+      { name: 'ativo', label: 'Situação', options: [['sim', 'Ativo'], ['nao', 'Inativo']] }]);
+    $('#modalBody [name=ativo]').value = a.ativo ? 'sim' : 'nao';
+    const f = await p;
+    if (!f) return;
+    const nn = (x) => (x === '' ? null : Number(x));
+    await api('PATCH', `/lab/analytes/${a.id}`, { ref_min: nn(f.ref_min), ref_max: nn(f.ref_max), critico_min: nn(f.critico_min), critico_max: nn(f.critico_max), ativo: f.ativo === 'sim' });
+    toast('Analito alterado'); lbCatalogo();
+  }));
+  $('#lbDet').scrollIntoView({ behavior: 'smooth' });
+}
+$('#lbRefresh').onclick = () => loadLab();
+$('#lbSituacao').onchange = () => loadLab();
+$('#lbCatalogo').onclick = run(() => lbCatalogo());
+$('#lbNovo').onclick = run(async () => {
+  const { exames } = await api('GET', '/lab/analytes');
+  if (!exames.length) return toast('Nenhum exame no catálogo: o administrador carrega em "Catálogo de exames"', true);
+  const medicos = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'medico');
+  const f = await ask('Novo pedido de exames', `<p class="small"><b>Exames</b></p><div class="en-check">${exames.map((e) => `<label><input type="checkbox" data-lb-ex="${esc(e.codigo)}"> ${esc(e.nome)}</label>`).join('')}</div>`, [
+    { name: 'paciente', label: 'Prontuário (PR-…) ou atendimento (protocolo)', required: true },
+    { name: 'solicitante_id', label: 'Médico solicitante', options: medicos.map((m) => [m.id, m.nome]) },
+    { name: 'prioridade', label: 'Prioridade', options: [['rotina', 'Rotina'], ['urgente', 'Urgente']] },
+    { name: 'observacao', label: 'Observação' }]);
+  if (!f) return;
+  const sel = [...document.querySelectorAll('#modalBody [data-lb-ex]')].filter((x) => x.checked).map((x) => x.dataset.lbEx);
+  if (!sel.length) return toast('Marque ao menos um exame', true);
+  const ref = f.paciente.toUpperCase();
+  const o = await api('POST', '/lab/orders', { ...(ref.startsWith('PR-') ? { prontuario: ref } : { atendimento: ref }), solicitante_id: f.solicitante_id,
+    exames: sel, prioridade: f.prioridade, observacao: f.observacao || undefined });
+  toast(`Pedido ${o.codigo} registrado`); $('#lbSituacao').value = 'abertos'; await loadLab(); lbDetalhe(o.id);
+});
 
 // ------------------------------------------------------------------ Enfermagem (central de infusão)
 const EN_CHECK = [['paciente', 'Paciente certo (2 identificadores)'], ['droga', 'Droga certa'], ['dose', 'Dose do rótulo = prescrita'], ['via', 'Via certa'],

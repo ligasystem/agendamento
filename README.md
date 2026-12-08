@@ -177,6 +177,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Enfermagem (central de infusão):** sinais vitais pré, durante e pós com alertas (inclusive peso diferente do da prescrição); cada droga
   só começa com a prescrição validada, os sinais pré, a checagem à beira do leito, a dose do rótulo igual à prescrita e a dupla conferência;
   reações e extravasamento com grau CTCAE, e grau ≥ 3 vira notificação de segurança do paciente. Ver ADR-029.
+- **Laboratório:** catálogo de analitos com referência e valores críticos (catálogo padrão para revisar), pedido, coleta, resultados
+  sinalizados, valor crítico comunicado com leitura de volta e liberação por outra pessoa; o hemograma e a creatinina liberados em 7 dias
+  entram no cálculo e nos alertas da prescrição de quimioterapia. Ver ADR-030.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

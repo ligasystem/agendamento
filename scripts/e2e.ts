@@ -1284,6 +1284,59 @@ async function main() {
   const en_audA = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${en_a1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da administração', en_audA.join() === 'inicio,interrupcao', en_audA);
 
+  section('11y. Laboratório: pedido, coleta, resultados, valor crítico comunicado, liberação por outra pessoa e uso na prescrição');
+  check('recepção não carrega o catálogo → 403', (await call('recepcao', 'POST', '/api/v1/lab/analytes/default', {})).status === 403);
+  const lb_cat = await call('admin', 'POST', '/api/v1/lab/analytes/default', {});
+  const lb_cat2 = await call('admin', 'POST', '/api/v1/lab/analytes/default', {});
+  check('catálogo padrão carregado uma vez (21 analitos, hemograma com neutrófilos crítico < 500)', lb_cat.body?.incluidos === 21 && lb_cat2.body?.incluidos === 0
+        && lb_cat.body.exames.find((e: any) => e.codigo === 'HEMOGRAMA')?.analitos.find((x: any) => x.codigo === 'NEUT')?.critico_min === 500, lb_cat.body?.incluidos);
+  const lb_neut = lb_cat.body?.exames?.find((e: any) => e.codigo === 'HEMOGRAMA')?.analitos.find((x: any) => x.codigo === 'NEUT');
+  check('faixa de referência invertida → 422', (await call('admin', 'PATCH', `/api/v1/lab/analytes/${lb_neut?.id}`, { ref_min: 9000 })).body?.erro?.codigo === 'FAIXA_INVALIDA');
+  const lb_ped = { prontuario: 'PR-000101', solicitante_id: DRA_ANA, exames: ['HEMOGRAMA', 'CREATININA'], prioridade: 'urgente' };
+  check('exame fora do catálogo → 422', (await call('recepcao', 'POST', '/api/v1/lab/orders', { ...lb_ped, exames: ['HEMOGRAMA', 'TSH'] })).body?.erro?.codigo === 'EXAME_DESCONHECIDO');
+  check('solicitante que não é médico → 422', (await call('recepcao', 'POST', '/api/v1/lab/orders',
+    { ...lb_ped, solicitante_id: '30000000-0000-4000-8000-000000000006' })).body?.erro?.codigo === 'SOLICITANTE_INVALIDO');
+  const lb_o = await call('recepcao', 'POST', '/api/v1/lab/orders', lb_ped);
+  check('pedido LB urgente com 7 analitos aguardando', lb_o.status === 201 && /^LB-\d{4}-\d{6}$/.test(lb_o.body.codigo) && lb_o.body.resultados.length === 7
+        && lb_o.body.situacao === 'solicitado', lb_o.body);
+  const lb_id = lb_o.body?.id;
+  check('resultado antes da coleta → 422', (await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/results`, { valores: { HB: 10 } })).body?.erro?.codigo === 'SITUACAO_INVALIDA');
+  const lb_col = await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/collect`, {});
+  check('coleta registrada com a amostra', lb_col.body?.situacao === 'coletado' && lb_col.body.coleta?.amostra === lb_o.body?.codigo, lb_col.body);
+  check('analito que não é do pedido → 422', (await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/results`, { valores: { K: 4 } })).body?.erro?.codigo === 'ANALITO_FORA_DO_PEDIDO');
+  const lb_r1 = await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/results`,
+    { valores: { HB: 9.5, HT: 30, LEUC: 1800, NEUT: 400, PLAQ: 85000, CREAT: 1.0 } });
+  const lb_s = (c: string) => lb_r1.body?.resultados?.find((x: any) => x.codigo === c)?.sinal;
+  check('sinalização: neutrófilos crítico baixo, plaquetas baixas, creatinina normal', lb_s('NEUT') === 'critico_baixo' && lb_s('PLAQ') === 'baixo'
+        && lb_s('CREAT') === 'normal' && lb_r1.body.criticos_pendentes === 1 && lb_r1.body.situacao === 'em_analise', lb_r1.body?.resultados);
+  check('liberar sem todos os resultados → 422', (await call('farmacia', 'POST', `/api/v1/lab/orders/${lb_id}/release`, {})).body?.erro?.codigo === 'RESULTADOS_INCOMPLETOS');
+  await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/results`, { valores: { LINF: 900 } });
+  check('quem lançou não libera → 422', (await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/release`, {})).body?.erro?.codigo === 'MESMO_RESPONSAVEL');
+  check('crítico sem comunicação não libera → 422', (await call('farmacia', 'POST', `/api/v1/lab/orders/${lb_id}/release`, {})).body?.erro?.codigo === 'CRITICO_NAO_COMUNICADO');
+  const lb_rn = lb_r1.body?.resultados?.find((x: any) => x.codigo === 'NEUT')?.resultado_id, lb_rh = lb_r1.body?.resultados?.find((x: any) => x.codigo === 'HB')?.resultado_id;
+  check('comunicação sem leitura de volta → 422', (await call('recepcao', 'POST', `/api/v1/lab/results/${lb_rn}/communicate`,
+    { comunicado_a: 'Dra. Ana Souza (oncologista)', leitura_confirmada: false })).body?.erro?.codigo === 'LEITURA_NAO_CONFIRMADA');
+  check('comunicar valor que não é crítico → 422', (await call('recepcao', 'POST', `/api/v1/lab/results/${lb_rh}/communicate`,
+    { comunicado_a: 'Dra. Ana Souza', leitura_confirmada: true })).body?.erro?.codigo === 'NAO_E_CRITICO');
+  const lb_com = await call('recepcao', 'POST', `/api/v1/lab/results/${lb_rn}/communicate`, { comunicado_a: 'Dra. Ana Souza (oncologista)', leitura_confirmada: true });
+  check('crítico comunicado com leitura de volta', lb_com.body?.criticos_pendentes === 0
+        && lb_com.body.resultados.find((x: any) => x.codigo === 'NEUT')?.comunicacao?.leitura_confirmada === true, lb_com.body);
+  const lb_lib = await call('farmacia', 'POST', `/api/v1/lab/orders/${lb_id}/release`, {});
+  check('laudo liberado por outra pessoa', lb_lib.body?.situacao === 'liberado' && /farmacia/.test(lb_lib.body.liberacao?.por ?? ''), lb_lib.body);
+  check('laudo liberado não muda → 422', (await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_id}/results`, { valores: { HB: 11 } })).body?.erro?.codigo === 'LAUDO_LIBERADO');
+  const lb_calc = await call('recepcao', 'POST', '/api/v1/chemo/calculate', { atendimento: qtPc.body?.protocolo, peso: 60, altura: 160, sexo: 'F', idade: 60 });
+  check('prescrição usa a creatinina liberada (ClCr 56,7) e alerta neutrófilos e plaquetas', lb_calc.body?.creatinina === 1 && lb_calc.body.creatinina_do_laboratorio
+        && lb_calc.body.clcr === 56.7 && lb_calc.body.alertas.some((x: string) => /Neutrófilos 400/.test(x)) && lb_calc.body.alertas.some((x: string) => /Plaquetas 85\.000/.test(x)), lb_calc.body);
+  const lb_o2 = await call('recepcao', 'POST', '/api/v1/lab/orders', { atendimento: qtPc.body?.protocolo, solicitante_id: DRA_ANA, exames: ['ELETROLITOS'] });
+  const lb_can = await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_o2.body?.id}/cancel`, { motivo: 'Pedido em duplicidade' });
+  check('pedido ligado ao atendimento e cancelado com motivo', lb_o2.body?.atendimento === qtPc.body?.protocolo && lb_can.body?.situacao === 'cancelado', lb_can.body);
+  check('cancelar de novo → 422', (await call('recepcao', 'POST', `/api/v1/lab/orders/${lb_o2.body?.id}/cancel`, { motivo: 'Outra vez' })).body?.erro?.codigo === 'SITUACAO_INVALIDA');
+  const lb_pn = (await call('recepcao', 'GET', '/api/v1/lab?situacao=liberados')).body;
+  check('painel: liberado hoje com tempo de coleta à liberação', lb_pn?.pedidos?.some((x: any) => x.id === lb_id) && lb_pn.resumo.liberados_hoje >= 1
+        && lb_pn.resumo.tempo_medio_coleta_liberacao_min !== null && lb_pn.resumo.criticos_sem_comunicacao === 0, lb_pn?.resumo);
+  const lb_aud = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${lb_id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do pedido', lb_aud.join() === 'solicitacao,coleta,resultado,resultado,comunicacao_critico,liberacao', lb_aud);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
