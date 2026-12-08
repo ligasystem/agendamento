@@ -69,6 +69,7 @@
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
+        <button data-tab="visitas">Visitas</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -677,6 +678,25 @@
         <div id="bcLinhas"></div>
         <h3 class="mn-h">Contas</h3>
         <div id="bcContas"></div>
+      </section>
+
+      <section id="tab-visitas" class="tab" hidden>
+        <div class="toolbar">
+          <input id="vsProntuario" placeholder="Prontuário do paciente (PR-…)" style="width:14rem">
+          <button id="vsBuscar" class="primary">Buscar paciente</button>
+          <input id="vsCracha" placeholder="Crachá (VIS-…)" style="width:12rem">
+          <button id="vsSaidaCracha">Registrar saída</button>
+          <button id="vsRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Só recebe visita o paciente com atendimento hoje ou leito ocupado. Limite simultâneo: 1 acompanhante e 2 visitantes. Paciente em precaução exige orientar o visitante; na precaução protetora só entra o acompanhante. Visitante menor de 12 anos precisa de autorização; acompanhante precisa ser maior de idade.</p>
+        <div id="vsPaciente"></div>
+        <div id="vsResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Dentro agora</h3>
+        <div id="vsDentro"></div>
+        <h3 class="mn-h">Restrições ativas</h3>
+        <div id="vsRestricoes"></div>
+        <h3 class="mn-h">Saídas de hoje</h3>
+        <div id="vsSaidas"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>

@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,100 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Visitas (portaria)
+const VS_TIPO = { visitante: 'Visitante', acompanhante: 'Acompanhante' };
+const vsTempo = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`);
+const vsHora = (d) => new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+let vsPaciente = null;
+const loadVisits = run(async () => {
+  const r = await api('GET', '/visits');
+  const t = r.totais;
+  $('#vsResumo').innerHTML = `<div><b>${t.dentro}</b>pessoas dentro agora</div><div><b>${t.acompanhantes}</b>acompanhantes</div><div><b>${t.visitantes}</b>visitantes</div>
+    <div><b>${t.entradas_hoje}</b>entradas hoje</div><div class="${t.com_alerta ? 'err' : ''}"><b>${t.com_alerta}</b>com alerta</div>`;
+  $('#vsDentro').innerHTML = table([
+    ['Crachá', (v) => `<b>${esc(v.cracha)}</b><div class="sub">${esc(VS_TIPO[v.tipo])}</div>`],
+    ['Pessoa', (v) => `${esc(v.nome)}<div class="sub">${esc(v.parentesco)} · ${esc(v.doc_tipo.toUpperCase())} ${esc(v.doc_final)}</div>`],
+    ['Paciente', (v) => `${esc(v.paciente.nome)}<div class="sub">${esc(v.paciente.prontuario)} · ${esc(v.local)}</div>`],
+    ['Entrada', (v) => `${vsHora(v.entrada)}<div class="sub">${vsTempo(v.minutos)}</div>`],
+    ['Alertas', (v) => [v.alertas.includes('permanencia') ? `<span class="ps-alerta">visita acima de ${r.limites.permanencia_visitante_min / 60} h</span>` : '',
+      v.alertas.includes('restricao') ? '<span class="ps-alerta">restrição ativa: peça para sair</span>' : '', v.orientado_precaucao ? '<span class="muted">orientado sobre precaução</span>' : ''].filter(Boolean).join('<br>') || '—'],
+    ['', (v) => `<button class="sm" data-vs-out="${v.id}">Saída</button>`],
+  ], r.dentro);
+  $('#vsSaidas').innerHTML = table([
+    ['Crachá', (v) => esc(v.cracha)], ['Pessoa', (v) => `${esc(v.nome)} <span class="sub">${esc(VS_TIPO[v.tipo])}</span>`],
+    ['Paciente', (v) => esc(v.paciente.nome)], ['Entrada', (v) => vsHora(v.entrada)], ['Saída', (v) => vsHora(v.saida)], ['Permanência', (v) => vsTempo(v.minutos)],
+  ], r.saidas_hoje);
+  $('#vsRestricoes').innerHTML = table([
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)}</div>`],
+    ['Restrição', (x) => (x.tipo === 'suspensas' ? '<b>Visitas suspensas</b>' : `Impedido: ${esc(x.pessoa ?? '')} ${esc((x.doc_tipo ?? '').toUpperCase())} ${esc(x.doc_final ?? '')}`)],
+    ['Motivo', (x) => `${esc(x.motivo)}<div class="sub">pedido de ${esc(x.solicitado_por)}</div>`],
+    ['', (x) => `<button class="sm" data-vs-end="${x.id}">Encerrar</button>`],
+  ], r.restricoes);
+  document.querySelectorAll('#tab-visitas [data-vs-out]').forEach((b) => b.onclick = run(async () => {
+    await api('POST', `/visits/${b.dataset.vsOut}/exit`, {}); toast('Saída registrada'); loadVisits();
+  }));
+  document.querySelectorAll('#tab-visitas [data-vs-end]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Encerrar restrição', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/visits/restrictions/${b.dataset.vsEnd}/end`, f); toast('Restrição encerrada'); vsBuscar(); loadVisits();
+  }));
+});
+const vsBuscar = run(async () => {
+  const pr = $('#vsProntuario').value.trim();
+  if (!pr) { vsPaciente = null; $('#vsPaciente').innerHTML = ''; return; }
+  const q = await api('GET', `/visits/patient?prontuario=${encodeURIComponent(pr)}`);
+  vsPaciente = q;
+  const susp = q.restricoes.some((x) => x.tipo === 'suspensas');
+  $('#vsPaciente').innerHTML = `<div class="card"><p><b>${esc(q.paciente.nome)}</b> · ${esc(q.paciente.prontuario)}${q.paciente.idade != null ? ` · ${q.paciente.idade} anos` : ''}</p>
+    <p class="small">${q.atendimento ? `Atendimento ${esc(q.atendimento.protocolo)} · ${esc(q.atendimento.local)} · ${badge(q.atendimento.situacao)}` : '<span class="ps-alerta">Sem atendimento hoje nem leito ocupado: não recebe visita.</span>'}</p>
+    ${q.direito_acompanhante ? `<p class="small">Direito a acompanhante: ${esc(q.direito_acompanhante)}</p>` : ''}
+    ${q.precaucoes.length ? `<p class="small ps-alerta">Precaução: ${q.precaucoes.map((p) => esc(p.nome)).join(', ')} — oriente EPI e higiene das mãos${q.precaucoes.some((p) => p.tipo === 'protetora') ? '; protetora: só o acompanhante' : ''}.</p>` : ''}
+    ${susp ? '<p class="ps-alerta">Visitas suspensas.</p>' : ''}
+    ${q.restricoes.filter((x) => x.tipo === 'pessoa').map((x) => `<p class="small ps-alerta">Impedido: ${esc(x.pessoa ?? '')} ${esc((x.doc_tipo ?? '').toUpperCase())} ${esc(x.doc_final)}</p>`).join('')}
+    <p class="small">Dentro agora: ${q.dentro.acompanhantes} acompanhante(s), ${q.dentro.visitantes} visitante(s).</p>
+    <div class="toolbar"><button class="primary" id="vsEntAcomp" ${q.pode_entrar.acompanhante ? '' : 'disabled'}>Entrada de acompanhante</button>
+      <button class="primary" id="vsEntVis" ${q.pode_entrar.visitante ? '' : 'disabled'}>Entrada de visitante</button>
+      <button id="vsSusp">${susp ? 'Visitas já suspensas' : 'Suspender visitas'}</button><button id="vsImpedir">Impedir pessoa</button></div></div>`;
+  $('#vsEntAcomp').onclick = () => vsEntrada('acompanhante');
+  $('#vsEntVis').onclick = () => vsEntrada('visitante');
+  $('#vsSusp').disabled = susp;
+  $('#vsSusp').onclick = () => vsRestringir('suspensas');
+  $('#vsImpedir').onclick = () => vsRestringir('pessoa');
+});
+const VS_DOC = [['cpf', 'CPF'], ['rg', 'RG'], ['outro', 'Outro (certidão, passaporte)']];
+const vsEntrada = run(async (tipo) => {
+  const q = vsPaciente;
+  const campos = [{ name: 'nome', label: 'Nome completo', required: true }, { name: 'doc_tipo', label: 'Documento', options: VS_DOC },
+    { name: 'doc_numero', label: 'Número do documento', required: true }, { name: 'parentesco', label: 'Parentesco / relação', required: true },
+    { name: 'nascimento', label: 'Nascimento (obrigatório se menor)', type: 'date' }, { name: 'telefone', label: 'Telefone' }];
+  if (tipo === 'visitante') campos.push({ name: 'autorizacao_menor', label: 'Autorização (visitante menor de 12 anos)' });
+  if (q.precaucoes.length) campos.push({ name: 'orientado', label: `Orientado sobre a precaução (${q.precaucoes.map((p) => p.nome).join(', ')})? Digite SIM`, required: true });
+  const f = await ask(`${VS_TIPO[tipo]} de ${q.paciente.nome}`, `<p class="muted small">${esc(q.atendimento.local)}</p>`, campos);
+  if (!f) return;
+  const b = { prontuario: q.paciente.prontuario, tipo, nome: f.nome, doc_tipo: f.doc_tipo, doc_numero: f.doc_numero, parentesco: f.parentesco,
+              orientado_precaucao: /^sim$/i.test(f.orientado ?? '') };
+  for (const k of ['nascimento', 'telefone', 'autorizacao_menor']) if (f[k]) b[k] = f[k];
+  const r = await api('POST', '/visits', b);
+  toast(`Entrada registrada · crachá ${r.cracha}`); vsBuscar(); loadVisits();
+});
+const vsRestringir = run(async (tipo) => {
+  const q = vsPaciente;
+  const campos = tipo === 'pessoa' ? [{ name: 'nome_pessoa', label: 'Nome', required: true }, { name: 'doc_tipo', label: 'Documento', options: VS_DOC },
+    { name: 'doc_numero', label: 'Número do documento', required: true }] : [];
+  campos.push({ name: 'motivo', label: 'Motivo', required: true }, { name: 'solicitado_por', label: 'Pedido de (equipe, paciente, família)', required: true });
+  const f = await ask(tipo === 'pessoa' ? `Impedir pessoa de visitar ${q.paciente.nome}` : `Suspender visitas de ${q.paciente.nome}`, '', campos);
+  if (!f) return;
+  await api('POST', '/visits/restrictions', { prontuario: q.paciente.prontuario, tipo, ...f }); toast('Restrição registrada'); vsBuscar(); loadVisits();
+});
+$('#vsBuscar').onclick = () => vsBuscar();
+$('#vsProntuario').onkeydown = (e) => { if (e.key === 'Enter') vsBuscar(); };
+$('#vsRefresh').onclick = () => loadVisits();
+$('#vsSaidaCracha').onclick = run(async () => {
+  const c = $('#vsCracha').value.trim(); if (!c) return;
+  await api('POST', '/visits/exit', { cracha: c }); $('#vsCracha').value = ''; toast('Saída registrada'); loadVisits();
+});
+$('#vsCracha').onkeydown = (e) => { if (e.key === 'Enter') $('#vsSaidaCracha').click(); };
 
 // ------------------------------------------------------------------ Controle bancário
 const BC_AJ = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas', imposto: 'Imposto (IOF etc.)', estorno: 'Estorno', outros: 'Outros' };

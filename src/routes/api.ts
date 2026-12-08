@@ -74,6 +74,7 @@ import * as cst from '../services/custos.js';
 import * as orc from '../services/orcamento.js';
 import * as pat from '../services/patrimonio.js';
 import * as bco from '../services/banco.js';
+import * as vis from '../services/visitas.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -841,6 +842,33 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Visitas: visitantes e acompanhantes na portaria
+api.get('/visits', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => vis.painel(db, req.ctx))); }));
+api.get('/visits/patient', allow(...STAFF), h(async (req, res) => {
+  const q = vis.consultaSchema.parse(req.query);
+  res.json(await tx(req, (db) => vis.consultar(db, req.ctx, q)));
+}));
+api.post('/visits', allow(...STAFF), h(async (req, res) => {
+  const b = vis.entradaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => vis.registrarEntrada(db, req.ctx, b)));
+}));
+api.post('/visits/exit', allow(...STAFF), h(async (req, res) => {
+  const b = z.object({ cracha: z.string().trim().min(5).max(30) }).parse(req.body);
+  res.json(await tx(req, (db) => vis.saidaPorCracha(db, req.ctx, b.cracha)));
+}));
+api.post('/visits/:id/exit', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => vis.registrarSaida(db, req.ctx, id)));
+}));
+api.post('/visits/restrictions', allow(...STAFF), h(async (req, res) => {
+  const b = vis.restricaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => vis.restringir(db, req.ctx, b)));
+}));
+api.post('/visits/restrictions/:id/end', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = vis.encerrarRestricaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => vis.encerrarRestricao(db, req.ctx, id, b)));
 }));
 
 // Controle bancário: contas, extrato (OFX/CSV) e conciliação
