@@ -87,6 +87,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 023 aplicada no Supabase (08/12/2026), antes do merge do PR da Higienização
 - [x] CME: cargas com indicador químico e biológico, validade, uso do kit no paciente e recolhimento (migration 024) → [[ADR-024 CME e rastreabilidade de kits]]
 - [x] Migration 024 aplicada no Supabase (08/12/2026), antes do merge do PR da CME
+- [x] Anatomia patológica: coleta ao laudo, comunicação ao médico e prazos de 30 e 60 dias (migration 025) → [[ADR-025 Anatomia patológica e prazos legais do paciente oncológico]]
+- [ ] Aplicar a migration 025 no Supabase antes do merge do PR da Anatomia patológica
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
 - [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens

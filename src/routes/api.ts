@@ -52,6 +52,9 @@ import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpez
   listarLimpezas, pedirLimpeza, pedirLimpezaSchema } from '../services/higienizacao.js';
 import { abrirCarga, atualizarKit, biologicoSchema, cargaSchema, criarKit, devolverKit, kitSchema, kitUpdateSchema, obterCarga, obterKit,
   painelCme, registrarBiologico, registrarResultado, resultadoCargaSchema, usarKit, usoKitSchema } from '../services/cme.js';
+import { cancelamentoSchema as cancelamentoApSchema, cancelarExameAp, coletaSchema, comunicacaoSchema, comunicarResultado,
+  enviarAoLaboratorio, envioSchema, informarInicioTratamento, listaApSchema, obterExameAp, painelAp, registrarColeta,
+  registrarResultadoAp, resultadoSchema as resultadoApSchema, tratamentoSchema } from '../services/anatomiaPatologica.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -776,6 +779,40 @@ api.post('/cme/loads/:id/result', allow(...STAFF), h(async (req, res) => {
 api.post('/cme/loads/:id/biological', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = biologicoSchema.parse(req.body);
   res.json(await tx(req, (db) => registrarBiologico(db, req.ctx, id, b)));
+}));
+
+// Anatomia patológica: coleta → laboratório → laudo → comunicação; prazos de 30 dias (laudo) e 60 dias (tratamento)
+api.get('/pathology', allow(...STAFF), h(async (req, res) => {
+  const q = listaApSchema.parse(req.query);
+  res.json(await tx(req, (db) => painelAp(db, req.ctx, q)));
+}));
+api.post('/pathology', allow(...STAFF), h(async (req, res) => {
+  const b = coletaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarColeta(db, req.ctx, b)));
+}));
+api.get('/pathology/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterExameAp(db, req.ctx, id)));
+}));
+api.post('/pathology/:id/send', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = envioSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => enviarAoLaboratorio(db, req.ctx, id, b)));
+}));
+api.post('/pathology/:id/result', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = resultadoApSchema.parse(req.body);
+  res.json(await tx(req, (db) => registrarResultadoAp(db, req.ctx, id, b)));
+}));
+api.post('/pathology/:id/communicate', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = comunicacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => comunicarResultado(db, req.ctx, id, b)));
+}));
+api.post('/pathology/:id/treatment', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = tratamentoSchema.parse(req.body);
+  res.json(await tx(req, (db) => informarInicioTratamento(db, req.ctx, id, b)));
+}));
+api.post('/pathology/:id/cancel', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = cancelamentoApSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelarExameAp(db, req.ctx, id, b)));
 }));
 
 // Higienização: terminal (alta) e concorrente (rotina), com checklist; leito com terminal aberta não interna

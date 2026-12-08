@@ -168,3 +168,12 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-em_esterilizacao, .b-em_uso { background: var(--info-bg); color: var(--info); }
 .b-esterilizado, .b-liberada, .b-negativo { background: var(--ok-bg); color: var(--ok); }
 .b-vencido, .b-reprovada, .b-recolhida, .b-positivo { background: var(--err-bg); color: var(--err); }
+
+/* Anatomia patológica */
+.b-coletado, .b-em_risco { background: var(--warn-bg); color: var(--warn); }
+.b-enviado, .b-aguardando { background: var(--info-bg); color: var(--info); }
+.b-laudado { background: var(--warn-bg); color: var(--warn); }
+.b-comunicado, .b-iniciado_no_prazo { background: var(--ok-bg); color: var(--ok); }
+.b-iniciado_fora_do_prazo, .b-maligno { background: var(--err-bg); color: var(--err); }
+.sp-det table.kv th { text-align: left; color: var(--muted); font-weight: 500; width: 11rem; vertical-align: top; padding: .2rem .8rem .2rem 0; }
+.sp-det table.kv td { padding: .2rem 0; }

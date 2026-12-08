@@ -161,6 +161,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   e biológico e validade por método. Kit só vai ao paciente esterilizado e dentro da validade; o uso liga o kit à carga e ao
   atendimento. Biológico positivo recolhe a carga, devolve os kits guardados ao reprocessamento e abre uma notificação de
   segurança para cada paciente exposto. Ver ADR-024.
+- **Anatomia patológica:** biópsias, peças, punções e imuno-histoquímica da coleta (com etiqueta AP e tempo até o formol)
+  ao laboratório, ao laudo (malignidade, CID-10, CID-O) e à comunicação ao médico. Controla o prazo de 30 dias até o laudo
+  (Lei 13.896/2019) e o de 60 dias do diagnóstico ao início do tratamento (Lei 12.732/2012), reconhecendo sozinho a primeira
+  quimioterapia, cirurgia ou radioterapia realizada. Ver ADR-025.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

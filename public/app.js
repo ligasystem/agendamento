@@ -2,7 +2,8 @@
 import { initHub } from './hub.js';
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado' };
+const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
+  iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido' };
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -165,7 +166,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2057,6 +2058,143 @@ $('#hgNova').onclick = run(async () => {
   const [tipoLocal, id] = f.local.split(':');
   await api('POST', '/cleaning', { [tipoLocal === 'leito' ? 'leito_id' : 'sala_id']: id, tipo: f.tipo, isolamento: f.isolamento === 'sim', observacao: f.observacao || undefined });
   toast('Limpeza pedida'); loadCleaning();
+});
+
+// ------------------------------------------------------------------ Anatomia patológica
+const AP_EXAME = { histopatologico: 'Histopatológico', imuno_histoquimica: 'Imuno-histoquímica', citologia: 'Citologia', congelacao: 'Congelação (intraoperatória)' };
+const AP_MATERIAL = { biopsia: 'Biópsia', peca_cirurgica: 'Peça cirúrgica', puncao: 'Punção (PAAF/core)', outro: 'Outro' };
+const AP_SIT = { coletado: 'coletado', enviado: 'no laboratório', laudado: 'laudado', comunicado: 'comunicado', cancelado: 'cancelado' };
+const apSit = (v) => `<span class="badge b-${esc(v)}">${esc(AP_SIT[v] ?? v)}</span>`;
+const apPrazo60 = (t) => {
+  if (!t) return '<span class="muted">—</span>';
+  const txt = t.inicio ? `início ${diaBR(t.inicio)} (${t.dias} dias${t.origem_inicio === 'informado' ? ', informado' : ''})`
+    : t.situacao === 'vencido' ? `${t.dias} dias sem tratamento` : `restam ${t.restam} dias (até ${diaBR(t.prazo)})`;
+  const ag = t.agendado ? `<div class="sub">agendado ${diaBR(t.agendado.dia)} · ${esc(t.agendado.atendimento)}${t.agendado.no_prazo ? '' : ' · <b style="color:var(--err)">depois do prazo</b>'}</div>`
+    : !t.inicio ? '<div class="sub" style="color:var(--err)">sem tratamento agendado</div>' : '';
+  return `${badge(t.situacao)}<div class="sub">${txt}</div>${ag}`;
+};
+let apCache = null;
+const loadPathology = run(async () => {
+  const q = new URLSearchParams({ situacao: $('#ptSituacao').value });
+  if ($('#ptBusca').value.trim()) q.set('busca', $('#ptBusca').value.trim());
+  const r = apCache = await api('GET', `/pathology?${q}`);
+  const s = r.resumo;
+  $('#ptResumo').innerHTML = `<div><b>${s.nao_enviados}</b>não enviados</div><div><b>${s.no_laboratorio}</b>no laboratório</div>
+    <div class="${s.laudo_atrasado ? 'err' : ''}"><b>${s.laudo_atrasado}</b>laudos além de 30 dias</div>
+    <div><b>${s.aguardando_comunicacao}</b>aguardando comunicação</div><div class="${s.malignos_nao_comunicados ? 'err' : ''}"><b>${s.malignos_nao_comunicados}</b>malignos não comunicados</div>
+    <div><b>${s.tempo_medio_laudo_dias ?? '—'}</b>dias até o laudo (média 90 d)</div><div><b>${s.laudos_no_prazo_pct ?? '—'}${s.laudos_no_prazo_pct != null ? '%' : ''}</b>laudos em 30 dias (12 meses)</div>
+    <div class="${s.tratamento_em_risco ? 'err' : ''}"><b>${s.tratamento_em_risco}</b>tratamento em risco (mais de 45 dias)</div>
+    <div class="${s.tratamento_vencido ? 'err' : ''}"><b>${s.tratamento_vencido}</b>passaram de 60 dias</div>
+    <div><b>${s.tratamento_no_prazo_pct ?? '—'}${s.tratamento_no_prazo_pct != null ? '%' : ''}</b>tratamento em 60 dias (12 meses)</div>
+    <div class="${s.isquemia_acima_1h_30_dias ? 'err' : ''}"><b>${s.isquemia_acima_1h_30_dias}</b>isquemia fria acima de 1 h (30 d)</div>`;
+  const pac = (e) => `${esc(e.paciente.nome)}<div class="sub">${e.paciente.prontuario ? `pront. ${esc(e.paciente.prontuario)}` : ''}${e.atendimento ? ` · ${esc(e.atendimento)}` : ''}</div>`;
+  $('#pt60').innerHTML = r.prazo_60_dias.length ? table([
+    ['Paciente', pac],
+    ['Diagnóstico', (e) => `${esc(e.resultado.cid10 ?? '')} · laudo ${diaBR(e.resultado.data)}<div class="sub">${esc(e.codigo)} · ${esc(e.topografia)}</div>`],
+    ['Prazo', (e) => apPrazo60(e.prazo_tratamento)],
+    ['', (e) => `<div class="actions">${!e.prazo_tratamento.inicio ? `<button class="sm" data-pt-trat="${e.id}">Início em outro serviço</button>` : ''}<button class="sm" data-pt-det="${e.id}">Detalhes</button></div>`],
+  ], r.prazo_60_dias) : '<p class="muted">Nenhum diagnóstico inicial de câncer nos últimos 90 dias.</p>';
+  $('#ptLista').innerHTML = table([
+    ['Exame', (e) => `<b>${esc(e.codigo)}</b><div class="sub">${esc(AP_EXAME[e.exame])} · ${esc(AP_MATERIAL[e.material])}${e.frascos > 1 ? ` · ${e.frascos} frascos` : ''}</div>`],
+    ['Paciente', pac],
+    ['Material', (e) => `${esc(e.topografia)}<div class="sub">coleta ${dataHora(e.coleta.em)}${e.isquemia_fria_min != null ? ` · formol em ${e.isquemia_fria_min} min` : ''}${e.isquemia_acima_1h ? ' <b style="color:var(--err)">(&gt; 1 h)</b>' : ''}</div>`],
+    ['Laboratório', (e) => `${esc(e.laboratorio)}<div class="sub">${e.resultado ? `laudo ${diaBR(e.resultado.data)} · ${e.resultado.dias_ate_laudo} dias`
+        : e.prazo_laudo ? `prazo ${diaBR(e.prazo_laudo)}${e.laudo_atrasado ? ' · <b style="color:var(--err)">atrasado</b>' : ''}` : 'sem suspeita de câncer'}</div>`],
+    ['Resultado', (e) => e.resultado ? `${e.resultado.maligno ? '<span class="badge b-maligno">maligno</span>' : '<span class="badge b-comunicado">benigno</span>'} ${esc(e.resultado.cid10 ?? '')}
+        <div class="sub">${esc(e.resultado.diagnostico.slice(0, 80))}${e.resultado.diagnostico.length > 80 ? '…' : ''}</div>` : '<span class="muted">—</span>'],
+    ['Situação', (e) => apSit(e.situacao)],
+    ['', (e) => `<div class="actions">${e.situacao === 'coletado' ? `<button class="sm" data-pt-env="${e.id}">Enviar ao laboratório</button>` : ''}
+      ${['coletado', 'enviado'].includes(e.situacao) ? `<button class="sm primary" data-pt-res="${e.id}">Registrar laudo</button><button class="sm" data-pt-canc="${e.id}">Cancelar</button>` : ''}
+      ${e.situacao === 'laudado' ? `<button class="sm primary" data-pt-com="${e.id}">Comunicar ao médico</button>` : ''}<button class="sm" data-pt-det="${e.id}">Detalhes</button></div>`],
+  ], r.exames);
+  const on = (attr, fn) => document.querySelectorAll(`#tab-patologia [${attr}]`).forEach((b) => b.onclick = run(() => fn(b.getAttribute(attr))));
+  const acha = (id) => r.exames.find((x) => x.id === id) ?? r.prazo_60_dias.find((x) => x.id === id);
+  on('data-pt-env', async (id) => {
+    const e = acha(id);
+    const f = await ask(`Enviar ${e.codigo}`, '', [{ name: 'laboratorio', label: 'Laboratório', required: true, value: e.laboratorio }]);
+    if (!f) return;
+    await api('POST', `/pathology/${id}/send`, f); toast(`${e.codigo} enviado ao laboratório`); loadPathology();
+  });
+  on('data-pt-res', async (id) => {
+    const e = acha(id);
+    const p = ask(`Laudo de ${e.codigo}`, `<p class="muted small">${esc(e.paciente.nome)} · ${esc(AP_MATERIAL[e.material])} de ${esc(e.topografia)}. O laudo maligno de biópsia ou punção é o diagnóstico inicial e abre o prazo de 60 dias até o tratamento.</p>`, [
+      { name: 'data_laudo', label: 'Data do laudo', type: 'date', required: true, value: today() },
+      { name: 'numero_laudo', label: 'Número do laudo no laboratório' },
+      { name: 'diagnostico', label: 'Diagnóstico (conclusão do laudo)', required: true },
+      { name: 'maligno', label: 'Malignidade', options: [['nao', 'Benigno / sem neoplasia maligna'], ['sim', 'Maligno']] },
+      { name: 'cid10', label: 'CID-10 (obrigatório se maligno, ex.: C50.4)' },
+      { name: 'morfologia', label: 'Morfologia CID-O (ex.: 8500/3)' },
+      { name: 'inicial', label: 'Diagnóstico inicial de câncer (conta os 60 dias)', options: [['auto', e.material === 'peca_cirurgica' ? 'Automático (peça: não)' : 'Automático (sim, se maligno)'], ['sim', 'Sim'], ['nao', 'Não']] }]);
+    const f = await p;
+    if (!f) return;
+    const x = await api('POST', `/pathology/${id}/result`, { data_laudo: f.data_laudo, numero_laudo: f.numero_laudo || undefined, diagnostico: f.diagnostico,
+      maligno: f.maligno === 'sim', cid10: f.cid10 || undefined, morfologia: f.morfologia || undefined,
+      diagnostico_inicial: f.inicial === 'auto' ? undefined : f.inicial === 'sim' });
+    toast(x.resultado.maligno ? `${x.codigo}: laudo maligno registrado. Comunique o médico.` : `${x.codigo}: laudo registrado`, x.resultado.maligno); loadPathology();
+  });
+  on('data-pt-com', async (id) => {
+    const e = acha(id);
+    const f = await ask(`Comunicar ${e.codigo}`, `<p class="muted small">${e.resultado.maligno ? '<b>Laudo maligno.</b> ' : ''}${esc(e.resultado.diagnostico)}</p>`,
+      [{ name: 'comunicado_a', label: 'Comunicado a (médico e meio)', required: true }, { name: 'observacao', label: 'Observação' }]);
+    if (!f) return;
+    await api('POST', `/pathology/${id}/communicate`, { comunicado_a: f.comunicado_a, observacao: f.observacao || undefined }); toast('Comunicação registrada'); loadPathology();
+  });
+  on('data-pt-trat', async (id) => {
+    const e = acha(id);
+    const f = await ask('Início do tratamento em outro serviço', `<p class="muted small">${esc(e.paciente.nome)} · laudo de ${diaBR(e.resultado.data)}. Tratamentos feitos aqui (quimioterapia, cirurgia, radioterapia) são reconhecidos sozinhos.</p>`,
+      [{ name: 'iniciado_em', label: 'Data do início', type: 'date', required: true, value: today() }, { name: 'observacao', label: 'Onde e qual tratamento', required: true }]);
+    if (!f) return;
+    await api('POST', `/pathology/${id}/treatment`, f); toast('Início do tratamento registrado'); loadPathology();
+  });
+  on('data-pt-canc', async (id) => {
+    const e = acha(id);
+    const f = await ask(`Cancelar ${e.codigo}`, '', [{ name: 'motivo', label: 'Motivo (amostra perdida, sem identificação etc.)', required: true }]);
+    if (!f) return;
+    await api('POST', `/pathology/${id}/cancel`, f); toast(`${e.codigo} cancelado`); loadPathology();
+  });
+  on('data-pt-det', async (id) => {
+    const e = await api('GET', `/pathology/${id}`);
+    const lin = (k, v) => (v ? `<tr><th>${k}</th><td>${v}</td></tr>` : '');
+    $('#ptDet').hidden = false;
+    $('#ptDet').innerHTML = `<h3>${esc(e.codigo)} · ${esc(e.paciente.nome)} ${apSit(e.situacao)}</h3><table class="kv">
+      ${lin('Exame', `${esc(AP_EXAME[e.exame])} · ${esc(AP_MATERIAL[e.material])} · ${esc(e.topografia)}${e.lateralidade && e.lateralidade !== 'nao_se_aplica' ? ` (${esc(e.lateralidade)})` : ''}`)}
+      ${lin('Solicitante', esc(e.solicitante ?? ''))}
+      ${lin('Coleta', `${dataHora(e.coleta.em)} · ${esc(e.coleta.por)}${e.atendimento ? ` · ${esc(e.atendimento)}` : ''}`)}
+      ${lin('Fixação', e.fixacao_em ? `${dataHora(e.fixacao_em)} · isquemia fria ${e.isquemia_fria_min} min${e.isquemia_acima_1h ? ' (acima de 1 h)' : ''}` : '')}
+      ${lin('Laboratório', `${esc(e.laboratorio)}${e.envio ? ` · enviado ${dataHora(e.envio.em)} por ${esc(e.envio.por)}` : ''}`)}
+      ${lin('Prazo do laudo', e.prazo_laudo ? `${diaBR(e.prazo_laudo)}${e.resultado ? (e.resultado.no_prazo ? ' · cumprido' : ' · <b style="color:var(--err)">não cumprido</b>') : ''}` : '')}
+      ${lin('Laudo', e.resultado ? `${diaBR(e.resultado.data)}${e.resultado.numero ? ` · nº ${esc(e.resultado.numero)}` : ''} · ${e.resultado.dias_ate_laudo} dias após a coleta` : '')}
+      ${lin('Diagnóstico', e.resultado ? `${e.resultado.maligno ? '<b>Maligno.</b> ' : ''}${esc(e.resultado.diagnostico)}${e.resultado.cid10 ? ` · CID ${esc(e.resultado.cid10)}` : ''}${e.resultado.morfologia ? ` · CID-O ${esc(e.resultado.morfologia)}` : ''}` : '')}
+      ${lin('Comunicação', e.comunicacao ? `${esc(e.comunicacao.a)} · ${dataHora(e.comunicacao.em)} por ${esc(e.comunicacao.por)}` : '')}
+      ${lin('Prazo de 60 dias', e.prazo_tratamento ? apPrazo60(e.prazo_tratamento) + (e.prazo_tratamento.observacao ? `<div class="sub">${esc(e.prazo_tratamento.observacao)}</div>` : '') : '')}
+      ${lin('Cancelamento', esc(e.cancelamento ?? ''))}${lin('Observação', esc(e.observacao ?? ''))}</table>`;
+    $('#ptDet').scrollIntoView({ behavior: 'smooth' });
+  });
+});
+$('#ptRefresh').onclick = () => loadPathology();
+$('#ptSituacao').onchange = () => loadPathology();
+$('#ptBusca').onkeydown = (ev) => { if (ev.key === 'Enter') loadPathology(); };
+$('#ptNova').onclick = run(async () => {
+  const agora = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const medicos = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'medico');
+  const f = await ask('Nova coleta', '<p class="muted small">Informe o protocolo do atendimento em que o material foi colhido ou o CPF do paciente. O código AP gerado vai na etiqueta do frasco.</p>', [
+    { name: 'atendimento', label: 'Protocolo do atendimento (ex.: ONC-2026-000123)' }, { name: 'paciente_cpf', label: 'ou CPF do paciente (só números)' },
+    { name: 'profissional_id', label: 'Médico solicitante', options: [['', '—'], ...medicos.map((m) => [m.id, m.nome])] },
+    { name: 'exame', label: 'Exame', options: Object.entries(AP_EXAME) }, { name: 'material', label: 'Material', options: Object.entries(AP_MATERIAL) },
+    { name: 'topografia', label: 'Topografia (ex.: mama esquerda, QSE)', required: true },
+    { name: 'lateralidade', label: 'Lateralidade', options: [['nao_se_aplica', 'Não se aplica'], ['direita', 'Direita'], ['esquerda', 'Esquerda'], ['bilateral', 'Bilateral']] },
+    { name: 'frascos', label: 'Frascos', type: 'number', step: '1', value: '1' },
+    { name: 'suspeita', label: 'Suspeita de câncer (prazo de 30 dias)', options: [['sim', 'Sim'], ['nao', 'Não']] },
+    { name: 'coletado_em', label: 'Coletado em', type: 'datetime-local', required: true, value: agora },
+    { name: 'fixacao_em', label: 'Entrada no formol (para a isquemia fria)', type: 'datetime-local' },
+    { name: 'laboratorio', label: 'Laboratório', required: true }]);
+  if (!f) return;
+  const x = await api('POST', '/pathology', {
+    atendimento: f.atendimento || undefined, paciente_cpf: f.paciente_cpf.replace(/\D/g, '') || undefined, profissional_id: f.profissional_id || undefined,
+    exame: f.exame, material: f.material, topografia: f.topografia, lateralidade: f.lateralidade, frascos: Number(f.frascos || 1),
+    suspeita_cancer: f.suspeita === 'sim', coletado_em: new Date(f.coletado_em).toISOString(),
+    fixacao_em: f.fixacao_em ? new Date(f.fixacao_em).toISOString() : undefined, laboratorio: f.laboratorio });
+  toast(`Coleta registrada: etiqueta ${x.codigo}`); loadPathology();
 });
 
 // ------------------------------------------------------------------ CME
