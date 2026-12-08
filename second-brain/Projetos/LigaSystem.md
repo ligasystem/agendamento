@@ -102,7 +102,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] CCIH: antimicrobiano com revisão no 3º dia, IRAS com germe multirresistente, precauções de isolamento na central de infusão (migration 031) → [[ADR-031 CCIH, antimicrobiano com revisão no 3º dia e precauções]]
 - [x] Migration 031 aplicada no Supabase (08/12/2026), antes do merge do PR da CCIH
 - [x] Imunização: lotes e validade, esquema com intervalo mínimo, vacina viva bloqueada em quimioterapia, carteira e rede de frio (migration 032) → [[ADR-032 Imunização, vacina viva na quimioterapia e rede de frio]]
-- [ ] Aplicar a migration 032 no Supabase antes do merge do PR da Imunização
+- [x] Migration 032 aplicada no Supabase (08/12/2026), antes do merge do PR da Imunização
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
