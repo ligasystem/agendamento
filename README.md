@@ -216,6 +216,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   identificadas ou anônimas, prazo em dias úteis (10, ou 5 na prioridade alta e na denúncia); encaminhamento à área, parecer
   obrigatório em reclamação e denúncia, resposta, encerramento com avaliação e reabertura em até 30 dias; pesquisa de
   satisfação por atendimento com NPS, e o detrator vira reclamação com um clique. Ver ADR-041.
+- **Tesouraria (caixa da recepção):** turnos por guichê e operador com troco inicial; recebimento do atendimento particular em
+  dinheiro (com troco), PIX ou cartão — o pagamento pelo Financeiro também entra no turno aberto; sangria e suprimento; estorno
+  com motivo; fechamento cego com justificativa da diferença e conferência por outra pessoa; painel do dia com os pagamentos
+  fora do caixa. Ver ADR-042.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

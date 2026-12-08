@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,120 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Tesouraria (caixa da recepção)
+const CX_FORMA = { dinheiro: 'Dinheiro', pix: 'PIX', cartao: 'Cartão' };
+const CX_MOV = { recebimento: 'Recebimento', sangria: 'Sangria', suprimento: 'Suprimento', estorno: 'Estorno' };
+const CX_SIT = { aberto: 'aberto', fechado: 'fechado — a conferir', conferido: 'conferido' };
+let cxTurno = null;
+const loadCash = run(async () => {
+  if (!$('#cxDia').value) $('#cxDia').value = today();
+  const [cx, meu, pn] = await Promise.all([api('GET', '/cash/registers'), api('GET', '/cash/mine'), api('GET', `/cash?data=${$('#cxDia').value}`)]);
+  cxTurno = meu.turno;
+  $('#cxCaixa').innerHTML = cx.caixas.filter((c) => c.ativo).map((c) => `<option value="${c.id}" ${c.turno_aberto ? 'disabled' : ''}>${esc(c.nome)}${c.turno_aberto ? ` (em uso: ${esc(c.turno_aberto.operador)})` : ''}</option>`).join('')
+    || '<option value="">Nenhum caixa cadastrado</option>';
+  $('#cxAbrirBox').hidden = !!cxTurno;
+  const t = cxTurno;
+  if (t) {
+    const ativos = t.movimentos;
+    $('#cxMeu').innerHTML = `<div class="card"><p><b>Turno ${esc(t.codigo)}</b> · ${esc(t.caixa.nome)} · aberto às ${dataHora(t.abertura)} · troco inicial ${brl(t.troco_inicial)}</p>
+      <div class="toolbar"><button class="primary" id="cxSangria">Sangria</button><button id="cxSuprimento">Suprimento</button><button id="cxFechar">Fechar turno</button></div>
+      <p class="muted small">Fechamento cego: conte a gaveta e os comprovantes de PIX e cartão; o sistema só compara depois que você informar.</p>
+      ${table([['Hora', (m) => dataHora(m.em)], ['Movimento', (m) => `${esc(CX_MOV[m.tipo])}${m.estornado ? ' <span class="ps-alerta">estornado</span>' : ''}`],
+        ['Forma', (m) => esc(CX_FORMA[m.forma])], ['Valor', (m) => `${m.tipo === 'sangria' || m.tipo === 'estorno' ? '−' : ''}${brl(m.valor)}${m.troco ? `<div class="sub">entregue ${brl(m.entregue)} · troco ${brl(m.troco)}</div>` : ''}`],
+        ['Atendimento / descrição', (m) => (m.atendimento ? `${esc(m.atendimento)}<div class="sub">${esc(m.paciente)}</div>` : '') + (m.descricao ? `<div class="sub">${esc(m.descricao)}</div>` : '')],
+        ['', (m) => (m.tipo === 'recebimento' && !m.estornado ? `<button class="sm" data-cx-est="${m.id}">Estornar</button>` : '')]], ativos)}</div>`;
+    $('#cxSangria').onclick = () => cxDinheiro('withdrawal');
+    $('#cxSuprimento').onclick = () => cxDinheiro('deposit');
+    $('#cxFechar').onclick = () => cxFechar();
+    document.querySelectorAll('#cxMeu [data-cx-est]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask('Estornar recebimento', '<p class="muted small">O atendimento volta para "particular pendente".</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return;
+      await api('POST', `/cash/movements/${b.dataset.cxEst}/reverse`, f); toast('Recebimento estornado'); loadCash();
+    }));
+    const { pendentes } = await api('GET', '/cash/receivables');
+    $('#cxReceber').innerHTML = `<h3 class="mn-h">A receber (particular)</h3>` + table([
+      ['Atendimento', (p) => `${esc(p.atendimento)}<div class="sub">${dataHora(p.inicio)} · ${esc(p.situacao)}</div>`],
+      ['Paciente', (p) => `${esc(p.paciente)}<div class="sub">${esc(p.prontuario)}</div>`], ['Procedimento', (p) => esc(p.procedimento)], ['Valor', (p) => brl(p.valor)],
+      ['', (p) => `<button class="sm primary" data-cx-rec="${p.id}">Receber</button>`]], pendentes);
+    document.querySelectorAll('#cxReceber [data-cx-rec]').forEach((b) => b.onclick = () => cxReceber(pendentes.find((p) => p.id === b.dataset.cxRec)));
+  } else {
+    $('#cxMeu').innerHTML = '<p class="muted">Você não tem turno de caixa aberto.</p>';
+    $('#cxReceber').innerHTML = '';
+  }
+  const tt = pn.totais;
+  $('#cxResumo').innerHTML = `<div><b>${brl(tt.total)}</b>recebido no dia</div><div><b>${brl(tt.dinheiro)}</b>dinheiro</div><div><b>${brl(tt.pix)}</b>PIX</div>
+    <div><b>${brl(tt.cartao)}</b>cartão</div><div><b>${brl(tt.sangrias)}</b>sangrias</div><div class="${tt.diferenca ? 'err' : ''}"><b>${brl(tt.diferenca)}</b>diferença nos fechamentos</div>
+    <div class="${tt.a_conferir ? 'err' : ''}"><b>${tt.a_conferir}</b>turnos a conferir</div>`;
+  const conf = ['faturamento', 'admin'].includes(state.me.papel);
+  $('#cxTurnos').innerHTML = table([
+    ['Turno', (s) => `<b>${esc(s.codigo)}</b><div class="sub">${esc(s.caixa)}${s.de_outro_dia ? ' · outro dia' : ''}</div>`], ['Operador', (s) => esc(s.operador)],
+    ['Abertura / fechamento', (s) => `${dataHora(s.abertura)}${s.fechamento ? `<div class="sub">${dataHora(s.fechamento)}</div>` : ''}`],
+    ['Recebido', (s) => `${brl(s.recebido.dinheiro + s.recebido.pix + s.recebido.cartao)}<div class="sub">${s.recebimentos} receb.${s.estornos ? ` · ${s.estornos} estorno(s)` : ''}</div>`],
+    ['Sangria', (s) => brl(s.sangrias)],
+    ['Diferença', (s) => (s.diferenca == null ? '—' : `<span class="${s.diferenca ? 'ps-alerta' : ''}">${brl(s.diferenca)}</span>${s.justificativa ? `<div class="sub">${esc(s.justificativa)}</div>` : ''}`)],
+    ['Situação', (s) => `${badge(s.situacao)}${s.conferido_por ? `<div class="sub">${esc(s.conferido_por)}</div>` : ''}`],
+    ['', (s) => `<button class="sm" data-cx-ver="${s.id}">Ver</button>${conf && s.situacao === 'fechado' ? ` <button class="sm" data-cx-conf="${s.id}">Conferir</button>` : ''}`],
+  ], pn.turnos);
+  document.querySelectorAll('#cxTurnos [data-cx-ver]').forEach((b) => b.onclick = () => cxVer(b.dataset.cxVer));
+  document.querySelectorAll('#cxTurnos [data-cx-conf]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Conferir turno', '<p class="muted small">Com diferença, registre a providência.</p>', [{ name: 'observacao', label: 'Observação' }]);
+    if (!f) return;
+    await api('POST', `/cash/sessions/${b.dataset.cxConf}/review`, f.observacao ? f : {}); toast('Turno conferido'); loadCash();
+  }));
+  $('#cxFora').innerHTML = pn.fora_do_caixa.length ? `<h3 class="mn-h">Pagamentos particulares fora do caixa</h3>${table([
+    ['Atendimento', (f) => esc(f.atendimento)], ['Paciente', (f) => esc(f.paciente)], ['Valor', (f) => brl(f.valor)], ['Forma', (f) => esc(f.forma ?? '—')], ['Quando', (f) => dataHora(f.em)]], pn.fora_do_caixa)}` : '';
+});
+const cxReceber = run(async (p) => {
+  const f = await ask(`Receber ${brl(p.valor)} · ${p.paciente}`, `<p class="muted small">${esc(p.atendimento)} · ${esc(p.procedimento)}</p>`, [
+    { name: 'forma', label: 'Forma', options: Object.entries(CX_FORMA) }, { name: 'valor_entregue', label: 'Valor entregue em dinheiro (para calcular o troco)', type: 'number', step: '0.01' }]);
+  if (!f) return;
+  const b = { registro_id: p.id, forma: f.forma };
+  if (f.forma === 'dinheiro' && f.valor_entregue) b.valor_entregue = reaisCampo(f.valor_entregue);
+  const r = await api('POST', `/cash/sessions/${cxTurno.id}/receive`, b);
+  toast(r.recebimento.troco ? `Recebido · troco ${brl(r.recebimento.troco)}` : 'Recebido'); loadCash();
+});
+const cxDinheiro = run(async (tipo) => {
+  const sg = tipo === 'withdrawal';
+  const f = await ask(sg ? 'Sangria (retirada de dinheiro)' : 'Suprimento (entrada de troco)', '', [{ name: 'valor', label: 'Valor (R$)', type: 'number', step: '0.01', required: true },
+    { name: sg ? 'destino' : 'origem', label: sg ? 'Destino (cofre, depósito...)' : 'Origem', required: true }]);
+  if (!f) return;
+  await api('POST', `/cash/sessions/${cxTurno.id}/${tipo}`, { ...f, valor: reaisCampo(f.valor) }); toast(sg ? 'Sangria registrada' : 'Suprimento registrado'); loadCash();
+});
+const cxFechar = run(async () => {
+  const f = await ask(`Fechar turno ${cxTurno.codigo}`, '<p class="muted small">Informe o que contou. Se não bater com o sistema, será pedida a justificativa.</p>', [
+    { name: 'dinheiro', label: 'Dinheiro na gaveta (R$)', type: 'number', step: '0.01', required: true }, { name: 'pix', label: 'PIX (R$)', type: 'number', step: '0.01', required: true },
+    { name: 'cartao', label: 'Cartão (R$)', type: 'number', step: '0.01', required: true }, { name: 'justificativa', label: 'Justificativa da diferença (se houver)' }]);
+  if (!f) return;
+  const b = { dinheiro: reaisCampo(f.dinheiro), pix: reaisCampo(f.pix), cartao: reaisCampo(f.cartao) };
+  if (f.justificativa) b.justificativa = f.justificativa;
+  const t = await api('POST', `/cash/sessions/${cxTurno.id}/close`, b);
+  const d = t.fechamento.diferenca;
+  toast(d.dinheiro || d.pix || d.cartao ? `Turno fechado com diferença (dinheiro ${brl(d.dinheiro)}, PIX ${brl(d.pix)}, cartão ${brl(d.cartao)})` : 'Turno fechado sem diferença');
+  loadCash();
+});
+const cxVer = run(async (id) => {
+  const t = await api('GET', `/cash/sessions/${id}`);
+  const fe = t.fechamento;
+  await ask(`Turno ${t.codigo} · ${t.caixa.nome}`, `<p class="small">${esc(t.operador)} · troco inicial ${brl(t.troco_inicial)} · ${esc(CX_SIT[t.situacao])}</p>
+    ${fe ? table([['Forma', (k) => CX_FORMA[k]], ['Esperado', (k) => brl(fe.esperado[k])], ['Contado', (k) => brl(fe.contado[k])], ['Diferença', (k) => brl(fe.diferenca[k])]], ['dinheiro', 'pix', 'cartao'])
+      + (fe.justificativa ? `<p class="small">Justificativa: ${esc(fe.justificativa)}</p>` : '') : ''}
+    ${t.conferencia ? `<p class="small">Conferido por ${esc(t.conferencia.por)}${t.conferencia.observacao ? `: ${esc(t.conferencia.observacao)}` : ''}</p>` : ''}
+    ${table([['Hora', (m) => dataHora(m.em)], ['Movimento', (m) => esc(CX_MOV[m.tipo])], ['Forma', (m) => esc(CX_FORMA[m.forma])], ['Valor', (m) => brl(m.valor)],
+      ['Detalhe', (m) => esc(m.atendimento ?? m.descricao ?? '')]], t.movimentos)}`);
+  $('#modalOk').hidden = false;
+});
+$('#cxAbrir').onclick = run(async () => {
+  if (!$('#cxCaixa').value) return toast('Cadastre um caixa (admin)', true);
+  await api('POST', '/cash/sessions', { caixa_id: $('#cxCaixa').value, troco: reaisCampo($('#cxTroco').value || 0) }); toast('Turno aberto'); loadCash();
+});
+$('#cxNovo').onclick = run(async () => {
+  const f = await ask('Novo caixa', '', [{ name: 'nome', label: 'Nome (ex.: Guichê 1)', required: true }]);
+  if (!f) return;
+  await api('POST', '/cash/registers', f); toast('Caixa cadastrado'); loadCash();
+});
+$('#cxRefresh').onclick = () => loadCash();
+$('#cxDia').onchange = () => loadCash();
 
 // ------------------------------------------------------------------ SAC / Ouvidoria e pesquisa de satisfação
 const OV_TIPO = { reclamacao: 'Reclamação', elogio: 'Elogio', sugestao: 'Sugestão', solicitacao: 'Solicitação', denuncia: 'Denúncia', informacao: 'Informação' };

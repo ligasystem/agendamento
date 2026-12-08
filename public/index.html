@@ -53,6 +53,7 @@
         <button data-tab="novo">Novo agendamento</button>
         <button data-tab="estoque">Estoque</button>
         <button data-tab="financeiro">Financeiro</button>
+        <button data-tab="tesouraria" data-apac-sol>Caixa</button>
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="bpa" data-apac-fat>SUS BPA</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
@@ -679,6 +680,24 @@
         <div id="bcLinhas"></div>
         <h3 class="mn-h">Contas</h3>
         <div id="bcContas"></div>
+      </section>
+
+      <section id="tab-tesouraria" class="tab" hidden>
+        <div class="toolbar">
+          <span id="cxAbrirBox"><select id="cxCaixa"></select>
+            <input id="cxTroco" type="number" step="0.01" min="0" placeholder="Troco inicial (R$)" style="width:11rem">
+            <button id="cxAbrir" class="primary">Abrir turno</button></span>
+          <label class="small muted">Dia <input id="cxDia" type="date"></label>
+          <button id="cxRefresh">Atualizar</button>
+          <button id="cxNovo" data-admin>Novo caixa</button>
+        </div>
+        <p class="muted small">Um turno aberto por caixa e por operador; só o operador movimenta. Recebimentos particulares em dinheiro (com troco), PIX ou cartão; o pagamento registrado no Financeiro também entra no seu turno aberto. Sangria e suprimento só em dinheiro. Fechamento cego e conferência por outra pessoa (faturamento ou admin).</p>
+        <div id="cxMeu"></div>
+        <div id="cxReceber"></div>
+        <h3 class="mn-h">Turnos do dia</h3>
+        <div id="cxResumo" class="ld-resumo"></div>
+        <div id="cxTurnos"></div>
+        <div id="cxFora"></div>
       </section>
 
       <section id="tab-sac" class="tab" hidden>

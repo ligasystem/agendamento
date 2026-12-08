@@ -76,6 +76,7 @@ import * as pat from '../services/patrimonio.js';
 import * as bco from '../services/banco.js';
 import * as vis from '../services/visitas.js';
 import * as ouv from '../services/ouvidoria.js';
+import * as tes from '../services/tesouraria.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -362,15 +363,7 @@ api.get('/financial', allow(...STAFF), h(async (req, res) => {
 api.patch('/financial/:id/payment', allow('faturamento', 'recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = z.object({ forma: z.enum(['pix', 'cartao', 'dinheiro', 'boleto']), motivo: z.string().optional() }).parse(req.body);
-  res.json(await tx(req, async (db) => {
-    const { rows: [f] } = await db.query(`SELECT * FROM financial_records WHERE id = $1 FOR UPDATE`, [id]);
-    if (!f) throw new AppError(404, 'NAO_ENCONTRADO', 'Registro financeiro não encontrado');
-    if (f.status !== 'particular_pendente') throw new AppError(409, 'TRANSICAO_INVALIDA', `Status atual: ${f.status}`);
-    await db.query(`UPDATE financial_records SET status = 'particular_pago', billed_at = now() WHERE id = $1`, [id]);
-    await audit(db, req.ctx, { entity: 'financial_record', entityId: id, action: 'pagamento', oldStatus: f.status,
-                               newStatus: 'particular_pago', reason: b.motivo, diff: { forma: b.forma } });
-    return { id, status: 'particular_pago' };
-  }));
+  res.json(await tx(req, (db) => tes.pagamentoFinanceiro(db, req.ctx, id, b)));
 }));
 
 api.get('/waitlist', allow(...STAFF), h(async (req, res) => {
@@ -843,6 +836,56 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Tesouraria: caixa da recepção (turnos, recebimentos, sangria, fechamento cego e conferência)
+const CAIXA = ['recepcao', 'faturamento'] as const;
+api.get('/cash/registers', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => tes.listarCaixas(db))); }));
+api.post('/cash/registers', allow('admin'), h(async (req, res) => {
+  const b = tes.caixaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tes.criarCaixa(db, req.ctx, b)));
+}));
+api.post('/cash/registers/:id/deactivate', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tes.desativarCaixa(db, req.ctx, id)));
+}));
+api.get('/cash', allow(...CAIXA), h(async (req, res) => {
+  const q = tes.diaSchema.parse(req.query);
+  res.json(await tx(req, (db) => tes.painel(db, req.ctx, q)));
+}));
+api.get('/cash/mine', allow(...CAIXA), h(async (req, res) => { res.json(await tx(req, (db) => tes.meuTurno(db, req.ctx))); }));
+api.get('/cash/receivables', allow(...CAIXA), h(async (req, res) => { res.json(await tx(req, (db) => tes.aReceber(db))); }));
+api.post('/cash/sessions', allow(...CAIXA), h(async (req, res) => {
+  const b = tes.abrirSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tes.abrir(db, req.ctx, b)));
+}));
+api.get('/cash/sessions/:id', allow(...CAIXA), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tes.obterTurno(db, req.ctx, id)));
+}));
+api.post('/cash/sessions/:id/receive', allow(...CAIXA), h(async (req, res) => {
+  const id = uuidParam(req); const b = tes.receberSchema.parse(req.body);
+  res.json(await tx(req, (db) => tes.receber(db, req.ctx, id, b)));
+}));
+api.post('/cash/sessions/:id/withdrawal', allow(...CAIXA), h(async (req, res) => {
+  const id = uuidParam(req); const b = tes.sangriaSchema.parse(req.body);
+  res.json(await tx(req, (db) => tes.sangria(db, req.ctx, id, b)));
+}));
+api.post('/cash/sessions/:id/deposit', allow(...CAIXA), h(async (req, res) => {
+  const id = uuidParam(req); const b = tes.suprimentoSchema.parse(req.body);
+  res.json(await tx(req, (db) => tes.suprimento(db, req.ctx, id, b)));
+}));
+api.post('/cash/sessions/:id/close', allow(...CAIXA), h(async (req, res) => {
+  const id = uuidParam(req); const b = tes.fecharSchema.parse(req.body);
+  res.json(await tx(req, (db) => tes.fechar(db, req.ctx, id, b)));
+}));
+api.post('/cash/sessions/:id/review', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = tes.conferirSchema.parse(req.body);
+  res.json(await tx(req, (db) => tes.conferir(db, req.ctx, id, b)));
+}));
+api.post('/cash/movements/:id/reverse', allow(...CAIXA), h(async (req, res) => {
+  const id = uuidParam(req); const b = tes.estornoSchema.parse(req.body);
+  res.json(await tx(req, (db) => tes.estornar(db, req.ctx, id, b)));
 }));
 
 // SAC / Ouvidoria e pesquisa de satisfação
