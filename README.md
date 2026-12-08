@@ -15,7 +15,7 @@ Base de um sistema de agendamento oncológico multi-tenant, inspirado nas agenda
 ## Ambientes publicados
 | Plataforma | Alvo |
 |---|---|
-| GitHub | [`ligasystem/agendamento`](https://github.com/ligasystem/agendamento) |
+| GitHub | [`ligazap/agendamento`](https://github.com/ligazap/agendamento) |
 | Supabase | projeto **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 |
 
 O mapeamento fica registrado no **second brain** (vault do Obsidian em [`second-brain/`](second-brain/), nota `Projetos/LigaSystem.md`).

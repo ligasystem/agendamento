@@ -12,7 +12,7 @@ tags: [infra, supabase, banco]
 ---
 # Supabase — Agendamento (`kurxfcibitxlwierplta`)
 
-Banco gerenciado do [[LigaSystem]]. O código está em [[GitHub - ligasystem-agendamento]].
+Banco gerenciado do [[LigaSystem]]. O código está em [[GitHub - ligazap-agendamento]].
 
 ## O que foi aplicado
 Migrations, na ordem:
