@@ -458,6 +458,42 @@ async function main() {
   const audL = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${ex[0].id}`)).body?.eventos ?? []).filter((e: any) => e.entidade === 'exam_report').map((e: any) => e.acao).reverse();
   check('auditoria do laudo (início, liberação, entrega)', audL.join() === 'inicio_laudo,liberacao,entrega', audL);
 
+  section('11h. Glosas e recursos (faturamento)');
+  const protQT = ci.body.protocolo as string;                 // infusão da seção 10: convênio, faturada
+  const hojeG = today(), menos = (n: number) => addD(hojeG, -n);
+  const gBase = { atendimento: protQT, categoria: 'administrativa', codigo_tiss: '1702', motivo: 'Cobrança de taxa não prevista em contrato', valor: 100 };
+  check('recepção não vê glosas', (await call('recepcao', 'GET', '/api/v1/denials')).status === 403);
+  check('protocolo inexistente → 404', (await call('faturamento', 'POST', '/api/v1/denials', { ...gBase, atendimento: 'ONC-1999-000001' })).body?.erro?.codigo === 'ATENDIMENTO_NAO_ENCONTRADO');
+  check('atendimento particular não tem glosa → 422', (await call('faturamento', 'POST', '/api/v1/denials', { ...gBase, atendimento: ex[0].protocolo })).body?.erro?.codigo === 'SEM_CONVENIO');
+  check('glosa acima do valor faturado → 422', (await call('faturamento', 'POST', '/api/v1/denials', { ...gBase, valor: 9_999_999 })).body?.erro?.codigo === 'VALOR_ACIMA_DO_FATURADO');
+  check('código TISS com 3 dígitos → 400', (await call('faturamento', 'POST', '/api/v1/denials', { ...gBase, codigo_tiss: '170' })).status === 400);
+  const g1 = await call('faturamento', 'POST', '/api/v1/denials', gBase);
+  check('glosa registrada com prazo de recurso de 30 dias', g1.status === 201 && g1.body.situacao === 'aberta' && g1.body.prazo_recurso === addD(hojeG, 30)
+        && g1.body.atendimento.protocolo === protQT && g1.body.atendimento.valor_faturado > 180, g1.body);
+  const g2 = await call('faturamento', 'POST', '/api/v1/denials', { ...gBase, categoria: 'linear', codigo_tiss: undefined, motivo: 'Glosa linear de 10%', valor: 50, data_demonstrativo: menos(40) });
+  check('demonstrativo antigo: prazo vencido aparece como alerta', g2.body?.alertas?.[0]?.startsWith('Prazo de recurso vencido'), g2.body);
+  check('recurso fora do prazo → 422', (await call('faturamento', 'POST', `/api/v1/denials/${g2.body.id}/appeal`, { justificativa: 'Contrato prevê o valor integral' })).body?.erro?.codigo === 'PRAZO_RECURSO_VENCIDO');
+  check('aceitar a glosa vencida', (await call('faturamento', 'POST', `/api/v1/denials/${g2.body.id}/accept`, { motivo: 'Prazo perdido' })).body?.situacao === 'aceita');
+  check('recurso sem justificativa → 400', (await call('faturamento', 'POST', `/api/v1/denials/${g1.body.id}/appeal`, { justificativa: 'curta' })).status === 400);
+  const rc = await call('faturamento', 'POST', `/api/v1/denials/${g1.body.id}/appeal`, { justificativa: 'Taxa prevista no anexo II do contrato (cláusula 4.2)', protocolo_operadora: 'REC-2026-55' });
+  check('recurso enviado', rc.body?.situacao === 'recorrida' && rc.body.recurso?.protocolo_operadora === 'REC-2026-55', rc.body);
+  check('recorrer de novo → 409', (await call('faturamento', 'POST', `/api/v1/denials/${g1.body.id}/appeal`, { justificativa: 'De novo, mesmo texto longo' })).status === 409);
+  check('decisão parcial sem valor → 400', (await call('faturamento', 'POST', `/api/v1/denials/${g1.body.id}/decision`, { resultado: 'parcial' })).status === 400);
+  check('parcial com o valor inteiro → 422', (await call('faturamento', 'POST', `/api/v1/denials/${g1.body.id}/decision`, { resultado: 'parcial', valor_recuperado: 100 })).body?.erro?.codigo === 'VALOR_RECUPERADO_INVALIDO');
+  check('operadora reverte parte (R$ 60)', (await call('faturamento', 'POST', `/api/v1/denials/${g1.body.id}/decision`, { resultado: 'parcial', valor_recuperado: 60 })).body?.valor_recuperado === 60);
+  const g3 = await call('faturamento', 'POST', '/api/v1/denials', { ...gBase, categoria: 'tecnica', codigo_tiss: '3052', motivo: 'Procedimento sem justificativa clínica', valor: 30 });
+  await call('faturamento', 'POST', `/api/v1/denials/${g3.body.id}/appeal`, { justificativa: 'Segue relatório médico com a indicação' });
+  check('operadora reverte toda a glosa técnica', (await call('faturamento', 'POST', `/api/v1/denials/${g3.body.id}/decision`, { resultado: 'revertida' })).body?.valor_recuperado === 30);
+  check('decidir glosa já decidida → 409', (await call('faturamento', 'POST', `/api/v1/denials/${g3.body.id}/decision`, { resultado: 'mantida' })).status === 409);
+  const pg = await call('faturamento', 'GET', `/api/v1/denials?situacao=todas&de=${menos(60)}&ate=${hojeG}`);
+  const rsG = pg.body?.resumo;
+  check('painel: glosado 180, recuperado 90, perdido 90, recuperação de 69,2% nos recursos', rsG?.glosado === 180 && rsG.recuperado === 90 && rsG.perdido === 90
+        && rsG.em_disputa === 0 && rsG.taxa_recuperacao_recursos === 69.2 && pg.body.por_convenio.length === 1
+        && pg.body.por_categoria.find((c: any) => c.categoria === 'linear')?.perdido === 50, rsG);
+  check('nenhuma glosa aberta sobrou', (await call('faturamento', 'GET', '/api/v1/denials')).body?.glosas?.length === 0);
+  const audG = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${g1.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da glosa (registro, recurso, decisão)', audG.join() === 'registro,recurso,decisao_recurso', audG);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

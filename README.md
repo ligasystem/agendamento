@@ -73,9 +73,10 @@ db/migrations/011_radioterapia.sql   planos de radioterapia (frações ligadas a
 db/migrations/012_apac.sql        SUS APAC de oncologia e CNS de pacientes e profissionais
 db/migrations/013_manutencao.sql  manutenção de equipamentos: planos de preventiva e ordens de serviço
 db/migrations/014_laudos.sql      gestão de laudos: fila, prazo, achado crítico e entrega
+db/migrations/015_glosas.sql      glosas de convênio e recursos
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
-src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos
+src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos, glosas
 src/routes/api.ts                 /api/v1 (bot + backoffice)
 src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
 public/                           Web UI (index.html, app.js, style.css)
@@ -122,6 +123,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Manutenção:** situação de cada equipamento (operando, parado, parada programada), ordens de serviço e planos de
   preventiva/calibração com vencimento. OS com parada tira o equipamento da agenda; prorrogar estende, concluir devolve
   o restante e cancelar devolve tudo. Concluir a OS de um plano renova a preventiva. Ver ADR-012.
+- **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
+  recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
+  aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

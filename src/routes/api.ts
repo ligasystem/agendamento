@@ -21,6 +21,10 @@ import {
   entregarLaudo, entregarLaudoSchema, iniciarLaudo, iniciarLaudoSchema, liberarLaudo, liberarLaudoSchema, listaLaudosSchema,
   listarLaudos, obterLaudo,
 } from '../services/laudos.js';
+import {
+  aceitarGlosa, aceiteSchema, decidirRecurso, decisaoSchema, glosaSchema, listaGlosasSchema, listarGlosas, obterGlosa, recorrerGlosa,
+  recursoSchema, registrarGlosa,
+} from '../services/glosas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -520,6 +524,32 @@ const acaoLaudo = <S extends z.ZodTypeAny>(rota: string, schema: S, fn: (db: any
 acaoLaudo('start', iniciarLaudoSchema, iniciarLaudo);
 acaoLaudo('release', liberarLaudoSchema, liberarLaudo);
 acaoLaudo('deliver', entregarLaudoSchema, entregarLaudo);
+
+// Glosas e recursos (faturamento): glosa do demonstrativo → recurso no prazo → decisão da operadora, ou aceite
+api.get('/denials', allow('faturamento'), h(async (req, res) => {
+  const q = listaGlosasSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarGlosas(db, req.ctx, q)));
+}));
+
+api.get('/denials/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterGlosa(db, req.ctx, id)));
+}));
+
+api.post('/denials', allow('faturamento'), h(async (req, res) => {
+  const b = glosaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarGlosa(db, req.ctx, b)));
+}));
+
+const acaoGlosa = <S extends z.ZodTypeAny>(rota: string, schema: S, fn: (db: any, ctx: any, id: string, b: z.infer<S>) => Promise<unknown>) =>
+  api.post(`/denials/:id/${rota}`, allow('faturamento'), h(async (req, res) => {
+    const id = uuidParam(req);
+    const b = schema.parse(req.body ?? {});
+    res.json(await tx(req, (db) => fn(db, req.ctx, id, b)));
+  }));
+acaoGlosa('appeal', recursoSchema, recorrerGlosa);
+acaoGlosa('accept', aceiteSchema, aceitarGlosa);
+acaoGlosa('decision', decisaoSchema, decidirRecurso);
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {
   res.json(await tx(req, async (db) => ({ eventos: (await db.query(

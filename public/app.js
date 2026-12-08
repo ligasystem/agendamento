@@ -134,6 +134,7 @@ async function boot() {
   $('#ccDate').value = today(); $('#ltDate').value = today();
   $('#apComp').value = today().slice(0, 7);
   $('#ldDe').value = addDays(today(), -30); $('#ldAte').value = today();
+  $('#glDe').value = addDays(today(), -90); $('#glAte').value = today();
   $('#blDe').value = today(); $('#blAte').value = addDays(today(), 90);
   $('#kpiDe').value = addDays(today(), -30); $('#kpiAte').value = addDays(today(), 30);
   $('#repDe').value = addDays(today(), -30); $('#repAte').value = today();
@@ -162,7 +163,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, glosas: loadDenials, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -655,6 +656,88 @@ $('#apExport').onclick = run(async () => {
   Object.assign(document.createElement('a'), { href: url, download: `ligasystem-apac-${comp}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
   toast(`Competência ${fmtComp(comp)}: ${r.headers.get('x-total-linhas') ?? '?'} APAC(s)`);
+});
+
+// ------------------------------------------------------------------ glosas e recursos
+const brl = (v) => (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const CATEGORIA_GLOSA = { administrativa: 'Administrativa', tecnica: 'Técnica', linear: 'Linear' };
+let glCache = null;
+const loadDenials = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#glSituacao').value, de: $('#glDe').value, ate: $('#glAte').value });
+  if ($('#glConvenio').value) qs.set('convenio_id', $('#glConvenio').value);
+  const r = glCache = await api('GET', `/denials?${qs}`);
+  if ($('#glConvenio').options.length === 1) $('#glConvenio').insertAdjacentHTML('beforeend', r.convenios.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''));
+  const s = r.resumo;
+  $('#glResumo').innerHTML = `<div><b>${brl(s.glosado)}</b>glosado (${s.quantidade})</div><div><b>${brl(s.recuperado)}</b>recuperado</div>
+    <div class="${s.perdido ? 'err' : ''}"><b>${brl(s.perdido)}</b>perdido</div><div><b>${brl(s.em_disputa)}</b>em disputa</div>
+    <div><b>${s.taxa_recuperacao_recursos === null ? '—' : `${String(s.taxa_recuperacao_recursos).replace('.', ',')}%`}</b>recuperado nos recursos</div>
+    <div class="${s.prazos_vencendo ? 'err' : ''}"><b>${s.prazos_vencendo}</b>prazo(s) vencendo</div>`;
+  $('#glList').innerHTML = table([
+    ['Atendimento', (g) => `${esc(g.atendimento.paciente)}<div class="sub">${esc(g.atendimento.protocolo)}${g.atendimento.guia ? ` · guia ${esc(g.atendimento.guia)}` : ''}</div>
+                           <div class="sub">${esc(g.atendimento.procedimento)} · ${esc(g.atendimento.data)}</div>`],
+    ['Glosa', (g) => `<b>${brl(g.valor)}</b> de ${brl(g.atendimento.valor_faturado)}<div class="sub">${esc(g.convenio.nome)} · ${CATEGORIA_GLOSA[g.categoria]}${g.codigo_tiss ? ` · cód. ${esc(g.codigo_tiss)}` : ''}</div>
+                     <div class="sub">${esc(g.motivo)}</div>`],
+    ['Prazo do recurso', (g) => `${diaBR(g.prazo_recurso)}<div class="sub">demonstrativo ${diaBR(g.data_demonstrativo)}</div>`],
+    ['Situação', (g) => `${badge(g.situacao)}${g.valor_recuperado !== null ? `<div class="sub">recuperado ${brl(g.valor_recuperado)}</div>` : ''}
+      ${g.recurso ? `<div class="sub">recurso ${esc(g.recurso.em)}${g.recurso.protocolo_operadora ? ` · ${esc(g.recurso.protocolo_operadora)}` : ''}</div>` : ''}
+      ${g.alertas.map((a) => `<div class="sub" style="color:var(--err)">⚠ ${esc(a)}</div>`).join('')}`],
+    ['', (g) => `<div class="actions"><button class="sm" data-gl-ver="${g.id}">Detalhes</button>${g.situacao === 'aberta'
+      ? `<button class="sm" data-gl-rec="${g.id}">Recorrer</button><button class="sm" data-gl-ace="${g.id}">Aceitar</button>` : ''}${
+      g.situacao === 'recorrida' ? `<button class="sm" data-gl-dec="${g.id}">Decisão</button>` : ''}</div>`],
+  ], r.glosas);
+  $('#glConv').innerHTML = table([['Convênio', (c) => esc(c.nome)], ['Glosas', (c) => c.quantidade], ['Glosado', (c) => brl(c.glosado)],
+    ['Recuperado', (c) => brl(c.recuperado)], ['Perdido', (c) => brl(c.perdido)], ['Em disputa', (c) => brl(c.em_disputa)]], r.por_convenio);
+
+  const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadDenials(); }));
+  acao('data-gl-ver', async (id) => {
+    const g = await api('GET', `/denials/${id}`);
+    $('#modalBody').innerHTML = `<h2>Glosa de ${brl(g.valor)} · ${esc(g.convenio.nome)}</h2>
+      <p>${esc(g.atendimento.paciente)} · ${esc(g.atendimento.procedimento)} (${esc(g.atendimento.protocolo)})</p><p>${esc(g.motivo)}</p>
+      <p class="muted small">Registrada por ${esc(g.registrada_por)} em ${esc(g.registrada_em)}</p>
+      ${g.recurso ? `<h3>Recurso</h3><p style="white-space:pre-wrap">${esc(g.recurso.justificativa)}</p><p class="muted small">${esc(g.recurso.por)} · ${esc(g.recurso.em)}</p>` : ''}
+      ${g.decisao ? `<h3>Desfecho: ${esc(g.situacao)}</h3><p>${g.decisao.observacao ? esc(g.decisao.observacao) : ''}</p><p class="muted small">${esc(g.decisao.por)} · ${esc(g.decisao.em)}</p>` : ''}`;
+    $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+  });
+  acao('data-gl-rec', async (id) => {
+    const g = glCache.glosas.find((x) => x.id === id);
+    const f = await ask('Recurso de glosa', `<p class="muted">${esc(g.convenio.nome)} · ${brl(g.valor)} · prazo até ${diaBR(g.prazo_recurso)}</p>`, [
+      { name: 'justificativa', label: 'Justificativa enviada à operadora (cite contrato, relatório, autorização…)', required: true },
+      { name: 'protocolo_operadora', label: 'Protocolo do recurso na operadora (opcional)' }]);
+    if (!f) return false;
+    await api('POST', `/denials/${id}/appeal`, { justificativa: f.justificativa, protocolo_operadora: f.protocolo_operadora || undefined }); toast('Recurso registrado'); return true;
+  });
+  acao('data-gl-ace', async (id) => {
+    const f = await ask('Aceitar a glosa', '<p class="muted">O valor entra como perdido.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f?.motivo) return false;
+    await api('POST', `/denials/${id}/accept`, f); toast('Glosa aceita'); return true;
+  });
+  acao('data-gl-dec', async (id) => {
+    const g = glCache.glosas.find((x) => x.id === id);
+    const f = await ask('Decisão da operadora', `<p class="muted">Glosa de ${brl(g.valor)}</p>`, [
+      { name: 'resultado', label: 'Resultado', options: [['revertida', 'Revertida (pagará tudo)'], ['parcial', 'Parcial'], ['mantida', 'Mantida (não pagará)']] },
+      { name: 'valor_recuperado', label: 'Valor recuperado (R$), se parcial', type: 'number', step: '0.01' },
+      { name: 'observacao', label: 'Observação (opcional)' }]);
+    if (!f) return false;
+    await api('POST', `/denials/${id}/decision`, { resultado: f.resultado, observacao: f.observacao || undefined,
+      valor_recuperado: f.resultado === 'parcial' ? Number(f.valor_recuperado.replace(',', '.')) : undefined });
+    toast('Decisão registrada'); return true;
+  });
+});
+['#glSituacao', '#glConvenio', '#glDe', '#glAte'].forEach((s) => $(s).onchange = loadDenials); $('#glRefresh').onclick = loadDenials;
+
+$('#glNova').onclick = run(async () => {
+  const f = await ask('Registrar glosa', '<p class="muted">Do demonstrativo de pagamento da operadora. O atendimento precisa estar faturado.</p>', [
+    { name: 'atendimento', label: 'Protocolo do atendimento (ONC-…) ou nº da guia', required: true },
+    { name: 'valor', label: 'Valor glosado (R$)', type: 'number', step: '0.01', required: true },
+    { name: 'categoria', label: 'Categoria', options: Object.entries(CATEGORIA_GLOSA) },
+    { name: 'codigo_tiss', label: 'Código da glosa no demonstrativo (4 dígitos, opcional)' },
+    { name: 'motivo', label: 'Motivo informado pela operadora', required: true },
+    { name: 'data_demonstrativo', label: 'Data do demonstrativo', type: 'date', value: today() },
+    { name: 'prazo_recurso', label: `Prazo do recurso (vazio = ${glCache?.prazo_recurso_dias ?? 30} dias após o demonstrativo)`, type: 'date' }]);
+  if (!f) return;
+  const g = await api('POST', '/denials', { atendimento: f.atendimento, valor: Number(f.valor.replace(',', '.')), categoria: f.categoria,
+    codigo_tiss: f.codigo_tiss || undefined, motivo: f.motivo, data_demonstrativo: f.data_demonstrativo || undefined, prazo_recurso: f.prazo_recurso || undefined });
+  toast(`Glosa registrada: recurso até ${diaBR(g.prazo_recurso)}`); $('#glSituacao').value = 'abertas'; loadDenials();
 });
 
 // ------------------------------------------------------------------ gestão de laudos

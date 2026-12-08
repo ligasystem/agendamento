@@ -90,7 +90,7 @@ export const MODULOS = [
       { nome: 'SUS AIH', desc: 'Autorização de internação hospitalar.', status: 'em_breve' },
       { nome: 'SUS APAC', desc: 'APAC de quimioterapia e radioterapia: solicitação, autorização, produção por competência e CSV para o SIA.', status: 'integrado', ir: { tab: 'apac' } },
       { nome: 'SUS BPA', desc: 'Boletim de produção ambulatorial.', status: 'em_breve' },
-      { nome: 'Glosas e Recursos', desc: 'Controle de glosas e prazos de recurso.', status: 'em_breve' },
+      { nome: 'Glosas e Recursos', desc: 'Glosas do demonstrativo, prazo de recurso, decisão da operadora e quanto foi recuperado.', status: 'integrado', ir: { tab: 'glosas' } },
     ],
   },
   {
