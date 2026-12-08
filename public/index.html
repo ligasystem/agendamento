@@ -54,6 +54,7 @@
         <button data-tab="estoque">Estoque</button>
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="apac">SUS APAC</button>
+        <button data-tab="glosas" data-apac-fat>Glosas</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="laudos">Laudos</button>
@@ -246,6 +247,25 @@
         </div>
         <div class="rep-grid" id="repList"></div>
         <p class="muted small">Arquivos CSV com ";" (abrem direto no Excel e no LibreOffice). Cada exportação fica registrada na auditoria.</p>
+      </section>
+
+      <!-- GLOSAS E RECURSOS -->
+      <section id="tab-glosas" class="tab" hidden>
+        <div class="toolbar">
+          <select id="glSituacao">
+            <option value="abertas">Abertas (a recorrer e recorridas)</option><option value="aguardando_recurso">A recorrer</option>
+            <option value="recorridas">Recorridas (aguardando a operadora)</option><option value="encerradas">Encerradas</option><option value="todas">Todas</option>
+          </select>
+          <select id="glConvenio"><option value="">Todos os convênios</option></select>
+          <label class="inline">Demonstrativo de <input type="date" id="glDe"></label>
+          <label class="inline">até <input type="date" id="glAte"></label>
+          <button id="glRefresh">Atualizar</button>
+          <button id="glNova" class="primary">Registrar glosa</button>
+        </div>
+        <div id="glResumo" class="ld-resumo"></div>
+        <div id="glList"></div>
+        <h3 class="mn-h">Por convênio</h3>
+        <div id="glConv"></div>
       </section>
 
       <!-- GESTÃO DE LAUDOS -->
