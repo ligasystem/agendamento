@@ -46,6 +46,7 @@ import {
   criarPlano as criarPlanoConvenio, listarConvenios, planoSchema as planoConvenioSchema, renomearPlano, salvarCobertura,
 } from '../services/convenios.js';
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
+import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -728,6 +729,24 @@ api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = coberturaSchema.parse(req.body);
   res.json(await tx(req, (db) => salvarCobertura(db, req.ctx, id, b)));
+}));
+
+// Auditoria de contas: conferência das contas de convênio realizadas antes do envio à operadora
+api.get('/account-audits', allow('faturamento'), h(async (req, res) => {
+  const q = listaAuditoriaSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarContas(db, req.ctx, q)));
+}));
+api.get('/account-audits/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterConta(db, req.ctx, id)));
+}));
+api.post('/account-audits/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = auditarSchema.parse(req.body);
+  res.json(await tx(req, (db) => auditarConta(db, req.ctx, id, b)));
+}));
+api.patch('/account-audits/:id/guide', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = guiaSchema.parse(req.body);
+  res.json(await tx(req, (db) => corrigirGuia(db, req.ctx, id, b)));
 }));
 
 // Fluxo de caixa (financeiro): realizado, previsto e atrasado no período

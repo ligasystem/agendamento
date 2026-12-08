@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1800,3 +1800,64 @@ function fxGrafico(r) {
   svg.querySelector('#fxHit').onmouseleave = () => { tip.hidden = true; cruz.setAttribute('visibility', 'hidden'); };
 }
 $('#fxRefresh').onclick = () => loadCashFlow();
+
+// ------------------------------------------------------------------ auditoria de contas
+const loadAccountAudits = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#acSituacao').value });
+  for (const [k, el] of [['de', '#acDe'], ['ate', '#acAte'], ['convenio_id', '#acConvenio']]) if ($(el).value) qs.set(k, $(el).value);
+  const r = await api('GET', `/account-audits?${qs}`);
+  $('#acDe').value = r.periodo.de; $('#acAte').value = r.periodo.ate;
+  if ($('#acConvenio').options.length === 1) $('#acConvenio').insertAdjacentHTML('beforeend', r.convenios.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''));
+  const s = r.resumo, ef = r.efetividade;
+  $('#acResumo').innerHTML = `<div><b>${s.contas}</b>contas (${brl(s.valor)})</div><div class="${s.nao_auditadas ? 'err' : ''}"><b>${s.nao_auditadas}</b>não auditadas</div>
+    <div><b>${s.com_erro}</b>com erro</div><div><b>${s.com_pendencia}</b>com pendência</div><div><b>${s.a_revisar}</b>alteradas após auditoria</div>
+    <div><b>${s.aprovadas}</b>aprovadas</div>
+    <div><b>${ef.aprovadas.taxa_glosa}%</b>glosa nas aprovadas</div><div><b>${ef.nao_auditadas.taxa_glosa}%</b>glosa nas não auditadas</div>`;
+  $('#acCodigos').innerHTML = r.achados_por_codigo.length ? `Mais frequentes nas contas não aprovadas: ${r.achados_por_codigo.slice(0, 6).map((a) => `${esc(a.codigo)} (${a.contas})`).join(' · ')}` : '';
+  const achados = (c) => c.achados.length ? `<ul class="ac-achados">${c.achados.map((a) => `<li class="${a.nivel}">${esc(a.mensagem)}</li>`).join('')}</ul>` : '<span class="muted small">nenhum apontamento</span>';
+  $('#acList').innerHTML = table([
+    ['Atendimento', (c) => `${esc(c.paciente)}<div class="sub">${esc(c.protocolo)} · ${diaBR(c.data_atendimento)}</div><div class="sub">${esc(c.procedimento)}</div>`],
+    ['Convênio', (c) => `${esc(c.convenio.nome)}${c.plano ? `<div class="sub">${esc(c.plano)}</div>` : ''}<div class="sub">${c.guia ? `guia ${esc(c.guia)}` : 'sem guia'}${c.senha ? ` · senha ${esc(c.senha)}` : ''}</div>`],
+    ['Valor', (c) => `${brl(c.valor)}${c.glosado ? `<div class="sub">${brl(c.glosado)} glosado</div>` : ''}`],
+    ['Verificações', achados],
+    ['Situação', (c) => `${badge(c.situacao)}${c.auditoria?.pendencias?.length && c.situacao === 'com_pendencia'
+        ? `<ul class="ac-achados">${c.auditoria.pendencias.map((p) => `<li>${esc(p.descricao)}</li>`).join('')}</ul>` : ''}${c.auditoria?.observacao ? `<div class="sub">${esc(c.auditoria.observacao)}</div>` : ''}${c.auditoria ? `<div class="sub">${esc(c.auditoria.por)}</div>` : ''}`],
+    ['', (c) => `<div class="actions">${c.situacao === 'aprovada' ? '' : `<button class="sm" data-ac-ok="${c.id}">Aprovar</button>`}
+      <button class="sm" data-ac-pend="${c.id}">Pendência</button><button class="sm" data-ac-guia="${c.id}">Guia/senha</button></div>`],
+  ], r.contas);
+  const acao = (attr, fn) => document.querySelectorAll(`#acList [${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr), b)) loadAccountAudits(); }));
+  const achar = (id) => r.contas.find((c) => c.id === id);
+  acao('data-ac-ok', async (id) => {
+    const c = achar(id);
+    let observacao;
+    if (c.erros) {
+      const f = await ask('Aprovar com ressalva', `<p>A conta tem ${c.erros} erro(s). Corrija pela Guia/senha ou aprove explicando o motivo.</p>`,
+        [{ name: 'observacao', label: 'Ressalva (mínimo 10 caracteres)', required: true }]);
+      if (!f) return false; observacao = f.observacao;
+    }
+    await api('POST', `/account-audits/${id}`, { decisao: 'aprovada', observacao }); toast('Conta aprovada'); return true;
+  });
+  acao('data-ac-pend', async (id) => {
+    const f = await ask('Registrar pendência', '<p class="muted small">Os erros automáticos entram como pendência junto com o que você apontar.</p>',
+      [{ name: 'descricao', label: 'Pendência (ex.: anexar pedido médico)' }, { name: 'observacao', label: 'Observação' }]);
+    if (!f) return false;
+    await api('POST', `/account-audits/${id}`, { decisao: 'com_pendencia', pendencias: f.descricao ? [{ descricao: f.descricao }] : [], observacao: f.observacao || undefined });
+    toast('Pendência registrada'); return true;
+  });
+  acao('data-ac-guia', async (id) => {
+    const c = achar(id);
+    const f = await ask(`Guia e autorização — ${c.protocolo}`, c.status_financeiro === 'faturado' ? '' : '<p class="muted small">Informar a senha fatura a conta.</p>', [
+      { name: 'guia', label: 'Número da guia', value: c.guia ?? '' }, { name: 'senha', label: 'Senha de autorização', value: c.senha ?? '' },
+      { name: 'validade', label: 'Validade da autorização', type: 'date', value: c.validade_autorizacao ?? '' },
+      { name: 'motivo', label: 'Motivo da correção', required: true }]);
+    if (!f) return false;
+    const body = { motivo: f.motivo };
+    if (f.guia && f.guia !== c.guia) body.guia = f.guia;
+    if (f.senha && f.senha !== c.senha) body.senha = f.senha;
+    if (f.validade && f.validade !== c.validade_autorizacao) body.validade = f.validade;
+    if (Object.keys(body).length === 1) return toast('Nada mudou', true), false;
+    await api('PATCH', `/account-audits/${id}/guide`, body); toast('Conta corrigida'); return true;
+  });
+});
+$('#acRefresh').onclick = () => loadAccountAudits();
+$('#acSituacao').onchange = () => loadAccountAudits();
