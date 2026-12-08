@@ -66,6 +66,7 @@ import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdmini
   painelEnfSchema, painelEnfermagem, reacaoSchema, registrarReacao, registrarSinais, sinaisSchema } from '../services/enfermagem.js';
 import * as lab from '../services/laboratorio.js';
 import * as ccih from '../services/ccih.js';
+import * as imu from '../services/imunizacao.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -833,6 +834,35 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Imunização: catálogo e lotes, aplicação com bloqueio de vacina viva em quimioterapia, carteira e rede de frio
+api.get('/immunization', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => imu.painelImunizacao(db, req.ctx))); }));
+api.post('/immunization/vaccines/default', allow('admin'), h(async (req, res) => { res.json(await tx(req, (db) => imu.carregarVacinasPadrao(db, req.ctx))); }));
+api.post('/immunization/vaccines', allow('admin'), h(async (req, res) => {
+  const b = imu.vacinaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => imu.incluirVacina(db, req.ctx, b)));
+}));
+api.post('/immunization/lots', allow('farmacia'), h(async (req, res) => {
+  const b = imu.loteSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => imu.receberLote(db, req.ctx, b)));
+}));
+api.post('/immunization/lots/:id/discard', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = imu.descarteLoteSchema.parse(req.body);
+  res.json(await tx(req, (db) => imu.descartarLote(db, req.ctx, id, b)));
+}));
+api.post('/immunization/applications', allow(...STAFF), h(async (req, res) => {
+  const b = imu.aplicacaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => imu.aplicar(db, req.ctx, b)));
+}));
+api.get('/immunization/card', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ prontuario: z.string().trim().min(1).max(40) }).parse(req.query);
+  res.json(await tx(req, (db) => imu.carteira(db, req.ctx, q)));
+}));
+api.post('/immunization/cold-chain', allow(...STAFF), h(async (req, res) => {
+  const b = imu.temperaturaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => imu.registrarTemperatura(db, req.ctx, b)));
 }));
 
 // CCIH: liberação de antimicrobiano com revisão no 3º dia, vigilância de IRAS e precauções de isolamento

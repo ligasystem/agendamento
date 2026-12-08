@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,102 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Imunização
+const imData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+let imCache = null;
+const imLotes = () => (imCache?.vacinas ?? []).flatMap((v) => v.lotes.filter((l) => !l.descartado && !l.vencido && l.doses_disponiveis > 0)
+  .map((l) => [l.id, `${v.nome} · lote ${l.lote} (val. ${imData(l.validade)}, ${l.doses_disponiveis} doses)`]));
+const imCarteira = async (pr) => {
+  const c = await api('GET', `/immunization/card?prontuario=${encodeURIComponent(pr)}`);
+  $('#imDet').hidden = false;
+  $('#imDet').innerHTML = `<h3 class="mn-h">Carteira de ${esc(c.paciente.nome)} <span class="muted small">${esc(c.paciente.prontuario ?? '')}</span></h3>
+    ${c.em_quimioterapia ? `<p class="small ps-alerta">Em quimioterapia (${esc(c.em_quimioterapia)}): vacinas de vírus vivo só com liberação médica.</p>` : ''}
+    ${table([
+      ['Vacina', (e) => `<b>${esc(e.vacina)}</b>${e.tipo === 'viva' ? ' <span class="ih-prec">vírus vivo</span>' : ''}`],
+      ['Doses', (e) => (e.anual ? `${e.doses_aplicadas} (anual)` : `${e.doses_aplicadas}/${e.doses_esquema}`)],
+      ['Situação', (e) => (e.completo ? badge('completo') : e.doses_aplicadas ? badge('incompleto') : '<span class="muted">não iniciada</span>')],
+      ['Próxima a partir de', (e) => (e.contraindicada_agora && !e.completo ? '<span class="ps-alerta">contraindicada agora</span>' : imData(e.proxima_a_partir_de))],
+    ], c.esquemas)}
+    <h3 class="mn-h">Doses aplicadas</h3>
+    ${table([
+      ['Data', (d) => dataHora(d.em)], ['Vacina', (d) => `<b>${esc(d.vacina)}</b> · dose ${d.dose}`],
+      ['Lote', (d) => `${esc(d.lote)}<div class="sub">${esc(d.fabricante)}</div>`], ['Local', (d) => esc(d.local)], ['Enfermeiro', (d) => esc(d.enfermeiro)],
+      ['Liberação', (d) => (d.liberacao_viva ? `${esc(d.liberacao_viva.medico)}<div class="sub">${esc(d.liberacao_viva.justificativa)}</div>` : '')],
+    ], c.doses)}`;
+};
+const loadImmun = run(async () => {
+  const r = imCache = await api('GET', '/immunization');
+  const s = r.resumo, admin = state.me?.papel === 'admin', farm = admin || state.me?.papel === 'farmacia';
+  $('#imResumo').innerHTML = `<div><b>${s.aplicacoes_hoje}</b>aplicações hoje</div><div><b>${s.aplicacoes_30_dias}</b>aplicações (30 d)</div>
+    <div class="${s.liberacoes_viva_30_dias ? 'err' : ''}"><b>${s.liberacoes_viva_30_dias}</b>vacina viva liberada (30 d)</div>
+    <div class="${s.lotes_vencendo_30_dias ? 'err' : ''}"><b>${s.lotes_vencendo_30_dias}</b>lotes vencendo (30 d)</div>
+    <div class="${s.lotes_vencidos_com_doses ? 'err' : ''}"><b>${s.lotes_vencidos_com_doses}</b>lotes vencidos com doses</div>
+    <div><b>${s.vacinas_sem_estoque}</b>vacinas sem estoque</div><div class="${s.leituras_fora_7_dias ? 'err' : ''}"><b>${s.leituras_fora_7_dias}</b>leituras fora de 2–8 °C (7 d)</div>
+    <div class="${s.equipamentos_sem_leitura_hoje.length ? 'err' : ''}"><b>${s.equipamentos_sem_leitura_hoje.length}</b>câmaras sem leitura hoje</div>`;
+  $('#imPadrao').hidden = !admin || r.vacinas.length > 0;
+  $('#imLote').hidden = !farm;
+  $('#imVacinas').innerHTML = r.vacinas.length ? table([
+    ['Vacina', (v) => `<b>${esc(v.nome)}</b>${v.tipo === 'viva' ? ' <span class="ih-prec">vírus vivo</span>' : ''}<div class="sub">${esc(v.via)} · ${v.anual ? 'anual' : `${v.doses} dose(s)`}${v.intervalo_dias ? ` · intervalo ${v.intervalo_dias} d` : ''}</div>`],
+    ['Estoque', (v) => `<b>${v.estoque}</b> doses`],
+    ['Lotes', (v) => v.lotes.map((l) => `<div class="sub">${esc(l.lote)} · val. ${imData(l.validade)} · ${l.doses_disponiveis}/${l.doses_recebidas}${l.vencido ? ' <span class="ps-alerta">vencido</span>' : ''}${farm ? ` <button class="sm" data-im-desc="${l.id}">Descartar</button>` : ''}</div>`).join('') || '<span class="muted">—</span>'],
+  ], r.vacinas) : '<p class="muted">Nenhuma vacina cadastrada. O administrador carrega o catálogo padrão e revisa.</p>';
+  $('#imAplic').innerHTML = table([
+    ['Data', (a) => dataHora(a.em)], ['Paciente', (a) => `${esc(a.paciente)}<div class="sub">${esc(a.prontuario ?? '')}</div>`],
+    ['Vacina', (a) => `<b>${esc(a.vacina)}</b> · dose ${a.dose}${a.liberacao_viva ? ' <span class="ps-alerta">liberação médica</span>' : ''}`], ['Lote', (a) => esc(a.lote)],
+    ['', (a) => (a.prontuario ? `<button class="sm" data-im-cart="${esc(a.prontuario)}">Carteira</button>` : '')],
+  ], r.aplicacoes);
+  $('#imFrio').innerHTML = table([
+    ['Leitura', (x) => `${dataHora(x.em)}<div class="sub">${esc(x.registrado_por)}</div>`], ['Equipamento', (x) => esc(x.equipamento)],
+    ['Atual / mín / máx', (x) => `${num(x.atual, 1)} / ${num(x.minima, 1)} / ${num(x.maxima, 1)} °C`],
+    ['', (x) => (x.fora_da_faixa ? `<span class="ps-alerta">fora de 2–8 °C</span><div class="sub">${esc(x.conduta)}</div>` : badge('ok'))],
+  ], r.leituras);
+  const q = (sel, fn) => document.querySelectorAll(`#tab-imunizacao ${sel}`).forEach((b) => b.onclick = run(() => fn(b)));
+  q('[data-im-cart]', (b) => imCarteira(b.dataset.imCart));
+  q('[data-im-desc]', async (b) => {
+    const f = await ask('Descartar lote', '<p class="muted small">As doses restantes saem do estoque.</p>', [{ name: 'motivo', label: 'Motivo (ex.: excursão de temperatura, vencimento)', required: true }]);
+    if (!f) return;
+    await api('POST', `/immunization/lots/${b.dataset.imDesc}/discard`, f); toast('Lote descartado'); loadImmun();
+  });
+});
+$('#imRefresh').onclick = () => loadImmun();
+$('#imPadrao').onclick = run(async () => {
+  const r = await api('POST', '/immunization/vaccines/default', {}); toast(`${r.incluidas} vacina(s) incluída(s): revise doses e intervalos`); loadImmun();
+});
+$('#imLote').onclick = run(async () => {
+  const f = await ask('Receber lote', '', [{ name: 'vacina_id', label: 'Vacina', options: (imCache?.vacinas ?? []).filter((v) => v.ativa).map((v) => [v.id, v.nome]) },
+    { name: 'lote', label: 'Lote', required: true }, { name: 'fabricante', label: 'Fabricante', required: true },
+    { name: 'validade', label: 'Validade', type: 'date', required: true }, { name: 'doses', label: 'Doses', type: 'number', step: '1', required: true }]);
+  if (!f) return;
+  await api('POST', '/immunization/lots', { ...f, doses: Number(f.doses) }); toast('Lote recebido'); loadImmun();
+});
+$('#imAplicar').onclick = run(async () => {
+  const enf = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'enfermeiro');
+  const medicos = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'medico');
+  const f = await ask('Aplicar vacina', '<p class="muted small">Vacina de vírus vivo em paciente em quimioterapia exige liberação médica com justificativa.</p>', [
+    { name: 'prontuario', label: 'Prontuário (PR-…)', required: true }, { name: 'lote_id', label: 'Vacina e lote', options: imLotes() },
+    { name: 'local', label: 'Local da aplicação', value: 'Deltoide esquerdo', required: true }, { name: 'profissional_id', label: 'Enfermeiro', options: enf.map((m) => [m.id, m.nome]) },
+    { name: 'medico_id', label: 'Liberação de vacina viva: médico', options: [['', '—'], ...medicos.map((m) => [m.id, m.nome])] },
+    { name: 'justificativa', label: 'Liberação de vacina viva: justificativa' }]);
+  if (!f) return;
+  const v = imCache.vacinas.find((x) => x.lotes.some((l) => l.id === f.lote_id));
+  const c = await api('POST', '/immunization/applications', { prontuario: f.prontuario.trim().toUpperCase(), vacina_id: v?.id, lote_id: f.lote_id, local: f.local,
+    profissional_id: f.profissional_id, liberacao_viva: f.medico_id ? { medico_id: f.medico_id, justificativa: f.justificativa } : undefined });
+  toast(`${c.doses[0].vacina}: dose ${c.doses[0].dose} registrada`); loadImmun(); imCarteira(c.paciente.prontuario);
+});
+$('#imCarteira').onclick = run(async () => {
+  const f = await ask('Carteira de vacinação', '', [{ name: 'prontuario', label: 'Prontuário (PR-…)', required: true }]);
+  if (f) await imCarteira(f.prontuario.trim().toUpperCase());
+});
+$('#imTemp').onclick = run(async () => {
+  const f = await ask('Leitura da câmara de vacinas', '<p class="muted small">Faixa 2 a 8 °C. Fora dela, a conduta é obrigatória.</p>', [
+    { name: 'equipamento', label: 'Equipamento', value: 'Câmara de vacinas 1', required: true },
+    { name: 'atual', label: 'Atual (°C)', type: 'number', step: '0.1', required: true }, { name: 'minima', label: 'Mínima (°C)', type: 'number', step: '0.1', required: true },
+    { name: 'maxima', label: 'Máxima (°C)', type: 'number', step: '0.1', required: true }, { name: 'conduta', label: 'Conduta (se fora da faixa)' }]);
+  if (!f) return;
+  const r = await api('POST', '/immunization/cold-chain', { equipamento: f.equipamento, atual: Number(f.atual), minima: Number(f.minima), maxima: Number(f.maxima), conduta: f.conduta || undefined });
+  toast(r.fora_da_faixa ? 'Leitura fora da faixa registrada com conduta' : 'Leitura registrada', r.fora_da_faixa); loadImmun();
+});
 
 // ------------------------------------------------------------------ CCIH
 const IH_PREC = { contato: 'Precaução de contato', goticulas: 'Precaução por gotículas', aerossois: 'Precaução por aerossóis', protetora: 'Isolamento protetor' };

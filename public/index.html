@@ -69,6 +69,7 @@
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
         <button data-tab="ccih">CCIH</button>
+        <button data-tab="imunizacao">Imunização</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -515,6 +516,26 @@
         <h3 class="mn-h">Precauções ativas</h3>
         <div id="ihPrecLista"></div>
         <div id="ihDet" class="sp-det" hidden></div>
+      </section>
+
+      <section id="tab-imunizacao" class="tab" hidden>
+        <div class="toolbar">
+          <button id="imRefresh">Atualizar</button>
+          <button id="imAplicar" class="primary">Aplicar vacina</button>
+          <button id="imCarteira">Carteira</button>
+          <button id="imTemp">Leitura da câmara</button>
+          <button id="imLote">Receber lote</button>
+          <button id="imPadrao" hidden>Carregar catálogo padrão</button>
+        </div>
+        <p class="muted small">Lote com validade e estoque; esquema com número de doses e intervalo mínimo. Vacina de vírus vivo em paciente em quimioterapia (prescrição ativa, infusão nos últimos 90 dias ou agendada nos próximos 30) só com liberação médica justificada, e a prescrição de quimioterapia avisa quando houve vacina viva nos últimos 30 dias. Rede de frio de 2 a 8 °C com conduta obrigatória fora da faixa.</p>
+        <div id="imResumo" class="ld-resumo"></div>
+        <div id="imDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Vacinas e lotes</h3>
+        <div id="imVacinas"></div>
+        <h3 class="mn-h">Aplicações (30 dias)</h3>
+        <div id="imAplic"></div>
+        <h3 class="mn-h">Rede de frio (7 dias)</h3>
+        <div id="imFrio"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>
