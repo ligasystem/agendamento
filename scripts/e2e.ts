@@ -1223,6 +1223,67 @@ async function main() {
   const audQ = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${q1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da prescrição', audQ.join() === 'prescricao,validacao,suspensao', audQ);
 
+  section('11x. Enfermagem: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento');
+  const en_ENF = '30000000-0000-4000-8000-000000000006', en_FARM = '30000000-0000-4000-8000-000000000007';
+  const en_qn = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presAC);
+  await call('farmacia', 'POST', `/api/v1/chemo/prescriptions/${en_qn.body?.id}/validate`, {});
+  const en_nDoxo = en_qn.body?.itens?.find((i: any) => i.droga === 'Doxorrubicina'), en_nCiclo = en_qn.body?.itens?.find((i: any) => i.droga === 'Ciclofosfamida');
+  const en_chk = { paciente: true, droga: true, dose: true, via: true, tempo_infusao: true, validade: true, acesso_venoso: true };
+  const en_adm = (item: any, extra: Record<string, unknown> = {}) => call('recepcao', 'POST', '/api/v1/nursing/administrations',
+    { item_id: item?.id, profissional_id: en_ENF, conferente_id: en_FARM, dose_mg: item?.final, lote: 'MAN-2026-0042', checagem: en_chk, ...extra });
+  check('prescrição validada com o id de cada droga', en_qn.status === 201 && !!en_nDoxo?.id && !!en_nCiclo?.id, en_qn.body?.erro);
+  check('administrar antes do check-in na poltrona → 422', (await en_adm(en_nDoxo)).body?.erro?.codigo === 'ATENDIMENTO_NAO_INICIADO');
+  check('sinais "durante" antes do check-in → 422', (await call('recepcao', 'POST', '/api/v1/nursing/vital-signs',
+    { atendimento: acA.body?.protocolo, profissional_id: en_ENF, fase: 'durante', fc: 80 })).body?.erro?.codigo === 'FASE_INVALIDA');
+  const en_ckin = await call('recepcao', 'PATCH', `/api/v1/appointments/${acA.body?.id}/status`, { status: 'em_atendimento' });
+  check('check-in na poltrona (validação farmacêutica feita pela prescrição)', en_ckin.status === 200 && en_ckin.body?.status === 'em_atendimento', en_ckin.body);
+  check('sem sinais pré-infusão → 422', (await en_adm(en_nDoxo)).body?.erro?.codigo === 'SINAIS_PRE_OBRIGATORIOS');
+  check('aferição por quem não é enfermeiro → 422', (await call('recepcao', 'POST', '/api/v1/nursing/vital-signs',
+    { atendimento: acA.body?.protocolo, profissional_id: en_FARM, fase: 'pre', fc: 80 })).body?.erro?.codigo === 'PROFISSIONAL_INVALIDO');
+  const en_sv = await call('recepcao', 'POST', '/api/v1/nursing/vital-signs',
+    { atendimento: acA.body?.protocolo, profissional_id: en_ENF, fase: 'pre', temperatura: 38.0, fc: 92, pas: 118, pad: 76, spo2: 97, dor: 1, peso: 75 });
+  check('sinais pré com alertas de febre e de peso diferente do da prescrição (> 5%)', en_sv.status === 201 && en_sv.body.alertas.some((a: string) => /Febre 38/.test(a))
+        && en_sv.body.alertas.some((a: string) => /difere mais de 5%/.test(a)), en_sv.body);
+  const en_inc = await en_adm(en_nDoxo, { checagem: { ...en_chk, acesso_venoso: false } });
+  check('checagem incompleta → 422 com o item que falta', en_inc.body?.erro?.codigo === 'CHECAGEM_INCOMPLETA' && /acesso venoso/.test(en_inc.body.erro.mensagem), en_inc.body);
+  check('mesmo profissional administra e confere → 422', (await en_adm(en_nDoxo, { conferente_id: en_ENF })).body?.erro?.codigo === 'MESMO_RESPONSAVEL');
+  check('dose do rótulo diferente da prescrita → 422', (await en_adm(en_nDoxo, { dose_mg: 100 })).body?.erro?.codigo === 'DOSE_DIVERGENTE');
+  const en_a1 = await en_adm(en_nDoxo);
+  check('doxorrubicina iniciada com dupla checagem (enfermeira + farmacêutico)', en_a1.status === 201 && en_a1.body.situacao === 'em_andamento'
+        && en_a1.body.conferente === 'Farm. Gustavo Nunes' && en_a1.body.dose_mg === 109.2, en_a1.body);
+  check('outra droga com uma em infusão → 409', (await en_adm(en_nCiclo)).body?.erro?.codigo === 'OUTRA_EM_ANDAMENTO');
+  check('alta com droga em infusão → 422', (await call('recepcao', 'PATCH', `/api/v1/appointments/${acA.body?.id}/status`, { status: 'realizado' })).body?.erro?.codigo === 'ADMINISTRACAO_EM_ANDAMENTO');
+  const en_ext = await call('recepcao', 'POST', '/api/v1/nursing/reactions', { atendimento: acA.body?.protocolo, profissional_id: en_ENF, tipo: 'extravasamento', grau: 2,
+    descricao: 'Edema e dor no sítio de punção do antebraço', conduta: 'Infusão suspensa, aspiração, compressa fria, dexrazoxano avaliado com o médico', interromper: true });
+  check('extravasamento: infusão interrompida e notificação de segurança do paciente gerada', en_ext.status === 201 && en_ext.body.infusao_interrompida
+        && /^EV-\d{4}-\d{6}$/.test(en_ext.body.notificacao?.codigo ?? ''), en_ext.body);
+  const en_ev = (await call('admin', 'GET', `/api/v1/safety-events/${en_ext.body?.notificacao?.id}`)).body;
+  check('notificação com categoria extravasamento, evento adverso leve, ligada ao atendimento', en_ev?.categoria === 'extravasamento' && en_ev.tipo === 'evento_adverso'
+        && en_ev.dano === 'leve', en_ev);
+  const en_a2 = await en_adm(en_nDoxo, { observacao: 'Novo acesso venoso no membro contralateral' });
+  check('droga interrompida pode recomeçar (novo acesso)', en_a2.status === 201, en_a2.body);
+  const en_f2 = await call('recepcao', 'POST', `/api/v1/nursing/administrations/${en_a2.body?.id}/finish`, {});
+  check('doxorrubicina concluída', en_f2.body?.situacao === 'concluida' && en_f2.body.duracao_min !== null, en_f2.body);
+  check('administrar de novo a mesma droga → 409', (await en_adm(en_nDoxo)).body?.erro?.codigo === 'JA_ADMINISTRADA');
+  check('concluir de novo → 422', (await call('recepcao', 'POST', `/api/v1/nursing/administrations/${en_a2.body?.id}/finish`, {})).body?.erro?.codigo === 'ADMINISTRACAO_ENCERRADA');
+  const en_a3 = await en_adm(en_nCiclo);
+  await call('recepcao', 'POST', `/api/v1/nursing/administrations/${en_a3.body?.id}/finish`, { observacao: 'Sem intercorrências' });
+  const en_nau = await call('recepcao', 'POST', '/api/v1/nursing/reactions', { atendimento: acA.body?.protocolo, profissional_id: en_ENF, tipo: 'nausea_vomito', grau: 1,
+    descricao: 'Náusea leve ao fim da infusão', conduta: 'Ondansetrona conforme prescrição' });
+  check('náusea grau 1: registrada sem notificação', en_nau.status === 201 && en_nau.body.notificacao === null && !en_nau.body.infusao_interrompida, en_nau.body);
+  const en_diaA = new Date(en_ckin.body?.inicio ?? acA.body?.inicio).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const en_pe = (await call('recepcao', 'GET', `/api/v1/nursing?data=${en_diaA}`)).body;
+  const en_inf = en_pe?.infusoes?.find((i: any) => i.id === acA.body?.id);
+  check('painel da enfermagem: 2/2 drogas, sinais pré, reações e administrações (com a interrompida)', en_inf?.drogas_concluidas === 2 && en_inf.drogas_total === 2
+        && en_inf.sinais_pre && en_inf.reacoes.length === 2 && en_inf.administracoes.length === 3 && en_inf.em_infusao === null
+        && en_inf.prescricao.itens.every((i: any) => i.administracao?.situacao === 'concluida') && en_pe.resumo.extravasamentos_30_dias >= 1, [en_pe?.resumo, en_inf]);
+  const en_pos = await call('recepcao', 'POST', '/api/v1/nursing/vital-signs', { atendimento: acA.body?.protocolo, profissional_id: en_ENF, fase: 'pos', pas: 84, fc: 104 });
+  check('sinais pós com alerta de hipotensão', en_pos.status === 201 && en_pos.body.alertas.some((a: string) => /Hipotensão/.test(a)), en_pos.body);
+  const en_alta = await call('recepcao', 'PATCH', `/api/v1/appointments/${acA.body?.id}/status`, { status: 'realizado' });
+  check('alta depois de concluir as drogas', en_alta.status === 200 && en_alta.body?.status === 'realizado', en_alta.body);
+  const en_audA = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${en_a1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da administração', en_audA.join() === 'inicio,interrupcao', en_audA);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

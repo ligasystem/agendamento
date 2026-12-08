@@ -515,6 +515,12 @@ export async function changeStatus(db: Db, ctx: Ctx, id: string, b: z.infer<type
   assertTransition(dto.status, b.status);
   if (b.status === 'em_atendimento' && dto.tipo === 'medicacao' && dto.validacao_farmaceutica !== 'validado')
     throw new AppError(422, 'VALIDACAO_FARMACEUTICA_PENDENTE', 'Infusão só pode iniciar após validação farmacêutica da prescrição.');
+  if (b.status === 'realizado' && dto.tipo === 'medicacao') {
+    const { rows: [em] } = await db.query(
+      `SELECT i.drug FROM drug_administrations d JOIN chemo_prescription_items i ON i.id = d.prescription_item_id
+        WHERE d.appointment_id = $1 AND d.status = 'em_andamento' LIMIT 1`, [id]);
+    if (em) throw new AppError(422, 'ADMINISTRACAO_EM_ANDAMENTO', `${em.drug} ainda está em infusão: conclua ou interrompa na aba Enfermagem antes de dar alta`);
+  }
   if (b.status === 'faltou') {
     const r = await releaseAppointment(db, ctx, dto, 'faltou', b.motivo ?? 'Paciente não compareceu');
     const out = await getAppointment(db, ctx, id);

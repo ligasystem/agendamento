@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2198,6 +2198,133 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Enfermagem (central de infusão)
+const EN_CHECK = [['paciente', 'Paciente certo (2 identificadores)'], ['droga', 'Droga certa'], ['dose', 'Dose do rótulo = prescrita'], ['via', 'Via certa'],
+  ['tempo_infusao', 'Tempo de infusão'], ['validade', 'Validade e integridade da bolsa'], ['acesso_venoso', 'Acesso venoso pérvio (refluxo)']];
+const EN_REACAO = [['reacao_infusional', 'Reação infusional'], ['hipersensibilidade', 'Hipersensibilidade'], ['extravasamento', 'Extravasamento'],
+  ['nausea_vomito', 'Náusea e vômito'], ['hipotensao', 'Hipotensão'], ['outra', 'Outra']];
+const EN_FASE = { pre: 'pré', durante: 'durante', pos: 'pós' };
+const enProf = (cats) => (state.catalog?.profissionais ?? []).filter((p) => cats.includes(p.categoria)).map((p) => [p.id, p.nome]);
+const enSinais = (v) => (v ? [v.temperatura != null ? `${num(v.temperatura)} °C` : '', v.pas ? `PA ${v.pas}/${v.pad ?? '—'}` : '', v.fc ? `FC ${v.fc}` : '',
+  v.fr ? `FR ${v.fr}` : '', v.spo2 ? `SpO2 ${v.spo2}%` : '', v.dor != null ? `dor ${v.dor}` : '', v.peso ? `${num(v.peso)} kg` : ''].filter(Boolean).join(' · ') : '');
+let enCache = null;
+const loadNursing = run(async () => {
+  if (!$('#enData').value) $('#enData').value = today();
+  const r = enCache = await api('GET', `/nursing?data=${$('#enData').value}`);
+  const s = r.resumo;
+  $('#enResumo').innerHTML = `<div><b>${s.infusoes}</b>infusões no dia</div><div><b>${s.na_poltrona}</b>na poltrona</div><div><b>${s.em_infusao}</b>em infusão</div>
+    <div class="${s.sem_sinais_pre ? 'err' : ''}"><b>${s.sem_sinais_pre}</b>sem sinais pré</div><div class="${s.sem_prescricao_validada ? 'err' : ''}"><b>${s.sem_prescricao_validada}</b>sem prescrição validada</div>
+    <div><b>${s.reacoes_hoje}</b>reações no dia</div><div><b>${s.extravasamentos_30_dias}</b>extravasamentos (30 d)</div>`;
+  $('#enLista').innerHTML = table([
+    ['Horário', (i) => `<b>${hhmm(i.inicio)}</b><div class="sub">${i.poltrona ? `poltrona ${esc(i.poltrona)}` : ''}</div>`],
+    ['Paciente', (i) => `${esc(i.paciente.nome)}<div class="sub">${esc(i.atendimento)} · ${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''}</div>`],
+    ['Drogas', (i) => (i.prescricao ? `<ul class="en-drogas">${i.prescricao.itens.map((d) => `<li>${badge(d.administracao?.situacao ?? 'pendente')} ${esc(d.droga)} ${num(d.dose)} ${d.unidade}</li>`).join('')}</ul>` : '<span class="muted">sem prescrição</span>')],
+    ['Sinais', (i) => `${esc(enSinais(i.ultimos_sinais)) || '—'}${i.ultimos_sinais?.alertas?.length ? `<div class="sub ps-alerta">${esc(i.ultimos_sinais.alertas.join('; '))}</div>` : ''}`],
+    ['Situação', (i) => `${badge(i.situacao)}${i.em_infusao ? `<div class="sub">infundindo ${esc(i.em_infusao)}</div>` : ''}${i.pendencias.length ? `<div class="sub ps-alerta">falta: ${esc(i.pendencias.join(', '))}</div>` : ''}${i.reacoes.length ? `<div class="sub ps-alerta">${i.reacoes.length} reação(ões)</div>` : ''}`],
+    ['', (i) => `<button class="sm primary" data-en-det="${i.id}">Abrir</button>`],
+  ], r.infusoes);
+  document.querySelectorAll('#tab-enfermagem [data-en-det]').forEach((b) => b.onclick = () => enDetalhe(b.dataset.enDet));
+  const aberto = $('#enDet').dataset.id;
+  if (!$('#enDet').hidden && aberto && r.infusoes.some((i) => i.id === aberto)) enDetalhe(aberto, false);
+});
+function enDetalhe(id, rolar = true) {
+  const i = enCache?.infusoes.find((x) => x.id === id);
+  if (!i) return;
+  const podeCheckin = ['recepcao', 'admin'].includes(state.me?.papel);
+  const ativa = i.situacao === 'em_atendimento';
+  $('#enDet').hidden = false; $('#enDet').dataset.id = id;
+  $('#enDet').innerHTML = `<h3>${esc(i.paciente.nome)} · ${esc(i.atendimento)} ${badge(i.situacao)}</h3>
+    <p class="muted small">${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''} · ${hhmm(i.inicio)}${i.poltrona ? ` · poltrona ${esc(i.poltrona)}` : ''}${i.paciente.prontuario ? ` · prontuário ${esc(i.paciente.prontuario)}` : ''}
+      ${i.prescricao ? `<br>Prescrição ${esc(i.prescricao.codigo)} (${esc(i.prescricao.situacao)}) · ${esc(i.prescricao.prescritor)} · peso ${num(i.prescricao.peso)} kg · SC ${num(i.prescricao.sc, 2)} m²` : ''}</p>
+    <div class="actions">
+      ${['agendado', 'confirmado'].includes(i.situacao) && podeCheckin ? '<button class="primary" id="enCheckin">Check-in na poltrona</button>' : ''}
+      ${['agendado', 'confirmado', 'em_atendimento', 'realizado'].includes(i.situacao) ? '<button id="enSinais">Sinais vitais</button>' : ''}
+      ${['em_atendimento', 'realizado'].includes(i.situacao) ? '<button id="enReacao">Reação / extravasamento</button>' : ''}
+      ${ativa && podeCheckin ? '<button id="enAlta">Alta da poltrona</button>' : ''}</div>
+    <h4>Drogas</h4>
+    ${i.prescricao ? table([
+      ['Droga', (d) => `<b>${esc(d.droga)}</b><div class="sub">${esc(d.via)}${d.infusao ? ` · ${esc(d.infusao)}` : ''}</div>`],
+      ['Dose', (d) => `<span class="qt-dose">${num(d.dose)} ${d.unidade}</span>`],
+      ['Administração', (d) => (d.administracao ? `${badge(d.administracao.situacao)}<div class="sub">${hhmm(d.administracao.inicio)}${d.administracao.fim ? `–${hhmm(d.administracao.fim)}` : ''} · ${esc(d.administracao.enfermeiro)} / ${esc(d.administracao.conferente)}${d.administracao.lote ? ` · lote ${esc(d.administracao.lote)}` : ''}</div>${d.administracao.motivo_interrupcao ? `<div class="sub ps-alerta">${esc(d.administracao.motivo_interrupcao)}</div>` : ''}` : '—')],
+      ['', (d) => {
+        const a = d.administracao;
+        if (a?.situacao === 'em_andamento') return `<button class="sm primary" data-en-fim="${a.id}">Concluir</button> <button class="sm" data-en-int="${a.id}">Interromper</button>`;
+        if (ativa && i.prescricao.situacao === 'validada' && (!a || a.situacao === 'interrompida')) return `<button class="sm primary" data-en-ini="${d.id}">${a ? 'Recomeçar' : 'Iniciar'}</button>`;
+        return '';
+      }],
+    ], i.prescricao.itens) : '<p class="muted">Sem prescrição ativa: prescreva na aba Prescrição de QT.</p>'}
+    <h4>Sinais vitais</h4>
+    ${table([['Hora', (v) => `${hhmm(v.em)} · ${EN_FASE[v.fase]}`], ['Sinais', (v) => esc(enSinais(v))],
+      ['Alertas', (v) => (v.alertas.length ? `<span class="ps-alerta">${esc(v.alertas.join('; '))}</span>` : '—')], ['Enfermeiro', (v) => esc(v.enfermeiro)]], i.sinais)}
+    <h4>Reações</h4>
+    ${table([['Hora', (r) => hhmm(r.em)], ['Reação', (r) => `<b>${esc(EN_REACAO.find((x) => x[0] === r.tipo)?.[1] ?? r.tipo)}</b> grau ${r.grau}<div class="sub">${esc(r.descricao)}</div>`],
+      ['Conduta', (r) => `${esc(r.conduta)}${r.infusao_interrompida ? '<div class="sub ps-alerta">infusão interrompida</div>' : ''}`],
+      ['Notificação', (r) => (r.notificacao ? esc(r.notificacao.codigo) : '—')]], i.reacoes)}`;
+  const fim = async (msg, err) => { toast(msg, err); await loadNursing(); };
+  const enfs = enProf(['enfermeiro']);
+  if ($('#enCheckin')) $('#enCheckin').onclick = run(async () => {
+    await api('PATCH', `/appointments/${id}/status`, { status: 'em_atendimento' }); fim('Paciente na poltrona');
+  });
+  if ($('#enAlta')) $('#enAlta').onclick = run(async () => {
+    if (!(await ask('Alta da poltrona', '<p class="small">Confirme que todas as drogas foram concluídas e os sinais pós-infusão registrados.</p>', []))) return;
+    await api('PATCH', `/appointments/${id}/status`, { status: 'realizado' }); fim('Atendimento realizado');
+  });
+  if ($('#enSinais')) $('#enSinais').onclick = run(async () => {
+    const fase = i.situacao === 'em_atendimento' ? (i.sinais_pre ? 'durante' : 'pre') : i.situacao === 'realizado' ? 'pos' : 'pre';
+    const p = ask(`Sinais vitais · ${i.paciente.nome}`, '', [
+      { name: 'fase', label: 'Momento', options: [['pre', 'Pré-infusão'], ['durante', 'Durante'], ['pos', 'Pós-infusão']] },
+      { name: 'profissional_id', label: 'Enfermeiro(a)', options: enfs },
+      { name: 'temperatura', label: 'Temperatura (°C)', type: 'number', step: '0.1' }, { name: 'pas', label: 'PA sistólica', type: 'number', step: '1' },
+      { name: 'pad', label: 'PA diastólica', type: 'number', step: '1' }, { name: 'fc', label: 'FC (bpm)', type: 'number', step: '1' },
+      { name: 'fr', label: 'FR (irpm)', type: 'number', step: '1' }, { name: 'spo2', label: 'SpO2 (%)', type: 'number', step: '1' },
+      { name: 'dor', label: 'Dor (0 a 10)', type: 'number', step: '1' }, { name: 'peso', label: 'Peso (kg)', type: 'number', step: '0.1' },
+      { name: 'observacao', label: 'Observação' }]);
+    $('#modalBody [name=fase]').value = fase;
+    const f = await p;
+    if (!f) return;
+    const nn = (x) => (x === '' ? undefined : Number(String(x).replace(',', '.')));
+    const v = await api('POST', '/nursing/vital-signs', { atendimento: i.atendimento, fase: f.fase, profissional_id: f.profissional_id,
+      ...Object.fromEntries(['temperatura', 'pas', 'pad', 'fc', 'fr', 'spo2', 'dor', 'peso'].map((k) => [k, nn(f[k])])), observacao: f.observacao || undefined });
+    fim(v.alertas.length ? `Sinais registrados com alerta: ${v.alertas.join('; ')}` : 'Sinais registrados', v.alertas.length > 0);
+  });
+  if ($('#enReacao')) $('#enReacao').onclick = run(async () => {
+    const f = await ask(`Reação · ${i.paciente.nome}`, '<p class="muted small">Grau 3 ou mais e extravasamento geram notificação na Segurança do paciente.</p>', [
+      { name: 'tipo', label: 'Tipo', options: EN_REACAO }, { name: 'grau', label: 'Grau (CTCAE)', options: [1, 2, 3, 4, 5].map((g) => [g, `Grau ${g}`]) },
+      { name: 'profissional_id', label: 'Enfermeiro(a)', options: enfs }, { name: 'descricao', label: 'O que aconteceu', required: true },
+      { name: 'conduta', label: 'Conduta', required: true }, { name: 'interromper', label: 'Interromper a droga em infusão?', options: [['sim', 'Sim'], ['nao', 'Não']] }]);
+    if (!f) return;
+    const r = await api('POST', '/nursing/reactions', { atendimento: i.atendimento, tipo: f.tipo, grau: Number(f.grau), profissional_id: f.profissional_id,
+      descricao: f.descricao, conduta: f.conduta, interromper: f.interromper === 'sim' });
+    fim(r.notificacao ? `Reação registrada e notificada (${r.notificacao.codigo})` : 'Reação registrada', true);
+  });
+  document.querySelectorAll('#enDet [data-en-ini]').forEach((b) => b.onclick = run(async () => {
+    const d = i.prescricao.itens.find((x) => x.id === b.dataset.enIni);
+    const f = await ask(`Iniciar ${d.droga}`, `<p class="small">Prescrita: <span class="qt-dose">${num(d.dose)} ${d.unidade}</span> ${esc(d.via)}${d.infusao ? ` · ${esc(d.infusao)}` : ''}</p>
+      <p class="small"><b>Checagem à beira do leito</b></p><div class="en-check">${EN_CHECK.map(([k, t]) => `<label><input type="checkbox" data-en-chk="${k}"> ${esc(t)}</label>`).join('')}</div>`, [
+      { name: 'dose_mg', label: `Dose no rótulo da bolsa (${d.unidade})`, type: 'number', step: '0.01', required: true },
+      { name: 'lote', label: 'Lote da manipulação' },
+      { name: 'profissional_id', label: 'Quem administra', options: enfs },
+      { name: 'conferente_id', label: 'Quem confere (segundo profissional)', options: enProf(['enfermeiro', 'farmaceutico', 'medico']) },
+      { name: 'observacao', label: 'Observação' }]);
+    if (!f) return;
+    const checagem = Object.fromEntries(EN_CHECK.map(([k]) => [k, !!$(`#modalBody [data-en-chk="${k}"]`)?.checked]));
+    await api('POST', '/nursing/administrations', { item_id: d.id, dose_mg: Number(String(f.dose_mg).replace(',', '.')), lote: f.lote || undefined,
+      profissional_id: f.profissional_id, conferente_id: f.conferente_id, checagem, observacao: f.observacao || undefined });
+    fim(`${d.droga} em infusão`);
+  }));
+  document.querySelectorAll('#enDet [data-en-fim]').forEach((b) => b.onclick = run(async () => {
+    await api('POST', `/nursing/administrations/${b.dataset.enFim}/finish`, {}); fim('Droga concluída');
+  }));
+  document.querySelectorAll('#enDet [data-en-int]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Interromper a infusão', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/nursing/administrations/${b.dataset.enInt}/interrupt`, f); fim('Infusão interrompida', true);
+  }));
+  if (rolar) $('#enDet').scrollIntoView({ behavior: 'smooth' });
+}
+$('#enRefresh').onclick = () => loadNursing();
+$('#enData').onchange = () => loadNursing();
 
 // ------------------------------------------------------------------ Pronto-atendimento
 const PS_CORES = [['vermelho', 'Vermelho (emergência, imediato)'], ['laranja', 'Laranja (muito urgente, 10 min)'], ['amarelo', 'Amarelo (urgente, 60 min)'],

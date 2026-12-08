@@ -174,6 +174,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Prescrição de quimioterapia:** drogas por protocolo (mg/m², mg/kg, mg, AUC) com dose máxima e limite cumulativo; cálculo por
   Mosteller, Cockcroft-Gault e Calvert, redução por droga, alertas e dose cumulativa; dupla checagem, em que a farmácia valida ou devolve
   e isso libera a validação farmacêutica da infusão. Ver ADR-028.
+- **Enfermagem (central de infusão):** sinais vitais pré, durante e pós com alertas (inclusive peso diferente do da prescrição); cada droga
+  só começa com a prescrição validada, os sinais pré, a checagem à beira do leito, a dose do rótulo igual à prescrita e a dupla conferência;
+  reações e extravasamento com grau CTCAE, e grau ≥ 3 vira notificação de segurança do paciente. Ver ADR-029.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

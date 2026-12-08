@@ -183,7 +183,7 @@ async function itensDe(db: Db, ids: string[]) {
   const m = new Map<string, any[]>();
   for (const i of rows) {
     const l = m.get(i.prescription_id) ?? [];
-    l.push({ droga: i.drug, dose_ref: Number(i.dose_ref), unidade: i.dose_unit, via: i.route, dias: i.days, infusao: i.infusion,
+    l.push({ id: i.id, droga: i.drug, dose_ref: Number(i.dose_ref), unidade: i.dose_unit, via: i.route, dias: i.days, infusao: i.infusion,
              calculada: Number(i.calculated_mg), reducao_pct: Number(i.reduction_pct), final: Number(i.final_mg), limitada: i.capped,
              cumulativa_mg_m2: i.cumulative_mg_m2_after === null ? null : Number(i.cumulative_mg_m2_after), unidade_final: i.dose_unit === 'UI/m2' ? 'UI' : 'mg' });
     m.set(i.prescription_id, l);

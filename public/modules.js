@@ -14,7 +14,7 @@ export const MODULOS = [
     id: 'assistencial', nome: 'Assistencial', cor: 168, icone: 'coracao',
     descricao: 'Cuidado direto ao paciente: atendimento médico, enfermagem, internação crítica e prontuário.',
     subs: [
-      { nome: 'Enfermagem', desc: 'Sinais vitais, evolução, checagem de medicação e escalas.', status: 'em_breve' },
+      { nome: 'Enfermagem', desc: 'Central de infusão: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento.', status: 'integrado', ir: { tab: 'enfermagem' } },
       { nome: 'Centro Cirúrgico', desc: 'Mapa cirúrgico do dia por sala: equipe, OPME, RPA e leito pós-operatório.', status: 'integrado', ir: { tab: 'cirurgico' } },
       { nome: 'Check-up', desc: 'Pacotes de exames e consultas em um só fluxo.', status: 'em_breve' },
       { nome: 'Consultório Médico', desc: 'Agenda de consultas por profissional e especialidade.', status: 'integrado', ir: { tab: 'agenda', agType: 'consulta' } },
