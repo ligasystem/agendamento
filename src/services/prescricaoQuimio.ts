@@ -15,6 +15,7 @@ import { audit } from './audit.js';
 import { laboratorioRecente } from './laboratorio.js';
 import { vacinaVivaRecente } from './imunizacao.js';
 import { avaliacaoNutricionalRecente } from './nutricao.js';
+import { alergiasQueCasam } from './prontuario.js';
 import { pharmaValidate } from './appointments.js';
 
 const UNIDADES = ['mg/m2', 'mg/kg', 'mg', 'AUC', 'UI/m2'] as const;
@@ -137,6 +138,8 @@ export async function calcular(db: Db, ctx: Ctx, b: z.infer<typeof calculoSchema
   if (lab.PLAQ && lab.PLAQ.valor < 100000) alertas.push(`Plaquetas ${br(lab.PLAQ.valor)}/mm³ (${lab.PLAQ.pedido}): abaixo de 100.000, avaliar adiar o ciclo`);
   const viva = await vacinaVivaRecente(db, a.patient_id);
   if (viva) alertas.push(`Vacina de vírus vivo (${viva.vacina}) aplicada em ${new Date(viva.em).toLocaleDateString('pt-BR')}: avaliar com o médico antes de iniciar`);
+  for (const al of await alergiasQueCasam(db, a.patient_id, drogas.map((d: any) => String(d.drug))))
+    alertas.unshift(`ALERGIA: ${al.substancia} (${al.gravidade}: ${al.reacao}) registrada no prontuário; o protocolo tem ${al.nome}`);
   const nut = await avaliacaoNutricionalRecente(db, a.patient_id);
   if (nut) {
     const quando = new Date(nut.em).toLocaleDateString('pt-BR');

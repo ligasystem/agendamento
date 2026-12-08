@@ -71,6 +71,7 @@
         <button data-tab="ccih">CCIH</button>
         <button data-tab="imunizacao">Imunização</button>
         <button data-tab="nutricao">Nutrição</button>
+        <button data-tab="prontuario">Prontuário</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -553,6 +554,30 @@
         <div id="nuPacientes"></div>
         <h3 class="mn-h">Dietas ativas</h3>
         <div id="nuDietas"></div>
+      </section>
+
+      <section id="tab-prontuario" class="tab" hidden>
+        <div class="toolbar">
+          <input id="ppProntuario" placeholder="Prontuário (PR-…)">
+          <button id="ppBuscar" class="primary">Abrir</button>
+          <span id="ppAcoes" hidden>
+            <button id="ppEvoluir" class="primary">Evolução</button>
+            <button id="ppAlergia">Alergia</button>
+            <button id="ppNega">Nega alergias</button>
+            <button id="ppProblema">Problema (CID-10)</button>
+          </span>
+          <select id="ppTipo"><option value="">Linha do tempo: tudo</option><option value="agendamento">Agenda</option><option value="quimioterapia">Quimioterapia</option><option value="laboratorio">Laboratório</option><option value="evolucao">Evoluções</option><option value="vacina">Vacinas</option><option value="nutricao">Nutrição</option><option value="antimicrobiano">Antimicrobianos</option><option value="pronto_atendimento">Pronto atendimento</option><option value="patologia">Patologia</option><option value="transfusao">Transfusão</option></select>
+        </div>
+        <p class="muted small">Alergias (ou "nega alergias" registrado), lista de problemas por CID-10 e evoluções SOAP assinadas, que não se alteram: a correção é por adendo. A alergia ativa aparece na central de infusão e nos alertas da prescrição de quimioterapia. A linha do tempo junta os demais módulos.</p>
+        <div id="ppCab"></div>
+        <h3 class="mn-h">Alergias</h3>
+        <div id="ppAlergias"></div>
+        <h3 class="mn-h">Problemas</h3>
+        <div id="ppProblemas"></div>
+        <h3 class="mn-h">Evoluções</h3>
+        <div id="ppEvolucoes"></div>
+        <h3 class="mn-h">Linha do tempo</h3>
+        <div id="ppLinha"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>

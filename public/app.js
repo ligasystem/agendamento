@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2200,6 +2200,99 @@ $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
 
+// ------------------------------------------------------------------ Prontuário eletrônico
+const PP_GRAV = { leve: 'leve', moderada: 'moderada', grave: 'grave', anafilaxia: 'anafilaxia' };
+const PP_CAT = { medicamento: 'Medicamento', alimento: 'Alimento', latex: 'Látex', contraste: 'Contraste', outro: 'Outro' };
+const PP_TIPO = { consulta: 'Consulta', evolucao: 'Evolução', intercorrencia: 'Intercorrência', orientacao: 'Orientação' };
+const PP_TL = { agendamento: 'Agenda', quimioterapia: 'Quimioterapia', laboratorio: 'Laboratório', vacina: 'Vacina', nutricao: 'Nutrição', dieta: 'Dieta',
+  antimicrobiano: 'Antimicrobiano', iras: 'IRAS', pronto_atendimento: 'Pronto atendimento', patologia: 'Patologia', transfusao: 'Transfusão',
+  reacao_infusional: 'Reação infusional', radioterapia: 'Radioterapia', evolucao: 'Evolução', alergia: 'Alergia' };
+function ppAlerg(l) { return (l ?? []).map((x) => ` <span class="pp-alerg pp-${esc(x.gravidade)}">⚠ ${esc(x.substancia)}</span>`).join(''); }
+const ppData = (d) => d.split('-').reverse().join('/');
+let ppAtual = null;
+const ppAbrir = async (pr) => {
+  const [r, tl] = await Promise.all([api('GET', `/records?prontuario=${encodeURIComponent(pr)}`),
+    api('GET', `/records/timeline?prontuario=${encodeURIComponent(pr)}${$('#ppTipo').value ? `&tipo=${$('#ppTipo').value}` : ''}`)]);
+  ppAtual = r.paciente.prontuario;
+  $('#ppAcoes').hidden = false;
+  const al = r.alergias;
+  const lab = Object.entries(r.laboratorio ?? {}).map(([k, v]) => `${esc(k)} ${num(v.valor, v.valor < 100 ? 1 : 0)}`).join(' · ');
+  $('#ppCab').innerHTML = `<h3 class="mn-h">${esc(r.paciente.nome)} <span class="muted small">${esc(r.paciente.prontuario)} · ${r.paciente.idade ?? '—'} anos · ${esc(r.paciente.convenio)}</span></h3>
+    <p>${al.situacao === 'com_alergias' ? ppAlerg(al.ativas) : al.situacao === 'nega' ? '<span class="badge b-ok">nega alergias</span>'
+      : '<span class="pp-alerg pp-grave">alergias não verificadas</span>'}${ihPrec(r.precaucoes)}${r.em_quimioterapia ? ' <span class="ih-prec">em quimioterapia</span>' : ''}</p>
+    <p class="small">${r.nutricao ? `Nutrição: ${num(r.nutricao.peso, 1)} kg, IMC ${num(r.nutricao.imc, 1)}, NRS 2002 = ${r.nutricao.nrs}${r.nutricao.caquexia ? ', caquexia' : r.nutricao.em_risco ? ', em risco' : ''}${
+      r.nutricao.dieta ? ` · dieta ${esc(r.nutricao.dieta.codigo)} (${esc(r.nutricao.dieta.via)})` : ''}` : 'Sem avaliação nutricional'}${lab ? ` · Exames (7 d): ${lab}` : ''}</p>`;
+  $('#ppAlergias').innerHTML = table([
+    ['Substância', (a) => `<b>${esc(a.substancia)}</b><div class="sub">${esc(PP_CAT[a.categoria])}</div>`], ['Reação', (a) => esc(a.reacao)],
+    ['Gravidade', (a) => `<span class="pp-alerg pp-${esc(a.gravidade)}">${esc(PP_GRAV[a.gravidade])}</span>`],
+    ['Registro', (a) => `${dataHora(a.registrado.em)}<div class="sub">${esc(a.registrado.por)}</div>`],
+    ['', (a) => (a.situacao === 'ativa' ? `<button class="sm" data-pp-ainat="${a.id}">Inativar</button>` : `<span class="sub">inativada: ${esc(a.inativacao.motivo)}</span>`)],
+  ], [...al.ativas, ...al.inativadas]);
+  $('#ppProblemas').innerHTML = table([
+    ['CID-10', (p) => `<b>${esc(p.cid10)}</b>`], ['Problema', (p) => `${esc(p.descricao)}${p.inicio ? `<div class="sub">desde ${ppData(p.inicio)}</div>` : ''}`],
+    ['Situação', (p) => `${badge(p.situacao)}${p.resolucao ? `<div class="sub">${ppData(p.resolucao.data)}: ${esc(p.resolucao.observacao)}</div>` : ''}`],
+    ['', (p) => (p.situacao === 'ativo' ? `<button class="sm" data-pp-pres="${p.id}">Resolver</button>` : '')],
+  ], r.problemas);
+  $('#ppEvolucoes').innerHTML = r.evolucoes.length ? r.evolucoes.map((e) => `<div class="pp-ev"><div><b>${esc(PP_TIPO[e.tipo] ?? e.tipo)}</b> · ${esc(e.codigo)} · ${dataHora(e.assinado.em)}
+      · ${esc(e.profissional)}${e.atendimento ? ` · ${esc(e.atendimento)}` : ''} <button class="sm" data-pp-ad="${e.id}">Adendo</button></div>
+      ${e.subjetivo ? `<p><b>S</b> ${esc(e.subjetivo)}</p>` : ''}${e.objetivo ? `<p><b>O</b> ${esc(e.objetivo)}</p>` : ''}<p><b>A</b> ${esc(e.avaliacao)}</p><p><b>P</b> ${esc(e.plano)}</p>
+      ${e.adendos.map((d) => `<p class="pp-adendo"><b>Adendo ${esc(d.codigo)}</b> · ${dataHora(d.assinado.em)} · ${esc(d.profissional)}: ${esc(d.texto)}</p>`).join('')}
+      <div class="sub">assinado por ${esc(e.assinado.por)}</div></div>`).join('') : '<p class="muted">Nenhuma evolução.</p>';
+  $('#ppLinha').innerHTML = table([
+    ['Data', (x) => dataHora(x.em)], ['Tipo', (x) => esc(PP_TL[x.tipo] ?? x.tipo)],
+    ['Registro', (x) => `${esc(x.titulo ?? '')}${x.ref ? ` <span class="sub">${esc(x.ref)}</span>` : ''}${x.detalhe ? `<div class="sub">${esc(x.detalhe)}</div>` : ''}`],
+    ['Situação', (x) => (x.situacao ? badge(x.situacao) : '')],
+  ], tl.eventos);
+  const q = (sel, fn) => document.querySelectorAll(`#tab-prontuario ${sel}`).forEach((b) => b.onclick = run(() => fn(b)));
+  q('[data-pp-ainat]', async (b) => {
+    const f = await ask('Inativar alergia', '<p class="muted small">Ex.: registrada por engano, teste de provocação negativo.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/records/allergies/${b.dataset.ppAinat}/inactivate`, f); toast('Alergia inativada'); ppAbrir(ppAtual);
+  });
+  q('[data-pp-pres]', async (b) => {
+    const f = await ask('Resolver problema', '', [{ name: 'data', label: 'Data', type: 'date', value: today() }, { name: 'observacao', label: 'Observação', required: true }]);
+    if (!f) return;
+    await api('POST', `/records/problems/${b.dataset.ppPres}/resolve`, { data: f.data || undefined, observacao: f.observacao }); toast('Problema resolvido'); ppAbrir(ppAtual);
+  });
+  q('[data-pp-ad]', async (b) => {
+    const f = await ask('Adendo', '<p class="muted small">A evolução assinada não se altera: a correção fica como adendo.</p>', [
+      { name: 'profissional_id', label: 'Profissional', options: (state.catalog?.profissionais ?? []).map((m) => [m.id, m.nome]) }, { name: 'texto', label: 'Texto', required: true }]);
+    if (!f) return;
+    await api('POST', `/records/notes/${b.dataset.ppAd}/addendum`, f); toast('Adendo assinado'); ppAbrir(ppAtual);
+  });
+};
+const loadRecord = run(async () => { if (ppAtual) await ppAbrir(ppAtual); });
+$('#ppBuscar').onclick = run(async () => { const pr = $('#ppProntuario').value.trim().toUpperCase(); if (pr) await ppAbrir(pr); });
+$('#ppProntuario').onkeydown = (e) => { if (e.key === 'Enter') $('#ppBuscar').click(); };
+$('#ppTipo').onchange = run(async () => { if (ppAtual) await ppAbrir(ppAtual); });
+$('#ppAlergia').onclick = run(async () => {
+  const f = await ask('Registrar alergia', '', [{ name: 'substancia', label: 'Substância', required: true }, { name: 'categoria', label: 'Categoria', options: Object.entries(PP_CAT) },
+    { name: 'reacao', label: 'Reação', required: true }, { name: 'gravidade', label: 'Gravidade', options: Object.entries(PP_GRAV) }]);
+  if (!f) return;
+  await api('POST', '/records/allergies', { prontuario: ppAtual, ...f }); toast('Alergia registrada'); ppAbrir(ppAtual);
+});
+$('#ppNega').onclick = run(async () => {
+  const f = await ask('Nega alergias', '<p>Registrar que o paciente nega alergias conhecidas?</p>', []);
+  if (!f) return;
+  await api('POST', '/records/no-known-allergies', { prontuario: ppAtual }); toast('Registrado: nega alergias'); ppAbrir(ppAtual);
+});
+$('#ppProblema').onclick = run(async () => {
+  const f = await ask('Problema (CID-10)', '', [{ name: 'cid10', label: 'CID-10 (ex.: C50.9)', required: true }, { name: 'descricao', label: 'Descrição', required: true },
+    { name: 'inicio', label: 'Início', type: 'date' }]);
+  if (!f) return;
+  await api('POST', '/records/problems', { prontuario: ppAtual, cid10: f.cid10, descricao: f.descricao, inicio: f.inicio || undefined }); toast('Problema registrado'); ppAbrir(ppAtual);
+});
+$('#ppEvoluir').onclick = run(async () => {
+  const f = await ask('Evolução clínica (SOAP)', '<p class="muted small">Ao salvar, a evolução fica assinada e não se altera; correções entram como adendo.</p>', [
+    { name: 'profissional_id', label: 'Profissional', options: (state.catalog?.profissionais ?? []).map((m) => [m.id, m.nome]) },
+    { name: 'tipo', label: 'Tipo', options: Object.entries(PP_TIPO) }, { name: 'subjetivo', label: 'S · subjetivo (queixas)' }, { name: 'objetivo', label: 'O · objetivo (exame)' },
+    { name: 'avaliacao', label: 'A · avaliação', required: true }, { name: 'plano', label: 'P · plano', required: true }]);
+  if (!f) return;
+  const e = await api('POST', '/records/notes', { prontuario: ppAtual, profissional_id: f.profissional_id, tipo: f.tipo, subjetivo: f.subjetivo || undefined,
+    objetivo: f.objetivo || undefined, avaliacao: f.avaliacao, plano: f.plano });
+  toast(`${e.codigo} assinada`); ppAbrir(ppAtual);
+});
+
 // ------------------------------------------------------------------ Nutrição
 const NU_SINT = { anorexia: 'Anorexia', nausea: 'Náusea', vomito: 'Vômito', mucosite: 'Mucosite', diarreia: 'Diarreia', constipacao: 'Constipação',
   disgeusia: 'Disgeusia', xerostomia: 'Xerostomia', disfagia: 'Disfagia', saciedade_precoce: 'Saciedade precoce' };
@@ -2684,7 +2777,7 @@ const loadNursing = run(async () => {
     <div><b>${s.reacoes_hoje}</b>reações no dia</div><div><b>${s.extravasamentos_30_dias}</b>extravasamentos (30 d)</div>`;
   $('#enLista').innerHTML = table([
     ['Horário', (i) => `<b>${hhmm(i.inicio)}</b><div class="sub">${i.poltrona ? `poltrona ${esc(i.poltrona)}` : ''}</div>`],
-    ['Paciente', (i) => `${esc(i.paciente.nome)}${ihPrec(i.paciente.precaucoes)}<div class="sub">${esc(i.atendimento)} · ${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''}</div>`],
+    ['Paciente', (i) => `${esc(i.paciente.nome)}${ppAlerg(i.paciente.alergias)}${ihPrec(i.paciente.precaucoes)}<div class="sub">${esc(i.atendimento)} · ${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''}</div>`],
     ['Drogas', (i) => (i.prescricao ? `<ul class="en-drogas">${i.prescricao.itens.map((d) => `<li>${badge(d.administracao?.situacao ?? 'pendente')} ${esc(d.droga)} ${num(d.dose)} ${d.unidade}</li>`).join('')}</ul>` : '<span class="muted">sem prescrição</span>')],
     ['Sinais', (i) => `${esc(enSinais(i.ultimos_sinais)) || '—'}${i.ultimos_sinais?.alertas?.length ? `<div class="sub ps-alerta">${esc(i.ultimos_sinais.alertas.join('; '))}</div>` : ''}`],
     ['Situação', (i) => `${badge(i.situacao)}${i.em_infusao ? `<div class="sub">infundindo ${esc(i.em_infusao)}</div>` : ''}${i.pendencias.length ? `<div class="sub ps-alerta">falta: ${esc(i.pendencias.join(', '))}</div>` : ''}${i.reacoes.length ? `<div class="sub ps-alerta">${i.reacoes.length} reação(ões)</div>` : ''}`],
@@ -2700,7 +2793,7 @@ function enDetalhe(id, rolar = true) {
   const podeCheckin = ['recepcao', 'admin'].includes(state.me?.papel);
   const ativa = i.situacao === 'em_atendimento';
   $('#enDet').hidden = false; $('#enDet').dataset.id = id;
-  $('#enDet').innerHTML = `<h3>${esc(i.paciente.nome)} · ${esc(i.atendimento)} ${badge(i.situacao)}</h3>${i.paciente.precaucoes?.length ? `<p>${ihPrec(i.paciente.precaucoes)} <span class="small">${esc(i.paciente.precaucoes.map((x) => x.motivo).join('; '))}</span></p>` : ''}
+  $('#enDet').innerHTML = `<h3>${esc(i.paciente.nome)} · ${esc(i.atendimento)} ${badge(i.situacao)}</h3>${i.paciente.alergias?.length ? `<p>${ppAlerg(i.paciente.alergias)} <span class="small">${esc(i.paciente.alergias.map((x) => `${x.substancia}: ${x.reacao}`).join('; '))}</span></p>` : ''}${i.paciente.precaucoes?.length ? `<p>${ihPrec(i.paciente.precaucoes)} <span class="small">${esc(i.paciente.precaucoes.map((x) => x.motivo).join('; '))}</span></p>` : ''}
     <p class="muted small">${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''} · ${hhmm(i.inicio)}${i.poltrona ? ` · poltrona ${esc(i.poltrona)}` : ''}${i.paciente.prontuario ? ` · prontuário ${esc(i.paciente.prontuario)}` : ''}
       ${i.prescricao ? `<br>Prescrição ${esc(i.prescricao.codigo)} (${esc(i.prescricao.situacao)}) · ${esc(i.prescricao.prescritor)} · peso ${num(i.prescricao.peso)} kg · SC ${num(i.prescricao.sc, 2)} m²` : ''}</p>
     <div class="actions">

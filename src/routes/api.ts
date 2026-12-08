@@ -68,6 +68,7 @@ import * as lab from '../services/laboratorio.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
+import * as pep from '../services/prontuario.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -835,6 +836,47 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Prontuário eletrônico: resumo, alergias, problemas (CID-10), evoluções assinadas com adendo e linha do tempo
+api.get('/records', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ prontuario: z.string().trim().min(1).max(40) }).parse(req.query);
+  res.json(await tx(req, (db) => pep.resumo(db, req.ctx, q)));
+}));
+api.get('/records/timeline', allow(...STAFF), h(async (req, res) => {
+  const q = pep.linhaDoTempoSchema.parse(req.query);
+  res.json(await tx(req, (db) => pep.linhaDoTempo(db, req.ctx, q)));
+}));
+api.post('/records/allergies', allow(...STAFF), h(async (req, res) => {
+  const b = pep.alergiaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pep.registrarAlergia(db, req.ctx, b)));
+}));
+api.post('/records/allergies/:id/inactivate', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pep.inativarAlergiaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pep.inativarAlergia(db, req.ctx, id, b)));
+}));
+api.post('/records/no-known-allergies', allow(...STAFF), h(async (req, res) => {
+  const b = pep.negaAlergiaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pep.negarAlergias(db, req.ctx, b)));
+}));
+api.post('/records/problems', allow(...STAFF), h(async (req, res) => {
+  const b = pep.problemaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pep.registrarProblema(db, req.ctx, b)));
+}));
+api.post('/records/problems/:id/resolve', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pep.resolverProblemaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pep.resolverProblema(db, req.ctx, id, b)));
+}));
+api.post('/records/notes', allow(...STAFF), h(async (req, res) => {
+  const b = pep.evolucaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pep.evoluir(db, req.ctx, b)));
+}));
+api.post('/records/notes/:id/addendum', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pep.adendoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pep.adendo(db, req.ctx, id, b)));
 }));
 
 // Nutrição: avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética
