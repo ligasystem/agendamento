@@ -91,6 +91,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 025 aplicada no Supabase (08/12/2026), antes do merge do PR da Anatomia patológica
 - [x] Agência transfusional: tipagem, compatibilidade ABO/Rh, prova cruzada, conferência da bolsa e reação na hemovigilância (migration 026) → [[ADR-026 Agência transfusional e hemovigilância]]
 - [x] Migration 026 aplicada no Supabase (08/12/2026), antes do merge do PR da Agência transfusional
+- [x] Pronto-atendimento: classificação de risco, neutropenia febril e sepse com antibiótico em 60 min, desfecho (migration 027) → [[ADR-027 Pronto-atendimento oncológico e classificação de risco]]
+- [x] Migration 027 aplicada no Supabase (08/12/2026), antes do merge do PR do Pronto-atendimento
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)

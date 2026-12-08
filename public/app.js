@@ -4,7 +4,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
   iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido', disponivel: 'disponível',
-  concluida: 'concluída', emergencia: 'emergência' };
+  concluida: 'concluída', emergencia: 'emergência', aguardando_triagem: 'aguardando triagem',
+  aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu' };
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -167,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2059,6 +2060,137 @@ $('#hgNova').onclick = run(async () => {
   const [tipoLocal, id] = f.local.split(':');
   await api('POST', '/cleaning', { [tipoLocal === 'leito' ? 'leito_id' : 'sala_id']: id, tipo: f.tipo, isolamento: f.isolamento === 'sim', observacao: f.observacao || undefined });
   toast('Limpeza pedida'); loadCleaning();
+});
+
+// ------------------------------------------------------------------ Pronto-atendimento
+const PS_CORES = [['vermelho', 'Vermelho (emergência, imediato)'], ['laranja', 'Laranja (muito urgente, 10 min)'], ['amarelo', 'Amarelo (urgente, 60 min)'],
+  ['verde', 'Verde (pouco urgente, 120 min)'], ['azul', 'Azul (não urgente, 240 min)']];
+const PS_DESF = { alta: 'Alta', internacao: 'Internação', transferencia: 'Transferência', obito: 'Óbito', evasao: 'Evasão' };
+const psCor = (c) => `<span class="ps-cor ps-${c ?? 'sem'}">${c ?? 'sem triagem'}</span>`;
+const psMin = (m) => (m == null ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
+const psAlertas = (v) => [v.alertas.neutropenia_febril && 'neutropenia febril', v.alertas.sepse && 'sepse'].filter(Boolean)
+  .map((a) => `<span class="ps-alerta">${a}</span>`).join(' · ');
+const psAtb = (v) => !v.antibiotico?.exigido ? '' : v.antibiotico.em
+  ? `<div class="sub">antibiótico em ${psMin(v.antibiotico.porta_antibiotico_min)}${v.antibiotico.no_prazo ? '' : ' <b style="color:var(--err)">(fora dos 60 min)</b>'}</div>`
+  : `<div class="sub ps-alerta">antibiótico pendente${v.antibiotico.atrasado ? ' · ATRASADO' : ` · até ${hhmm(v.antibiotico.prazo)}`}</div>`;
+let psTimer = null;
+const loadEmergency = run(async () => {
+  const r = await api('GET', '/emergency');
+  const s = r.resumo;
+  $('#psResumo').innerHTML = `<div><b>${s.aguardando_triagem}</b>aguardando triagem</div><div><b>${s.aguardando_medico}</b>aguardando médico</div>
+    <div class="${s.acima_da_meta ? 'err' : ''}"><b>${s.acima_da_meta}</b>acima do tempo-alvo</div>
+    <div class="${s.antibiotico_pendente ? 'err' : ''}"><b>${s.antibiotico_pendente}</b>antibiótico pendente${s.antibiotico_atrasado ? ` (${s.antibiotico_atrasado} atrasado)` : ''}</div>
+    <div><b>${s.em_atendimento}</b>em atendimento</div><div><b>${s.em_observacao}</b>em observação</div>
+    <div><b>${PS_CORES.map(([c]) => s.por_cor_no_dia[c]).join(' / ')}</b>hoje por cor (V/L/A/Vd/Az)</div>
+    <div><b>${psMin(s.porta_triagem_media_min)}</b>porta-triagem (30 d)</div><div><b>${psMin(s.porta_medico_media_min)}</b>porta-médico (30 d)</div>
+    <div><b>${s.na_meta_pct ?? '—'}${s.na_meta_pct != null ? '%' : ''}</b>atendidos no tempo-alvo</div>
+    <div><b>${s.antibiotico_60_min_pct ?? '—'}${s.antibiotico_60_min_pct != null ? '%' : ''}</b>antibiótico em 60 min</div>
+    <div><b>${s.evasoes_30_dias}</b>evasões (30 d)</div>`;
+  const pac = (v) => `<b>${esc(v.paciente.nome)}</b><div class="sub">${esc(v.codigo)}${v.paciente.idade != null ? ` · ${v.paciente.idade} anos` : ''}${v.paciente.prontuario ? ` · ${esc(v.paciente.prontuario)}` : ''}</div>`;
+  $('#psFila').innerHTML = table([
+    ['Risco', (v) => psCor(v.cor)],
+    ['Paciente', pac],
+    ['Queixa', (v) => `${esc(v.queixa)}<div class="sub">${psAlertas(v)}</div>`],
+    ['Espera', (v) => `<span class="${v.acima_da_meta ? 'ps-alerta' : ''}">${psMin(v.espera_min)}</span><div class="sub">chegou ${hhmm(v.chegada.em)}${v.meta_min != null ? ` · alvo ${psMin(v.meta_min)}` : ''}</div>${psAtb(v)}`],
+    ['', (v) => `<div class="actions"><button class="sm ${v.situacao === 'aguardando_triagem' ? 'primary' : ''}" data-ps-tri="${v.id}">${v.triagem ? 'Retriagem' : 'Triagem'}</button>
+      ${v.triagem ? `<button class="sm primary" data-ps-cha="${v.id}">Chamar</button>` : ''}${v.antibiotico?.exigido && !v.antibiotico.em ? `<button class="sm" data-ps-atb="${v.id}">Antibiótico</button>` : ''}
+      <button class="sm" data-ps-eva="${v.id}">Evasão</button><button class="sm" data-ps-det="${v.id}">Detalhes</button></div>`],
+  ], r.fila);
+  $('#psAtend').innerHTML = table([
+    ['Risco', (v) => psCor(v.cor)],
+    ['Paciente', pac],
+    ['Queixa', (v) => `${esc(v.queixa)}<div class="sub">${psAlertas(v)}</div>`],
+    ['Atendimento', (v) => `${esc(v.atendimento.medico ?? v.atendimento.por)}<div class="sub">porta-médico ${psMin(v.porta_medico_min)}${v.acima_da_meta ? ' <b style="color:var(--err)">(acima do alvo)</b>' : ''} · ${badge(v.situacao)}</div>${psAtb(v)}`],
+    ['', (v) => `<div class="actions">${v.antibiotico?.exigido && !v.antibiotico.em ? `<button class="sm primary" data-ps-atb="${v.id}">Antibiótico</button>` : ''}
+      ${v.situacao === 'em_atendimento' ? `<button class="sm" data-ps-obs="${v.id}">Observação</button>` : `<button class="sm" data-ps-tri="${v.id}">Retriagem</button>`}
+      <button class="sm primary" data-ps-fim="${v.id}">Desfecho</button><button class="sm" data-ps-det="${v.id}">Detalhes</button></div>`],
+  ], r.em_atendimento);
+  $('#psEnc').innerHTML = table([
+    ['Risco', (v) => psCor(v.cor)], ['Paciente', pac],
+    ['Desfecho', (v) => `${esc(PS_DESF[v.desfecho.tipo])}<div class="sub">${hhmm(v.desfecho.em)} · permanência ${psMin(v.permanencia_min)}</div>`],
+    ['Tempos', (v) => `porta-médico ${psMin(v.porta_medico_min)}${psAtb(v)}`],
+    ['', (v) => `<button class="sm" data-ps-det="${v.id}">Detalhes</button>`],
+  ], r.encerrados_no_dia);
+  const all = [...r.fila, ...r.em_atendimento, ...r.encerrados_no_dia];
+  const on = (attr, fn) => document.querySelectorAll(`#tab-pa [${attr}]`).forEach((b) => b.onclick = run(() => fn(all.find((v) => v.id === b.getAttribute(attr)))));
+  on('data-ps-tri', async (v) => {
+    const t = v.triagem?.sinais ?? {};
+    const p = ask(`Classificação de risco · ${v.paciente.nome}`, `<p class="muted small">${esc(v.queixa)}. A cor escolhida só pode ser elevada pelo sistema. A última quimioterapia vem da agenda; informe se foi em outro serviço.</p>`, [
+      { name: 'cor', label: 'Cor (avaliação da enfermagem)', options: PS_CORES },
+      { name: 'temperatura', label: 'Temperatura (°C)', type: 'number', step: '0.1', value: t.temperatura ?? '' },
+      { name: 'fc', label: 'FC (bpm)', type: 'number', step: '1', value: t.fc ?? '' }, { name: 'fr', label: 'FR (irpm)', type: 'number', step: '1', value: t.fr ?? '' },
+      { name: 'pas', label: 'PA sistólica', type: 'number', step: '1', value: t.pas ?? '' }, { name: 'pad', label: 'PA diastólica', type: 'number', step: '1', value: t.pad ?? '' },
+      { name: 'spo2', label: 'SpO2 (%)', type: 'number', step: '1', value: t.spo2 ?? '' }, { name: 'dor', label: 'Dor (0 a 10)', type: 'number', step: '1', value: t.dor ?? '' },
+      { name: 'consciencia', label: 'Nível de consciência', options: [['nao', 'Alerta'], ['sim', 'Alterado (confusão, sonolência)']] },
+      { name: 'ultima_quimio', label: 'Última quimioterapia em outro serviço', type: 'date' }, { name: 'observacao', label: 'Observação' }]);
+    if (v.cor) $('#modalBody [name=cor]').value = v.triagem.cor_enfermagem ?? v.cor;
+    const f = await p;
+    if (!f) return;
+    const n = (x) => (x === '' ? undefined : Number(String(x).replace(',', '.')));
+    const x = await api('POST', `/emergency/${v.id}/triage`, { cor: f.cor, temperatura: n(f.temperatura), fc: n(f.fc), fr: n(f.fr), pas: n(f.pas), pad: n(f.pad), spo2: n(f.spo2),
+      dor: n(f.dor), alteracao_consciencia: f.consciencia === 'sim', ultima_quimio: f.ultima_quimio || undefined, observacao: f.observacao || undefined });
+    toast(x.triagem.motivos_elevacao.length ? `Classificado ${x.cor.toUpperCase()}: ${x.triagem.motivos_elevacao.join(' ')}` : `Classificado ${x.cor}`, x.triagem.motivos_elevacao.length > 0);
+    loadEmergency();
+  });
+  on('data-ps-cha', async (v) => {
+    const medicos = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'medico');
+    const f = await ask(`Chamar ${v.paciente.nome}`, '', [{ name: 'profissional_id', label: 'Médico', options: [['', '—'], ...medicos.map((m) => [m.id, m.nome])] }]);
+    if (!f) return;
+    await api('POST', `/emergency/${v.id}/call`, { profissional_id: f.profissional_id || undefined }); toast(`${v.paciente.nome} em atendimento`); loadEmergency();
+  });
+  on('data-ps-atb', async (v) => {
+    const f = await ask('Antibiótico administrado', `<p class="muted small">Registra agora a primeira dose de ${esc(v.paciente.nome)} (chegada às ${hhmm(v.chegada.em)}).</p>`, []);
+    if (!f) return;
+    const x = await api('POST', `/emergency/${v.id}/antibiotic`, {});
+    toast(`Antibiótico em ${psMin(x.antibiotico.porta_antibiotico_min)} da chegada`, x.antibiotico.no_prazo === false); loadEmergency();
+  });
+  on('data-ps-obs', async (v) => { await api('POST', `/emergency/${v.id}/observation`, {}); toast('Paciente em observação'); loadEmergency(); });
+  on('data-ps-eva', async (v) => {
+    const f = await ask(`Evasão de ${v.paciente.nome}`, '<p class="muted small">O paciente saiu sem atendimento ou sem alta.</p>', [{ name: 'observacao', label: 'Observação' }]);
+    if (!f) return;
+    await api('POST', `/emergency/${v.id}/evasion`, { observacao: f.observacao || undefined }); toast('Evasão registrada'); loadEmergency();
+  });
+  on('data-ps-fim', async (v) => {
+    const pend = v.antibiotico?.exigido && !v.antibiotico.em;
+    const f = await ask(`Desfecho · ${v.paciente.nome}`, pend ? '<p class="ps-alerta small">Alerta de neutropenia febril/sepse sem antibiótico registrado: registre o antibiótico ou justifique.</p>' : '', [
+      { name: 'desfecho', label: 'Desfecho', options: [['alta', 'Alta'], ['internacao', 'Internação (reserve o leito na aba Leitos)'], ['transferencia', 'Transferência'], ['obito', 'Óbito']] },
+      { name: 'observacao', label: 'Observação' }, ...(pend ? [{ name: 'sem_antibiotico_motivo', label: 'Motivo de não ter feito antibiótico', required: true }] : [])]);
+    if (!f) return;
+    await api('POST', `/emergency/${v.id}/outcome`, { desfecho: f.desfecho, observacao: f.observacao || undefined, sem_antibiotico_motivo: f.sem_antibiotico_motivo || undefined });
+    toast(`Desfecho: ${PS_DESF[f.desfecho]}`); loadEmergency();
+  });
+  on('data-ps-det', async (v) => {
+    const x = await api('GET', `/emergency/${v.id}`);
+    const t = x.triagem, sv = t?.sinais ?? {};
+    const lin = (k, val) => (val ? `<tr><th>${k}</th><td>${val}</td></tr>` : '');
+    $('#psDet').hidden = false;
+    $('#psDet').innerHTML = `<h3>${esc(x.codigo)} · ${esc(x.paciente.nome)} ${psCor(x.cor)} ${badge(x.situacao)}</h3><table class="kv">
+      ${lin('Chegada', `${dataHora(x.chegada.em)} · ${({ meios_proprios: 'meios próprios', ambulancia: 'ambulância', samu: 'SAMU', transferencia: 'transferência' })[x.chegada.modo]} · ${esc(x.chegada.por)}`)}${lin('Queixa', esc(x.queixa))}
+      ${lin('Triagem', t ? `${dataHora(t.em)} por ${esc(t.por)} · porta-triagem ${psMin(t.porta_triagem_min)} · enfermagem: ${esc(t.cor_enfermagem)}` : '')}
+      ${lin('Sinais vitais', t ? [sv.temperatura != null && `T ${String(sv.temperatura).replace('.', ',')} °C`, sv.fc && `FC ${sv.fc}`, sv.fr && `FR ${sv.fr}`,
+        sv.pas && `PA ${sv.pas}x${sv.pad ?? '?'}`, sv.spo2 && `SpO2 ${sv.spo2}%`, sv.dor != null && `dor ${sv.dor}/10`, sv.alteracao_consciencia && 'consciência alterada'].filter(Boolean).join(' · ') : '')}
+      ${lin('Última quimioterapia', t?.ultima_quimio ? diaBR(t.ultima_quimio) : '')}
+      ${lin('Elevação da cor', t?.motivos_elevacao?.length ? t.motivos_elevacao.map(esc).join('<br>') : '')}
+      ${lin('Antibiótico', x.antibiotico ? (x.antibiotico.em ? `${dataHora(x.antibiotico.em)} · ${psMin(x.antibiotico.porta_antibiotico_min)} da chegada` : x.antibiotico.sem_antibiotico_motivo ? `não feito: ${esc(x.antibiotico.sem_antibiotico_motivo)}` : 'pendente') : '')}
+      ${lin('Atendimento', x.atendimento ? `${dataHora(x.atendimento.em)} · ${esc(x.atendimento.medico ?? x.atendimento.por)} · porta-médico ${psMin(x.porta_medico_min)} (alvo ${psMin(x.meta_min)})` : '')}
+      ${lin('Desfecho', x.desfecho ? `${esc(PS_DESF[x.desfecho.tipo])} · ${dataHora(x.desfecho.em)} · ${esc(x.desfecho.por)}${x.desfecho.observacao ? ` · ${esc(x.desfecho.observacao)}` : ''}` : '')}
+      ${lin('Permanência', psMin(x.permanencia_min))}</table>`;
+    $('#psDet').scrollIntoView({ behavior: 'smooth' });
+  });
+  clearInterval(psTimer);
+  if ($('#psAuto').checked) psTimer = setInterval(() => { if (!$('#tab-pa').hidden && !$('#modal').open) loadEmergency(); }, 30000);
+});
+$('#psRefresh').onclick = () => loadEmergency();
+$('#psAuto').onchange = () => loadEmergency();
+$('#psChegada').onclick = run(async () => {
+  const f = await ask('Chegada ao pronto-atendimento', '<p class="muted small">Busque por CPF ou prontuário. Sem cadastro, informe o nome para o cadastro de urgência.</p>', [
+    { name: 'cpf', label: 'CPF' }, { name: 'prontuario', label: 'ou prontuário' }, { name: 'nome', label: 'Nome (paciente sem cadastro)' },
+    { name: 'data_nascimento', label: 'Data de nascimento', type: 'date' }, { name: 'queixa', label: 'Queixa principal', required: true },
+    { name: 'chegada', label: 'Chegou por', options: [['meios_proprios', 'Meios próprios'], ['ambulancia', 'Ambulância'], ['samu', 'SAMU'], ['transferencia', 'Transferência']] }]);
+  if (!f) return;
+  const x = await api('POST', '/emergency', { paciente: { cpf: f.cpf.replace(/\D/g, '') || undefined, prontuario: f.prontuario || undefined, nome: f.nome || undefined,
+    data_nascimento: f.data_nascimento || undefined }, queixa: f.queixa, chegada: f.chegada });
+  toast(`${x.paciente.nome}: ${x.codigo}, aguardando triagem`); loadEmergency();
 });
 
 // ------------------------------------------------------------------ Agência transfusional
