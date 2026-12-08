@@ -46,6 +46,17 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 GRANT SELECT, INSERT, UPDATE ON radiotherapy_courses TO ligasystem_app, ligasystem_worker;
 
+-- No Supabase: nada exposto ao PostgREST (no-op no Postgres local)
+DO $$
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON radiotherapy_courses FROM %I', r);
+    END IF;
+  END LOOP;
+END $$;
+
 -- Lembretes: igual à 007, mas nas frações de radioterapia (diárias) só a primeira recebe lembrete.
 CREATE OR REPLACE FUNCTION enqueue_reminders() RETURNS int
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
