@@ -114,7 +114,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 036 aplicada no Supabase (08/12/2026), antes do merge do PR dos Custos
 - [ ] Em produção, carregar e revisar os centros de custo (aba Custos, administrador) e ratear as contas a pagar de cada mês
 - [x] Orçamento anual por centro de custo: planejado x realizado, aprovação e reabertura justificada (migration 037) → [[ADR-037 Orçamento anual por centro de custo, planejado x realizado]]
-- [ ] Aplicar a migration 037 no Supabase antes do merge do PR do Orçamento
+- [x] Migration 037 aplicada no Supabase (08/12/2026), antes do merge do PR do Orçamento
 - [ ] Em produção, criar o orçamento do ano (aba Orçamento), ajustar por centro e aprovar
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
