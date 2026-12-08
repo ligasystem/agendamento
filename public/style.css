@@ -225,3 +225,7 @@ label.inline > input { margin-top: 0; width: auto; }
 .pp-ev { border: 1px solid var(--line, #e5e7eb); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 .pp-ev p { margin: 4px 0; }
 .pp-adendo { background: #f8fafc; border-left: 3px solid #94a3b8; padding: 4px 8px; }
+
+/* SOS */
+.so-cor { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; text-transform: uppercase; color: #fff; }
+.so-azul { background: #1d4ed8; } .so-amarelo { background: #ca8a04; } .so-vermelho { background: #b91c1c; } .so-laranja { background: #ea580c; } .so-cinza { background: #4b5563; }

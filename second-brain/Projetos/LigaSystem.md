@@ -108,6 +108,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Prontuário eletrônico: alergias, problemas por CID-10, evoluções SOAP imutáveis com adendo, resumo e linha do tempo; alergia na QT e na infusão (migration 034) → [[ADR-034 Prontuário eletrônico, alergias e evolução assinada com adendo]]
 - [x] Migration 034 aplicada no Supabase (08/12/2026), antes do merge do PR do Prontuário
 - [ ] Em produção, registrar as alergias conhecidas dos pacientes em tratamento (ou "nega alergias")
+- [x] SOS / emergência interna: códigos azul, amarelo e não clínicos, cronologia com metas de choque e adrenalina, debriefing, carrinho de emergência (migration 035) → [[ADR-035 SOS, código azul com metas de tempo e carrinho de emergência]]
+- [ ] Aplicar a migration 035 no Supabase antes do merge do PR do SOS
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

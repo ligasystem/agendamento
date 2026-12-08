@@ -72,6 +72,7 @@
         <button data-tab="imunizacao">Imunização</button>
         <button data-tab="nutricao">Nutrição</button>
         <button data-tab="prontuario">Prontuário</button>
+        <button data-tab="sos">SOS</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -578,6 +579,23 @@
         <div id="ppEvolucoes"></div>
         <h3 class="mn-h">Linha do tempo</h3>
         <div id="ppLinha"></div>
+      </section>
+
+      <section id="tab-sos" class="tab" hidden>
+        <div class="toolbar">
+          <button id="soRefresh">Atualizar</button>
+          <button id="soAcionar" class="primary">Acionar código</button>
+          <button id="soCarrinho">Checar carrinho</button>
+        </div>
+        <p class="muted small">Código azul (parada), amarelo (resposta rápida, com os critérios que dispararam), vermelho, laranja e cinza. A cronologia aceita lançamento posterior com o horário real. No azul, metas da AHA para a parada intra-hospitalar: primeiro choque em até 2 min no ritmo chocável e adrenalina em até 5 min no não chocável; ritmo inicial e debriefing obrigatórios. Carrinho de emergência checado todo dia.</p>
+        <div id="soResumo" class="ld-resumo"></div>
+        <div id="soDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Abertos</h3>
+        <div id="soAbertos"></div>
+        <h3 class="mn-h">Encerrados (30 dias)</h3>
+        <div id="soEncerrados"></div>
+        <h3 class="mn-h">Carrinhos de emergência</h3>
+        <div id="soCarrinhos"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>

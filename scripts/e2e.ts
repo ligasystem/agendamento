@@ -1579,6 +1579,65 @@ async function main() {
   check('linha do tempo filtrada por tipo', pe_tf.length === 2 && pe_tf.every((x: any) => x.tipo === 'evolucao'), pe_tf.length);
   check('prontuário inexistente → 404', (await call('recepcao', 'GET', '/api/v1/records?prontuario=PR-999999')).status === 404);
 
+  section('11zd. SOS: código azul com cronologia e metas, time de resposta rápida, códigos não clínicos e carrinho de emergência');
+  const so_ac = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/sos/calls', b);
+  const so_ev = (id: string, b: Record<string, unknown>) => call('recepcao', 'POST', `/api/v1/sos/calls/${id}/events`, b);
+  const so_fim = (id: string, b: Record<string, unknown>) => call('recepcao', 'POST', `/api/v1/sos/calls/${id}/close`, b);
+  const so_min = (m: number) => new Date(Date.now() + m * 60000).toISOString();
+  check('amarelo sem critério → 400; critério no azul → 400', (await so_ac({ codigo: 'amarelo', local: 'Recepção', motivo: 'Paciente pálido' })).status === 400
+        && (await so_ac({ codigo: 'azul', local: 'Recepção', motivo: 'PCR', gatilhos: ['hipotensao'] })).status === 400);
+  const so_az = await so_ac({ codigo: 'azul', local: 'Central de infusão, poltrona P01', atendimento: acA.body?.protocolo, motivo: 'Paciente irresponsiva, sem pulso, durante a infusão' });
+  check('código azul acionado com o paciente da poltrona', so_az.status === 201 && /^SOS-\d{4}-000001$/.test(so_az.body.codigo) && so_az.body.situacao === 'acionado'
+        && so_az.body.paciente?.prontuario === 'PR-000101' && so_az.body.alertas.includes('RCP ainda não registrada'), so_az.body);
+  check('mesmo código no mesmo local → 409', (await so_ac({ codigo: 'azul', local: 'central de infusão, poltrona p01', motivo: 'Duplicado' })).status === 409);
+  const so_id = so_az.body?.id;
+  check('retorno da circulação antes da RCP → 422', (await so_ev(so_id, { tipo: 'rosc' })).body?.erro?.codigo === 'ROSC_SEM_RCP');
+  check('horário 20 min antes do acionamento → 422', (await so_ev(so_id, { tipo: 'rcp_inicio', em: so_min(-20) })).body?.erro?.codigo === 'HORARIO_INVALIDO');
+  check('medicação sem descrição → 400', (await so_ev(so_id, { tipo: 'medicacao' })).status === 400);
+  const so_rcp = await so_ev(so_id, { tipo: 'rcp_inicio', em: so_min(-4), detalhe: 'Enfermagem iniciou compressões antes de acionar' });
+  check('RCP iniciada 4 min antes do acionamento (lançada depois)', so_rcp.status === 201 && so_rcp.body.indicadores.rcp_min === 0, so_rcp.body?.indicadores);
+  check('líder enfermeiro no código azul → 422', (await call('recepcao', 'POST', `/api/v1/sos/calls/${so_id}/arrival`,
+    { lider_id: '30000000-0000-4000-8000-000000000006' })).body?.erro?.codigo === 'LIDER_INVALIDO');
+  const so_ch = await call('recepcao', 'POST', `/api/v1/sos/calls/${so_id}/arrival`, { lider_id: DRA_ANA });
+  check('time chegou com a Dra. Ana; de novo → 422', so_ch.body?.situacao === 'em_atendimento' && so_ch.body.chegada?.lider === 'Dra. Ana Souza'
+        && (await call('recepcao', 'POST', `/api/v1/sos/calls/${so_id}/arrival`, { lider_id: DRA_ANA })).body?.erro?.codigo === 'CHEGADA_JA_REGISTRADA', so_ch.body);
+  await so_ev(so_id, { tipo: 'choque', detalhe: '200 J bifásico' });
+  await so_ev(so_id, { tipo: 'adrenalina', detalhe: '1 mg IV' });
+  const so_rosc = await so_ev(so_id, { tipo: 'rosc' });
+  check('cronologia: RCP, choque, adrenalina e retorno da circulação', so_rosc.body?.eventos?.map((e: any) => e.tipo).join() === 'rcp_inicio,choque,adrenalina,rosc'
+        && so_rosc.body.indicadores.choque_min >= 4 && so_rosc.body.indicadores.choque_min < 5, so_rosc.body?.indicadores);
+  check('desfecho de outro código → 422', (await so_fim(so_id, { desfecho: 'controlado' })).body?.erro?.codigo === 'DESFECHO_INVALIDO');
+  check('azul sem ritmo inicial → 422', (await so_fim(so_id, { desfecho: 'rosc_sustentado', debriefing: 'Equipe rápida' })).body?.erro?.codigo === 'RITMO_OBRIGATORIO');
+  check('azul sem debriefing → 422', (await so_fim(so_id, { desfecho: 'rosc_sustentado', ritmo_inicial: 'fv_tvsp' })).body?.erro?.codigo === 'DEBRIEFING_OBRIGATORIO');
+  const so_enc = await so_fim(so_id, { desfecho: 'rosc_sustentado', ritmo_inicial: 'fv_tvsp',
+    debriefing: 'Desfibrilador estava no fim do corredor; atraso no primeiro choque. Ação: carrinho fixo na central de infusão.' });
+  check('azul encerrado com circulação de volta; alerta de choque fora da meta de 2 min', so_enc.body?.situacao === 'encerrado' && so_enc.body.desfecho === 'rosc_sustentado'
+        && so_enc.body.alertas.some((x: string) => /^Primeiro choque em 4/.test(x)), so_enc.body?.alertas);
+  check('evento depois de encerrado → 422', (await so_ev(so_id, { tipo: 'adrenalina' })).body?.erro?.codigo === 'CHAMADO_ENCERRADO');
+  const so_am = await so_ac({ codigo: 'amarelo', local: 'Central de infusão, poltrona P03', prontuario: 'PR-000102', motivo: 'Hipotensão após rituximabe',
+    gatilhos: ['hipotensao', 'reacao_infusional'] });
+  check('amarelo sem chegada do time → 422 ao encerrar', so_am.status === 201 && (await so_fim(so_am.body.id, { desfecho: 'estabilizado' })).body?.erro?.codigo === 'SEM_CHEGADA', so_am.body);
+  await call('recepcao', 'POST', `/api/v1/sos/calls/${so_am.body?.id}/arrival`, { lider_id: '30000000-0000-4000-8000-000000000002' });
+  await so_ev(so_am.body?.id, { tipo: 'medicacao', detalhe: 'SF 0,9% 500 mL em bolus' });
+  const so_am2 = await so_fim(so_am.body?.id, { desfecho: 'estabilizado' });
+  check('amarelo estabilizado, dentro da meta de chegada', so_am2.body?.desfecho === 'estabilizado' && so_am2.body.alertas.length === 0 && so_am2.body.indicadores.resposta_min < 5, so_am2.body);
+  const so_vm = await so_ac({ codigo: 'vermelho', local: 'Copa do 2º andar', motivo: 'Fumaça na copa' });
+  check('código vermelho: intervenção clínica → 422; encerrado como falso alarme', (await so_ev(so_vm.body?.id, { tipo: 'adrenalina' })).body?.erro?.codigo === 'EVENTO_SO_CLINICO'
+        && (await so_fim(so_vm.body?.id, { desfecho: 'falso_alarme' })).body?.desfecho === 'falso_alarme');
+  await so_ac({ codigo: 'amarelo', local: 'Recepção principal', motivo: 'Acompanhante com dor torácica', gatilhos: ['preocupacao_equipe'] });
+  const so_cc = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/sos/cart-checks', { carrinho: 'Carrinho da central de infusão', lacre: '004512', ...b });
+  check('carrinho com falha sem pendência → 400', (await so_cc({ itens_ok: true, desfibrilador_ok: false, validades_ok: true })).status === 400);
+  const so_c1 = await so_cc({ itens_ok: false, desfibrilador_ok: true, validades_ok: true, pendencias: 'Faltando 2 ampolas de adrenalina (usadas no SOS)' });
+  const so_c2 = await so_cc({ lacre: '004513', itens_ok: true, desfibrilador_ok: true, validades_ok: true });
+  check('checagens do carrinho: com pendência e reposto', so_c1.status === 201 && !so_c1.body.ok && so_c2.body?.ok === true, [so_c1.body, so_c2.body]);
+  const so_pn = (await call('recepcao', 'GET', '/api/v1/sos')).body;
+  check('painel: 1 aberto, 1 azul, 2 amarelos, 1 fora da meta, 1 retorno da circulação, carrinho checado hoje, 1 pendência', so_pn?.resumo?.abertos === 1
+        && so_pn.resumo.azul_30_dias === 1 && so_pn.resumo.amarelo_30_dias === 2 && so_pn.resumo.nao_clinicos_30_dias === 1 && so_pn.resumo.fora_da_meta_30_dias === 1
+        && so_pn.resumo.rosc_30_dias === 1 && so_pn.resumo.carrinhos_sem_checagem_hoje.length === 0 && so_pn.resumo.checagens_com_pendencia_7_dias === 1
+        && so_pn.carrinhos[0]?.lacre === '004513', so_pn?.resumo);
+  const so_tl = (await call('recepcao', 'GET', '/api/v1/records/timeline?prontuario=PR-000101&tipo=sos')).body?.eventos ?? [];
+  check('o código azul aparece na linha do tempo do prontuário', so_tl.length === 1 && so_tl[0].situacao === 'rosc_sustentado', so_tl);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
