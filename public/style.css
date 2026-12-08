@@ -124,3 +124,5 @@ label.inline > input { margin-top: 0; width: auto; }
 .ld-resumo { display: flex; gap: .6rem; margin-bottom: .8rem; flex-wrap: wrap; }
 .ld-resumo div { background: var(--card, #fff); border-radius: 10px; padding: .45rem .8rem; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .ld-resumo b { font-size: 18px; margin-right: .3rem; } .ld-resumo .err b { color: var(--err); }
+.b-aberto { background: var(--warn-bg); color: var(--warn); }
+.b-pago { background: var(--ok-bg); color: var(--ok); }

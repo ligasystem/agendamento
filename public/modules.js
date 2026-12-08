@@ -97,7 +97,7 @@ export const MODULOS = [
     id: 'financeiro', nome: 'Financeiro', cor: 120, icone: 'moedas',
     descricao: 'Caixa do hospital: pagar, receber, bancos e repasses.',
     subs: [
-      { nome: 'Contas a Pagar', desc: 'Títulos, vencimentos e aprovações.', status: 'em_breve' },
+      { nome: 'Contas a Pagar', desc: 'Títulos do pedido de compra recebido ou avulsos, parcelas, vencidos e pagamentos.', status: 'integrado', ir: { tab: 'contas' } },
       { nome: 'Contas a Receber', desc: 'Cobranças de particular pendentes.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'particular_pendente' } },
       { nome: 'Controle Bancário', desc: 'Contas, conciliação e extratos.', status: 'em_breve' },
       { nome: 'Fluxo de Caixa', desc: 'Entradas e saídas previstas e realizadas.', status: 'em_breve' },

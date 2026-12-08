@@ -70,6 +70,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 015 aplicada no Supabase (08/12/2026), antes do merge do PR de Glosas
 - [x] Compras: sugestão, pedido, aprovação, envio e recebimento no estoque (migration 016) → [[ADR-015 Compras com entrada pelo ledger do estoque]]
 - [x] Migration 016 aplicada no Supabase (08/12/2026), antes do merge do PR de Compras
+- [x] Contas a pagar: títulos do pedido recebido e avulsos, parcelas e pagamento (migration 017) → [[ADR-016 Contas a pagar a partir do pedido recebido]]
+- [x] Migration 017 aplicada no Supabase (08/12/2026), antes do merge do PR de Contas a pagar
 - [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente
 - [ ] Em produção, cadastrar os planos de preventiva dos equipamentos reais (aba Manutenção, perfil admin)
