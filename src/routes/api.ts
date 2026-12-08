@@ -69,6 +69,7 @@ import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
 import * as pep from '../services/prontuario.js';
+import * as sos from '../services/sos.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -836,6 +837,36 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// SOS / emergência interna: códigos, time de resposta rápida, cronologia da parada e carrinho de emergência
+api.get('/sos', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => sos.painelSos(db, req.ctx))); }));
+api.get('/sos/calls/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => sos.obterChamado(db, req.ctx, id)));
+}));
+api.post('/sos/calls', allow(...STAFF), h(async (req, res) => {
+  const b = sos.acionamentoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => sos.acionar(db, req.ctx, b)));
+}));
+api.post('/sos/calls/:id/arrival', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = sos.chegadaSchema.parse(req.body);
+  res.json(await tx(req, (db) => sos.chegada(db, req.ctx, id, b)));
+}));
+api.post('/sos/calls/:id/events', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = sos.eventoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => sos.registrarEvento(db, req.ctx, id, b)));
+}));
+api.post('/sos/calls/:id/close', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = sos.encerramentoSchema.parse(req.body);
+  res.json(await tx(req, (db) => sos.encerrar(db, req.ctx, id, b)));
+}));
+api.post('/sos/cart-checks', allow(...STAFF), h(async (req, res) => {
+  const b = sos.carrinhoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => sos.checarCarrinho(db, req.ctx, b)));
 }));
 
 // Prontuário eletrônico: resumo, alergias, problemas (CID-10), evoluções assinadas com adendo e linha do tempo

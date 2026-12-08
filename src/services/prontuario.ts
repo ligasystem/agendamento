@@ -297,6 +297,9 @@ const TIMELINE_SQL = `
     SELECT cn.signed_at, 'evolucao', initcap(cn.kind) || ' · ' || pr.name, cn.code, NULL, left(coalesce(cn.assessment, cn.addendum_text), 160)
       FROM clinical_notes cn JOIN professionals pr ON pr.id = cn.professional_id WHERE cn.patient_id = $1
     UNION ALL
+    SELECT rr.called_at, 'sos', 'Código ' || rr.color || ' · ' || rr.location, rr.code, coalesce(rr.outcome, 'aberto'), rr.reason
+      FROM rapid_response_calls rr WHERE rr.patient_id = $1
+    UNION ALL
     SELECT pa.recorded_at, 'alergia', 'Alergia a ' || pa.substance || ' (' || pa.severity || ')', NULL, pa.status, pa.reaction FROM patient_allergies pa WHERE pa.patient_id = $1
   ) t WHERE ($2::text IS NULL OR t.tipo = $2) ORDER BY t.em DESC LIMIT 300`;
 

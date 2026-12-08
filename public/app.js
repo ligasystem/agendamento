@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,116 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ SOS / emergência interna
+const SO_COR = { azul: 'Código azul · parada cardiorrespiratória', amarelo: 'Código amarelo · resposta rápida', vermelho: 'Código vermelho · incêndio',
+  laranja: 'Código laranja · múltiplas vítimas', cinza: 'Código cinza · violência' };
+const SO_GAT = { queda_saturacao: 'Queda de saturação', hipotensao: 'Hipotensão', taquicardia: 'Taquicardia', bradicardia: 'Bradicardia', taquipneia: 'Taquipneia',
+  rebaixamento_consciencia: 'Rebaixamento de consciência', convulsao: 'Convulsão', sangramento: 'Sangramento', reacao_infusional: 'Reação infusional',
+  preocupacao_equipe: 'Preocupação da equipe' };
+const SO_EV = { rcp_inicio: 'Início da RCP', choque: 'Choque', adrenalina: 'Adrenalina', amiodarona: 'Amiodarona', via_aerea: 'Via aérea avançada',
+  acesso_venoso: 'Acesso venoso/intraósseo', rosc: 'Retorno da circulação', rcp_fim: 'Fim da RCP', medicacao: 'Medicação', outro: 'Outro' };
+const SO_DESF = { azul: [['rosc_sustentado', 'Retorno da circulação sustentado'], ['obito', 'Óbito'], ['falso_alarme', 'Falso alarme']],
+  amarelo: [['estabilizado', 'Estabilizado no local'], ['transferido_uti', 'Transferido para UTI'], ['transferido_pa', 'Transferido para o pronto atendimento'],
+    ['obito', 'Óbito'], ['falso_alarme', 'Falso alarme']],
+  vermelho: [['controlado', 'Controlado'], ['evacuacao', 'Evacuação'], ['falso_alarme', 'Falso alarme']],
+  laranja: [['controlado', 'Controlado'], ['evacuacao', 'Evacuação'], ['falso_alarme', 'Falso alarme']], cinza: [['controlado', 'Controlado'], ['falso_alarme', 'Falso alarme']] };
+const SO_RITMO = [['fv_tvsp', 'FV / TV sem pulso (chocável)'], ['aesp', 'AESP'], ['assistolia', 'Assistolia'], ['nao_registrado', 'Não registrado']];
+const soCor = (c) => `<span class="so-cor so-${esc(c)}">${esc(c)}</span>`;
+const soMin = (x) => (x == null ? '—' : `${num(x, 1)} min`);
+let soCache = null;
+const soDetalhe = (c) => {
+  $('#soDet').hidden = false;
+  const clin = c.cor === 'azul' || c.cor === 'amarelo', aberto = c.situacao !== 'encerrado';
+  const ind = c.indicadores;
+  $('#soDet').innerHTML = `<h3>${soCor(c.cor)} ${esc(c.codigo)} · ${esc(c.local)} ${badge(c.situacao)}</h3>
+    <p class="small">${esc(c.motivo)}${c.gatilhos.length ? ` · ${c.gatilhos.map((g) => esc(SO_GAT[g])).join(', ')}` : ''}${c.paciente ? ` · <b>${esc(c.paciente.nome)}</b> ${esc(c.paciente.prontuario ?? '')}` : ''}</p>
+    <p class="small">Acionado ${dataHora(c.acionado.em)} por ${esc(c.acionado.por)}${c.chegada ? ` · time em ${soMin(ind.resposta_min)}, líder ${esc(c.chegada.lider)}` : ''}${
+      c.cor === 'azul' ? ` · choque ${soMin(ind.choque_min)} · adrenalina ${soMin(ind.adrenalina_min)} · retorno ${soMin(ind.rosc_min)}` : ''}${c.desfecho ? ` · desfecho: <b>${esc(c.desfecho.replaceAll('_', ' '))}</b>` : ''}</p>
+    ${c.alertas.length ? `<p class="small ps-alerta">${esc(c.alertas.join('; '))}</p>` : ''}
+    ${table([['Min', (e) => num(e.minuto, 1)], ['Horário', (e) => dataHora(e.em)], ['Evento', (e) => `<b>${esc(SO_EV[e.tipo] ?? e.tipo)}</b>${e.detalhe ? ` · ${esc(e.detalhe)}` : ''}`],
+      ['Registro', (e) => `<span class="sub">${esc(e.por)}</span>`]], c.eventos)}
+    ${c.debriefing ? `<p class="small"><b>Debriefing:</b> ${esc(c.debriefing)}</p>` : ''}
+    ${aberto ? `<div class="actions">${!c.chegada ? '<button class="primary" id="soChegou">Time chegou</button>' : ''}
+      ${clin ? Object.entries(SO_EV).filter(([k]) => c.cor === 'azul' || !['rcp_inicio', 'choque', 'rosc', 'rcp_fim'].includes(k))
+        .map(([k, v]) => `<button class="sm" data-so-ev="${k}">${esc(v)}</button>`).join('') : ''}
+      <button id="soEncerrar">Encerrar</button></div>` : ''}`;
+  if (!aberto) return;
+  const medicos = (state.catalog?.profissionais ?? []).filter((p) => !clin || p.categoria === 'medico');
+  if ($('#soChegou')) $('#soChegou').onclick = run(async () => {
+    const f = await ask('Chegada do time', '', [{ name: 'lider_id', label: clin ? 'Médico líder' : 'Responsável', options: medicos.map((m) => [m.id, m.nome]) }]);
+    if (!f) return;
+    soDetalhe(await api('POST', `/sos/calls/${c.id}/arrival`, f)); loadSos(false);
+  });
+  document.querySelectorAll('#soDet [data-so-ev]').forEach((b) => b.onclick = run(async () => {
+    const tipo = b.dataset.soEv;
+    const f = await ask(SO_EV[tipo], '<p class="muted small">Deixe o horário em branco para agora. Lançamento posterior: informe o horário real.</p>', [
+      { name: 'hora', label: 'Horário (opcional)', type: 'time' }, { name: 'detalhe', label: ['medicacao', 'outro'].includes(tipo) ? 'Descrição' : 'Detalhe (dose, carga)',
+        required: ['medicacao', 'outro'].includes(tipo) }]);
+    if (!f) return;
+    let em;
+    if (f.hora) { const d = new Date(); const [h, m] = f.hora.split(':'); d.setHours(Number(h), Number(m), 0, 0); em = d.toISOString(); }
+    soDetalhe(await api('POST', `/sos/calls/${c.id}/events`, { tipo, em, detalhe: f.detalhe || undefined })); loadSos(false);
+  }));
+  $('#soEncerrar').onclick = run(async () => {
+    const f = await ask(`Encerrar ${c.codigo}`, c.cor === 'azul' ? '<p class="muted small">No código azul, ritmo inicial e debriefing são obrigatórios (exceto falso alarme).</p>' : '', [
+      { name: 'desfecho', label: 'Desfecho', options: SO_DESF[c.cor] }, ...(c.cor === 'azul' ? [{ name: 'ritmo_inicial', label: 'Ritmo inicial', options: SO_RITMO }] : []),
+      { name: 'debriefing', label: 'Debriefing (o que funcionou, o que melhorar)' }]);
+    if (!f) return;
+    const r = await api('POST', `/sos/calls/${c.id}/close`, { desfecho: f.desfecho, ritmo_inicial: f.ritmo_inicial || undefined, debriefing: f.debriefing || undefined });
+    toast(`${r.codigo} encerrado${r.alertas.length ? `: ${r.alertas.join('; ')}` : ''}`, r.alertas.length > 0); soDetalhe(r); loadSos(false);
+  });
+};
+const loadSos = run(async (fechar = true) => {
+  const r = soCache = await api('GET', '/sos');
+  const s = r.resumo;
+  if (fechar !== false) $('#soDet').hidden = true;
+  $('#soResumo').innerHTML = `<div class="${s.abertos ? 'err' : ''}"><b>${s.abertos}</b>chamados abertos</div><div><b>${s.azul_30_dias}</b>código azul (30 d)</div>
+    <div><b>${s.amarelo_30_dias}</b>código amarelo (30 d)</div><div><b>${s.nao_clinicos_30_dias}</b>não clínicos (30 d)</div>
+    <div><b>${s.tempo_medio_resposta_min != null ? `${num(s.tempo_medio_resposta_min, 1)} min` : '—'}</b>chegada média do time</div>
+    <div class="${s.fora_da_meta_30_dias ? 'err' : ''}"><b>${s.fora_da_meta_30_dias}</b>fora da meta (30 d)</div><div><b>${s.rosc_30_dias}</b>retorno da circulação</div>
+    <div><b>${s.obitos_30_dias}</b>óbitos</div><div class="${s.carrinhos_sem_checagem_hoje.length ? 'err' : ''}"><b>${s.carrinhos_sem_checagem_hoje.length}</b>carrinhos sem checagem hoje</div>`;
+  const cols = [
+    ['Chamado', (c) => `${soCor(c.cor)} <b>${esc(c.codigo)}</b><div class="sub">${dataHora(c.acionado.em)}</div>`],
+    ['Local', (c) => `${esc(c.local)}${c.paciente ? `<div class="sub">${esc(c.paciente.nome)} · ${esc(c.paciente.prontuario ?? '')}</div>` : ''}`],
+    ['Motivo', (c) => `${esc(c.motivo)}${c.alertas.length ? `<div class="sub ps-alerta">${esc(c.alertas.join('; '))}</div>` : ''}`],
+    ['Situação', (c) => `${badge(c.situacao)}${c.desfecho ? `<div class="sub">${esc(c.desfecho.replaceAll('_', ' '))}</div>` : ''}`],
+    ['', (c) => `<button class="sm${c.situacao !== 'encerrado' ? ' primary' : ''}" data-so-abrir="${c.id}">Abrir</button>`],
+  ];
+  $('#soAbertos').innerHTML = table(cols, r.abertos);
+  $('#soEncerrados').innerHTML = table(cols, r.encerrados);
+  $('#soCarrinhos').innerHTML = table([
+    ['Carrinho', (x) => `<b>${esc(x.carrinho)}</b><div class="sub">lacre ${esc(x.lacre)}</div>`],
+    ['Última checagem', (x) => `${dataHora(x.em)}${x.checado_hoje ? '' : ' <span class="ps-alerta">não checado hoje</span>'}<div class="sub">${esc(x.por)}</div>`],
+    ['Situação', (x) => (x.ok ? badge('ok') : `<span class="ps-alerta">pendência</span><div class="sub">${esc(x.pendencias)}</div>`)],
+  ], r.carrinhos);
+  document.querySelectorAll('#tab-sos [data-so-abrir]').forEach((b) => b.onclick = run(async () => soDetalhe(await api('GET', `/sos/calls/${b.dataset.soAbrir}`))));
+});
+$('#soRefresh').onclick = () => loadSos();
+$('#soAcionar').onclick = run(async () => {
+  const p = ask('Acionar código', `<p class="muted small">Critérios do código amarelo</p><div class="sp-fatores">${Object.entries(SO_GAT).map(([k, v]) =>
+    `<label><input type="checkbox" name="gat" value="${k}">${v}</label>`).join('')}</div>`, [
+    { name: 'codigo', label: 'Código', options: Object.entries(SO_COR) }, { name: 'local', label: 'Local (setor, sala, poltrona)', required: true },
+    { name: 'paciente', label: 'Prontuário (PR-…) ou atendimento, se houver' }, { name: 'motivo', label: 'O que está acontecendo', required: true }]);
+  let gat = []; document.querySelectorAll('#modalBody [name=gat]').forEach((x) => x.onchange = () => { gat = [...document.querySelectorAll('#modalBody [name=gat]:checked')].map((y) => y.value); });
+  const f = await p;
+  if (!f) return;
+  const ref = f.paciente.trim().toUpperCase();
+  const c = await api('POST', '/sos/calls', { codigo: f.codigo, local: f.local, motivo: f.motivo, gatilhos: f.codigo === 'amarelo' ? gat : [],
+    ...(ref ? (ref.startsWith('PR-') ? { prontuario: ref } : { atendimento: ref }) : {}) });
+  toast(`${c.codigo} acionado: ${SO_COR[c.cor]}`, true); await loadSos(false); soDetalhe(c);
+});
+$('#soCarrinho').onclick = run(async () => {
+  const sn = [['sim', 'Sim'], ['nao', 'Não']];
+  const f = await ask('Checagem do carrinho de emergência', '<p class="muted small">Lacre, itens conforme a lista, teste do desfibrilador e validades. Qualquer "não" exige a pendência.</p>', [
+    { name: 'carrinho', label: 'Carrinho', value: soCache?.carrinhos?.[0]?.carrinho ?? '', required: true }, { name: 'lacre', label: 'Número do lacre', required: true },
+    { name: 'itens', label: 'Itens completos?', options: sn }, { name: 'desfib', label: 'Desfibrilador testado e ok?', options: sn },
+    { name: 'validades', label: 'Validades ok?', options: sn }, { name: 'pendencias', label: 'Pendências' }]);
+  if (!f) return;
+  const r = await api('POST', '/sos/cart-checks', { carrinho: f.carrinho, lacre: f.lacre, itens_ok: f.itens === 'sim', desfibrilador_ok: f.desfib === 'sim',
+    validades_ok: f.validades === 'sim', pendencias: f.pendencias || undefined });
+  toast(r.ok ? 'Carrinho conferido' : 'Checagem registrada com pendência', !r.ok); loadSos();
+});
 
 // ------------------------------------------------------------------ Prontuário eletrônico
 const PP_GRAV = { leve: 'leve', moderada: 'moderada', grave: 'grave', anafilaxia: 'anafilaxia' };
