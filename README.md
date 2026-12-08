@@ -168,6 +168,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Agência transfusional:** bolsas recebidas do hemocentro (ABO/Rh, irradiada, filtrada, validade), solicitação com tipagem
   do paciente (divergência com a anterior é recusada), reserva com compatibilidade ABO/Rh e prova cruzada conferidas,
   conferência do número da bolsa à beira do leito e reação transfusional virando notificação na Segurança do paciente. Ver ADR-026.
+- **Pronto-atendimento:** chegada (com cadastro de urgência), classificação de risco por cor com tempo-alvo até o médico e
+  elevação automática da cor: febre com quimioterapia nos últimos 30 dias (neutropenia febril) e qSOFA ≥ 2 (sepse) viram laranja
+  com antibiótico em até 60 min da chegada. Fila por prioridade, atendimento, observação, desfecho e indicadores de tempo. Ver ADR-027.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

@@ -58,6 +58,8 @@ import { cancelamentoSchema as cancelamentoApSchema, cancelarExameAp, coletaSche
 import { bolsaSchema, cancelamentoStSchema, cancelarSolicitacao, descartarBolsa, descarteSchema, devolucaoSchema, devolverBolsa,
   fimSchema, finalizarTransfusao, iniciarTransfusao, inicioSchema, obterSolicitacao, painelAgencia, receberBolsa, reservaSchema,
   reservarBolsas, solicitacaoSchema, solicitarTransfusao } from '../services/agenciaTransfusional.js';
+import { chamadaSchema, chamarPaciente, chegadaSchema, colocarEmObservacao, desfechoSchema, evasaoSchema, listaPaSchema, obterPassagem,
+  painelPa, registrarAntibiotico, registrarChegada, registrarDesfecho, registrarEvasao, triagemSchema, triar } from '../services/prontoAtendimento.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -782,6 +784,44 @@ api.post('/cme/loads/:id/result', allow(...STAFF), h(async (req, res) => {
 api.post('/cme/loads/:id/biological', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = biologicoSchema.parse(req.body);
   res.json(await tx(req, (db) => registrarBiologico(db, req.ctx, id, b)));
+}));
+
+// Pronto-atendimento oncológico: chegada, classificação de risco, alerta de neutropenia febril/sepse, atendimento e desfecho
+api.get('/emergency', allow(...STAFF), h(async (req, res) => {
+  const q = listaPaSchema.parse(req.query);
+  res.json(await tx(req, (db) => painelPa(db, req.ctx, q)));
+}));
+api.post('/emergency', allow(...STAFF), h(async (req, res) => {
+  const b = chegadaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarChegada(db, req.ctx, b)));
+}));
+api.get('/emergency/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterPassagem(db, req.ctx, id)));
+}));
+api.post('/emergency/:id/triage', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = triagemSchema.parse(req.body);
+  res.json(await tx(req, (db) => triar(db, req.ctx, id, b)));
+}));
+api.post('/emergency/:id/call', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = chamadaSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => chamarPaciente(db, req.ctx, id, b)));
+}));
+api.post('/emergency/:id/antibiotic', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => registrarAntibiotico(db, req.ctx, id)));
+}));
+api.post('/emergency/:id/observation', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => colocarEmObservacao(db, req.ctx, id)));
+}));
+api.post('/emergency/:id/outcome', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = desfechoSchema.parse(req.body);
+  res.json(await tx(req, (db) => registrarDesfecho(db, req.ctx, id, b)));
+}));
+api.post('/emergency/:id/evasion', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = evasaoSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => registrarEvasao(db, req.ctx, id, b)));
 }));
 
 // Agência transfusional: bolsas, solicitação com tipagem, reserva com prova cruzada, transfusão e reação (hemovigilância)

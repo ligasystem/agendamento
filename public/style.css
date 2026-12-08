@@ -184,3 +184,12 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-interrompida, .b-descartada, .b-vencida, .b-emergencia { background: var(--err-bg); color: var(--err); }
 .b-devolvida { background: var(--warn-bg); color: var(--warn); }
 .bs-estoque td.zero { color: var(--muted); } .bs-estoque td { text-align: center; } .bs-estoque td:first-child { text-align: left; }
+
+/* Pronto-atendimento: cores da classificação de risco */
+.ps-cor { display: inline-block; min-width: 5.5rem; text-align: center; border-radius: 6px; padding: .15rem .5rem; font-weight: 600; font-size: 12px; color: #fff; }
+.ps-vermelho { background: #c62828; } .ps-laranja { background: #ef6c00; } .ps-amarelo { background: #f9a825; color: #3a2a00; }
+.ps-verde { background: #2e7d32; } .ps-azul { background: #1565c0; } .ps-sem { background: var(--line); color: var(--muted); }
+.ps-alerta { color: var(--err); font-weight: 600; }
+.b-aguardando_triagem, .b-aguardando_atendimento { background: var(--warn-bg); color: var(--warn); }
+.b-em_atendimento, .b-em_observacao { background: var(--info-bg); color: var(--info); }
+.b-finalizado { background: var(--ok-bg); color: var(--ok); } .b-evadido { background: var(--err-bg); color: var(--err); }

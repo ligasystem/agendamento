@@ -64,6 +64,7 @@
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
+        <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -454,6 +455,23 @@
       </section>
 
       <!-- GESTÃO DE LAUDOS -->
+      <section id="tab-pa" class="tab" hidden>
+        <div class="toolbar">
+          <button id="psRefresh">Atualizar</button>
+          <button id="psChegada" class="primary">Registrar chegada</button>
+          <label class="small muted"><input type="checkbox" id="psAuto" checked> atualizar a cada 30 s</label>
+        </div>
+        <p class="muted small">Chegada → classificação de risco (cor e tempo-alvo até o médico) → atendimento → observação → desfecho. O sistema só eleva a cor: febre ≥ 37,8 °C com quimioterapia nos últimos 30 dias (neutropenia febril) ou qSOFA ≥ 2 (sepse) viram no mínimo laranja e pedem antibiótico em até 60 minutos da chegada.</p>
+        <div id="psResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Fila</h3>
+        <div id="psFila"></div>
+        <h3 class="mn-h">Em atendimento e observação</h3>
+        <div id="psAtend"></div>
+        <h3 class="mn-h">Encerrados hoje</h3>
+        <div id="psEnc"></div>
+        <div id="psDet" class="sp-det" hidden></div>
+      </section>
+
       <section id="tab-sangue" class="tab" hidden>
         <div class="toolbar">
           <button id="bsRefresh">Atualizar</button>

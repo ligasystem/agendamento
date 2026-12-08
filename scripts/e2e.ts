@@ -1103,6 +1103,60 @@ async function main() {
   const audSt = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${st1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da solicitação', audSt.join() === 'solicitacao,reserva,reserva,inicio_transfusao,fim_transfusao,devolucao,reserva,inicio_transfusao,reacao_transfusional', audSt);
 
+  section('11u. Pronto-atendimento: classificação de risco, neutropenia febril, sepse, antibiótico em 60 min e desfecho');
+  const pa = (id: string, acao: string, body: any = {}) => call('recepcao', 'POST', `/api/v1/emergency/${id}/${acao}`, body);
+  check('chegada sem identificação → 400', (await call('recepcao', 'POST', '/api/v1/emergency', { paciente: {}, queixa: 'Febre' })).status === 400);
+  check('CPF sem cadastro e sem nome → 404', (await call('recepcao', 'POST', '/api/v1/emergency', { paciente: { cpf: '17320508052' }, queixa: 'Febre' })).body?.erro?.codigo === 'PACIENTE_NAO_ENCONTRADO');
+  const paM = await call('recepcao', 'POST', '/api/v1/emergency', { paciente: { prontuario: xp3.body?.paciente?.prontuario }, queixa: 'Febre e calafrios desde a madrugada' });
+  check('chegada: código PA, aguardando triagem', paM.status === 201 && /^PA-\d{4}-\d{6}$/.test(paM.body.codigo) && paM.body.situacao === 'aguardando_triagem'
+        && paM.body.paciente.nome === xp3.body?.paciente?.nome, paM.body);
+  check('paciente já no PA → 409', (await call('recepcao', 'POST', '/api/v1/emergency', { paciente: { prontuario: xp3.body?.paciente?.prontuario }, queixa: 'Febre' })).body?.erro?.codigo === 'PASSAGEM_ABERTA');
+  const paR = await call('recepcao', 'POST', '/api/v1/emergency', { paciente: { cpf: '17320508052', nome: 'Rui Urgência Teste', data_nascimento: '1958-03-02' },
+                                                                    queixa: 'Prostração e falta de ar', chegada: 'samu' });
+  check('cadastro de urgência de paciente novo', paR.status === 201 && paR.body.paciente.nome === 'Rui Urgência Teste' && /^PR-/.test(paR.body.paciente.prontuario ?? ''), paR.body);
+  check('médico não chama antes da triagem → 422', (await pa(paM.body?.id, 'call')).body?.erro?.codigo === 'TRIAGEM_PENDENTE');
+  const trM = await pa(paM.body?.id, 'triage', { cor: 'verde', temperatura: 38.3, fc: 112, fr: 18, pas: 118, pad: 70, spo2: 96, dor: 2 });
+  check('febre com quimioterapia recente (da agenda): neutropenia febril, eleva a laranja, antibiótico em 60 min', trM.body?.cor === 'laranja'
+        && trM.body.triagem.cor_enfermagem === 'verde' && trM.body.alertas.neutropenia_febril && trM.body.triagem.ultima_quimio === today()
+        && trM.body.antibiotico?.exigido && trM.body.meta_min === 10 && trM.body.triagem.motivos_elevacao.length === 1, trM.body);
+  const trR = await pa(paR.body?.id, 'triage', { cor: 'azul', temperatura: 36.9, fr: 26, pas: 96, spo2: 93, alteracao_consciencia: false });
+  check('qSOFA 2: alerta de sepse, eleva a laranja', trR.body?.cor === 'laranja' && trR.body.alertas.sepse && !trR.body.alertas.neutropenia_febril, trR.body);
+  const paE = await call('recepcao', 'POST', '/api/v1/emergency', { paciente: { prontuario: xp1.body?.paciente?.prontuario }, queixa: 'Dor lombar intensa' });
+  const trE = await pa(paE.body?.id, 'triage', { cor: 'verde', temperatura: 36.5, dor: 8 });
+  check('dor 8: no mínimo amarelo; febre sem quimio não alerta', trE.body?.cor === 'amarelo' && !trE.body.alertas.neutropenia_febril && trE.body.antibiotico === null, trE.body);
+  check('vermelho da enfermagem nunca é rebaixado', (await pa(paE.body?.id, 'triage', { cor: 'vermelho', dor: 0 })).body?.cor === 'vermelho');
+  await pa(paE.body?.id, 'triage', { cor: 'verde', temperatura: 36.5, dor: 8 });
+  const pPa = (await call('recepcao', 'GET', '/api/v1/emergency')).body;
+  check('fila por cor e chegada; 2 antibióticos pendentes', pPa?.fila?.map((v: any) => v.id).join() === [paM.body?.id, paR.body?.id, paE.body?.id].join()
+        && pPa.resumo.antibiotico_pendente === 2 && pPa.resumo.aguardando_medico === 3, pPa?.resumo);
+  const paDb = await pool.connect();
+  await paDb.query('BEGIN'); await paDb.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await paDb.query(`UPDATE emergency_visits SET arrived_at = arrived_at - interval '90 minutes' WHERE id = $1`, [paM.body?.id]);
+  await paDb.query('COMMIT'); paDb.release();
+  const atrasM = await call('recepcao', 'GET', `/api/v1/emergency/${paM.body?.id}`);
+  check('90 min sem antibiótico nem médico: atrasado e acima da meta', atrasM.body?.antibiotico?.atrasado && atrasM.body.acima_da_meta && atrasM.body.espera_min >= 90, atrasM.body);
+  check('painel: antibiótico atrasado e paciente acima da meta', (await call('recepcao', 'GET', '/api/v1/emergency')).body?.resumo?.antibiotico_atrasado === 1);
+  const chM = await pa(paM.body?.id, 'call', { profissional_id: DRA_ANA });
+  check('chamado pelo médico: porta-médico fora da meta', chM.body?.situacao === 'em_atendimento' && chM.body.porta_medico_min >= 90 && chM.body.acima_da_meta && !!chM.body.atendimento?.medico, chM.body);
+  check('chamar de novo → 422', (await pa(paM.body?.id, 'call')).body?.erro?.codigo === 'PACIENTE_JA_CHAMADO');
+  check('alta sem antibiótico nem motivo → 422', (await pa(paM.body?.id, 'outcome', { desfecho: 'alta' })).body?.erro?.codigo === 'ANTIBIOTICO_PENDENTE');
+  const atbM = await pa(paM.body?.id, 'antibiotic');
+  check('antibiótico registrado fora dos 60 min', atbM.body?.antibiotico?.porta_antibiotico_min >= 90 && atbM.body.antibiotico.no_prazo === false, atbM.body?.antibiotico);
+  check('antibiótico duas vezes → 409', (await pa(paM.body?.id, 'antibiotic')).status === 409);
+  check('em observação', (await pa(paM.body?.id, 'observation')).body?.situacao === 'em_observacao');
+  check('retriagem na observação mantém a situação', (await pa(paM.body?.id, 'triage', { cor: 'amarelo', temperatura: 37.2, fc: 92 })).body?.situacao === 'em_observacao');
+  const fimM = await pa(paM.body?.id, 'outcome', { desfecho: 'internacao', observacao: 'Interna na enfermaria oncológica' });
+  check('desfecho internação', fimM.body?.situacao === 'finalizado' && fimM.body.desfecho?.tipo === 'internacao', fimM.body);
+  await pa(paR.body?.id, 'call');
+  check('alta sem antibiótico com motivo é aceita', (await pa(paR.body?.id, 'outcome', { desfecho: 'alta', sem_antibiotico_motivo: 'Lactato normal e foco não infeccioso (DPOC)' })).body?.antibiotico?.sem_antibiotico_motivo?.length > 10);
+  check('evasão na fila', (await pa(paE.body?.id, 'evasion', { observacao: 'Saiu sem avisar' })).body?.situacao === 'evadido');
+  check('triagem de passagem encerrada → 422', (await pa(paM.body?.id, 'triage', { cor: 'verde' })).body?.erro?.codigo === 'TRIAGEM_NAO_PERMITIDA');
+  const pPa2 = (await call('recepcao', 'GET', '/api/v1/emergency')).body;
+  check('painel do dia: encerrados, cores, evasão e antibiótico em 60 min', pPa2?.encerrados_no_dia?.length === 3 && pPa2.resumo.por_cor_no_dia.laranja === 1
+        && pPa2.resumo.evasoes_30_dias === 1 && pPa2.resumo.antibiotico_60_min_pct === 0 && pPa2.fila.length === 0, pPa2?.resumo);
+  const audPa = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${paM.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da passagem', audPa.join() === 'chegada,triagem,atendimento,antibiotico,observacao,retriagem,desfecho', audPa);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
