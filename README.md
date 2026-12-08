@@ -209,6 +209,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   manual; conciliação com contas pagas, repasses de convênio, particulares ou ajustes (tarifa, rendimento, transferência...), com
   sugestões por valor e data, conciliação automática só dos pares únicos e desfazer com motivo; pendências do que não apareceu no
   banco. Ver ADR-039.
+- **Visitas:** portaria pelo prontuário do paciente com atendimento do dia ou leito ocupado; crachá, entrada e saída; limites de
+  1 acompanhante e 2 visitantes, mesma pessoa não entra duas vezes; orientação obrigatória em paciente com precaução da CCIH e só
+  acompanhante na protetora; regras de idade; visitas suspensas e pessoa impedida pelo documento. Ver ADR-040.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

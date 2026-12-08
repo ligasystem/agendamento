@@ -1877,6 +1877,72 @@ async function main() {
   check('lançamento manual com data futura → 422; manual válido', (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/lines`, { data: bc_d(1), valor: -10, descricao: 'Futuro' })).body?.erro?.codigo === 'DATA_FUTURA'
         && (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/lines`, { data: bc_h, valor: -8.5, descricao: 'Tarifa de TED' })).status === 201);
 
+  section('11zi. Visitas: portaria com atendimento do dia, limites, documento, menores, precauções e restrições');
+  const vs_cl = await pool.connect();
+  await vs_cl.query('BEGIN'); await vs_cl.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  // atendimento em curso agora para o João (a agenda do e2e é toda futura)
+  const { rows: [vs_at] } = await vs_cl.query(
+    `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, specialty_id, professional_id, room_id, start_at, end_at, source, created_by)
+     SELECT '10000000-0000-4000-8000-000000000001', 'VIS-E2E-000001', 'consulta', 'retorno', 'em_atendimento', p.id, '70000000-0000-4000-8000-000000000001',
+            '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000003',
+            now() - interval '10 minutes', now() + interval '50 minutes', 'recepcao', 'e2e'
+       FROM patients p WHERE p.medical_record = 'PR-000102' RETURNING id`);
+  const vs_p1 = { pr: 'PR-000102' };
+  const { rows: [vs_p0] } = await vs_cl.query(
+    `SELECT p.medical_record AS pr FROM patients p WHERE NOT EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = p.id
+       AND (a.start_at AT TIME ZONE 'America/Sao_Paulo')::date = (now() AT TIME ZONE 'America/Sao_Paulo')::date)
+       AND NOT EXISTS (SELECT 1 FROM bed_reservations b JOIN appointments a ON a.id = b.appointment_id WHERE a.patient_id = p.id AND b.status = 'ocupado') ORDER BY p.medical_record LIMIT 1`);
+  await vs_cl.query('COMMIT'); vs_cl.release();
+  check('base: paciente com atendimento hoje e paciente sem', !!vs_at && !!vs_p0, { vs_at, vs_p0 });
+  const vs_ent = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/visits', { prontuario: vs_p1?.pr, parentesco: 'filho(a)', ...b });
+  const vs_q0 = (await call('recepcao', 'GET', `/api/v1/visits/patient?prontuario=${vs_p0?.pr}`)).body;
+  check('paciente sem atendimento hoje: não pode receber visita', vs_q0?.atendimento === null && vs_q0.pode_entrar.visitante === false
+        && (await call('recepcao', 'POST', '/api/v1/visits', { prontuario: vs_p0?.pr, tipo: 'visitante', nome: 'Fulano de Tal', doc_tipo: 'rg', doc_numero: '1234567', parentesco: 'amigo' })).body?.erro?.codigo === 'PACIENTE_SEM_ATENDIMENTO');
+  const vs_q1 = (await call('recepcao', 'GET', `/api/v1/visits/patient?prontuario=${vs_p1?.pr}`)).body;
+  check('paciente com atendimento hoje: local e vagas', !!vs_q1?.atendimento?.protocolo && vs_q1.pode_entrar.acompanhante === true && vs_q1.dentro.visitantes === 0, vs_q1);
+  check('CPF com 10 dígitos → 400', (await vs_ent({ tipo: 'acompanhante', nome: 'Ana Souza', doc_tipo: 'cpf', doc_numero: '123.456.789-0' })).status === 400);
+  const vs_a1 = await vs_ent({ tipo: 'acompanhante', nome: 'Ana Souza', doc_tipo: 'cpf', doc_numero: '529.982.247-25', nascimento: '1990-05-01' });
+  check('acompanhante entra com crachá', vs_a1.status === 201 && /^VIS-\d{4}-\d{6}$/.test(vs_a1.body.cracha) && !!vs_a1.body.local, vs_a1.body);
+  check('acompanhante menor de idade → 422', (await vs_ent({ tipo: 'acompanhante', nome: 'Pedro Souza', doc_tipo: 'rg', doc_numero: 'MG1234567', nascimento: addD(today(), -365 * 15) })).body?.erro?.codigo === 'ACOMPANHANTE_MENOR');
+  check('segundo acompanhante → 409', (await vs_ent({ tipo: 'acompanhante', nome: 'Carlos Souza', doc_tipo: 'rg', doc_numero: 'SP998877' })).body?.erro?.codigo === 'LIMITE_DE_VISITANTES');
+  check('mesma pessoa já dentro → 409', (await vs_ent({ tipo: 'visitante', nome: 'Ana Souza', doc_tipo: 'cpf', doc_numero: '52998224725' })).body?.erro?.codigo === 'VISITANTE_JA_DENTRO');
+  const vs_crianca = { tipo: 'visitante', nome: 'Lia Souza', doc_tipo: 'outro', doc_numero: 'CERT-00991', nascimento: addD(today(), -365 * 8) };
+  check('visitante de 8 anos sem autorização → 422', (await vs_ent(vs_crianca)).body?.erro?.codigo === 'MENOR_SEM_AUTORIZACAO');
+  const vs_v1 = await vs_ent({ ...vs_crianca, autorizacao_menor: 'Autorizada pela enfermeira Fernanda' });
+  const vs_v2 = await vs_ent({ tipo: 'visitante', nome: 'Bruno Lima', doc_tipo: 'rg', doc_numero: 'RJ445566' });
+  check('dois visitantes dentro; terceiro → 409', vs_v1.status === 201 && vs_v2.status === 201
+        && (await vs_ent({ tipo: 'visitante', nome: 'Carla Dias', doc_tipo: 'rg', doc_numero: 'BA112233' })).body?.erro?.codigo === 'LIMITE_DE_VISITANTES');
+  const vs_s1 = await call('recepcao', 'POST', '/api/v1/visits/exit', { cracha: vs_v1.body?.cracha?.toLowerCase() });
+  check('saída pelo crachá; saída de novo → 409', vs_s1.body?.saidas_hoje?.some((v: any) => v.cracha === vs_v1.body.cracha)
+        && (await call('recepcao', 'POST', `/api/v1/visits/${vs_v1.body?.id}/exit`, {})).body?.erro?.codigo === 'JA_SAIU', vs_s1.body?.totais);
+  check('impedir pessoa sem documento → 400', (await call('recepcao', 'POST', '/api/v1/visits/restrictions', { prontuario: vs_p1?.pr, tipo: 'pessoa', motivo: 'Pedido da família', solicitado_por: 'Filha do paciente' })).status === 400);
+  const vs_r1 = await call('recepcao', 'POST', '/api/v1/visits/restrictions', { prontuario: vs_p1?.pr, tipo: 'pessoa', doc_tipo: 'rg', doc_numero: 'rj-445.566',
+    nome_pessoa: 'Bruno Lima', motivo: 'Pedido do paciente', solicitado_por: 'O próprio paciente' });
+  check('pessoa impedida (documento normalizado); quem está dentro aparece com alerta', vs_r1.status === 201 && vs_r1.body.restricoes.length === 1
+        && (await call('recepcao', 'GET', '/api/v1/visits')).body?.dentro?.find((v: any) => v.id === vs_v2.body?.id)?.alertas?.includes('restricao'), vs_r1.body?.restricoes);
+  await call('recepcao', 'POST', `/api/v1/visits/${vs_v2.body?.id}/exit`, {});
+  check('pessoa impedida não entra → 409', (await vs_ent({ tipo: 'visitante', nome: 'Bruno Lima', doc_tipo: 'rg', doc_numero: 'RJ445566' })).body?.erro?.codigo === 'VISITANTE_IMPEDIDO');
+  const vs_pc = await call('recepcao', 'POST', '/api/v1/ccih/precautions', { prontuario: vs_p1?.pr, tipo: 'contato', motivo: 'Teste da portaria: KPC' });
+  const vs_vis3 = { tipo: 'visitante', nome: 'Carla Dias', doc_tipo: 'rg', doc_numero: 'BA112233' };
+  check('paciente em precaução: sem orientação → 422; orientado entra', (await vs_ent(vs_vis3)).body?.erro?.codigo === 'ORIENTACAO_PRECAUCAO'
+        && (await vs_ent({ ...vs_vis3, orientado_precaucao: true })).status === 201);
+  const vs_pp = await call('recepcao', 'POST', '/api/v1/ccih/precautions', { prontuario: vs_p1?.pr, tipo: 'protetora', motivo: 'Neutropenia febril' });
+  check('precaução protetora: visitante não entra', (await vs_ent({ tipo: 'visitante', nome: 'Davi Reis', doc_tipo: 'rg', doc_numero: 'PE776655', orientado_precaucao: true })).body?.erro?.codigo === 'PRECAUCAO_PROTETORA');
+  const vs_r2 = await call('recepcao', 'POST', '/api/v1/visits/restrictions', { prontuario: vs_p1?.pr, tipo: 'suspensas', motivo: 'Paciente instável', solicitado_por: 'Dr. Bruno' });
+  check('visitas suspensas: ninguém entra; suspender de novo → 409', vs_r2.status === 201 && vs_r2.body.pode_entrar.acompanhante === false
+        && (await vs_ent({ tipo: 'visitante', nome: 'Davi Reis', doc_tipo: 'rg', doc_numero: 'PE776655', orientado_precaucao: true })).body?.erro?.codigo === 'VISITAS_SUSPENSAS'
+        && (await call('recepcao', 'POST', '/api/v1/visits/restrictions', { prontuario: vs_p1?.pr, tipo: 'suspensas', motivo: 'De novo', solicitado_por: 'Dr. Bruno' })).body?.erro?.codigo === 'RESTRICAO_JA_EXISTE');
+  const vs_susp = vs_r2.body?.restricoes?.find((r: any) => r.tipo === 'suspensas');
+  check('encerrar restrição sem motivo → 400', (await call('recepcao', 'POST', `/api/v1/visits/restrictions/${vs_susp?.id}/end`, {})).status === 400);
+  const vs_fim = await call('recepcao', 'POST', `/api/v1/visits/restrictions/${vs_susp?.id}/end`, { motivo: 'Paciente estabilizado' });
+  check('restrição encerrada: só a pessoa impedida continua', vs_fim.body?.restricoes?.length === 1 && vs_fim.body.restricoes[0].tipo === 'pessoa', vs_fim.body?.restricoes);
+  for (const id of [vs_pc.body?.id, vs_pp.body?.id]) if (id) await call('admin', 'POST', `/api/v1/ccih/precautions/${id}/end`, { motivo: 'Fim do teste da portaria' });
+  const vs_pn = (await call('farmacia', 'GET', '/api/v1/visits')).body;
+  await pool.query(`UPDATE appointments SET status = 'realizado' WHERE id = $1`, [vs_at?.id]);
+  check('painel: dentro (acompanhante e 1 visitante orientado), saídas do dia, restrições ativas', vs_pn?.totais?.dentro === 2 && vs_pn.totais.acompanhantes === 1
+        && vs_pn.saidas_hoje.length === 2 && vs_pn.dentro.some((v: any) => v.orientado_precaucao) && vs_pn.restricoes.length === 1 && vs_pn.totais.entradas_hoje === 4
+        && vs_pn.dentro.every((v: any) => v.doc_final.startsWith('…')), vs_pn?.totais);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
