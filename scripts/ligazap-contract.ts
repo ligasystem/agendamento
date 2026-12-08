@@ -112,6 +112,27 @@ async function main() {
     const canc2 = await chamar('cancelarAgendamento', { externo_id: externo2 });
     check('cancelar de novo responde ok (idempotente)', canc2.json?.ja_cancelado === true, canc2.json);
 
+    console.log('\n▶ Remarcação como o LigaZap envia (cancela a antiga antes de remarcar)');
+    const [s3, s4, s5] = [slots[1], slots[2], s2];   // s2 foi liberado pelo cancelamento acima
+    const c3 = crypto.randomUUID();
+    const ext3 = (await chamar('criarAgendamento', { ...base, consulta_id: c3, profissional_id: s3.profissional.id, inicio: s3.inicio })).itens[0]?.externo_id;
+    await chamar('cancelarAgendamento', { externo_id: ext3, motivo: 'Remarcada' });
+    const c4 = crypto.randomUUID();
+    const rem3 = await chamar('remarcarAgendamento', { ...base, consulta_id: c4, anterior_externo_id: ext3,
+                                                       profissional_id: s4.profissional.id, inicio: s4.inicio, motivo: null });
+    const ext4 = rem3.itens[0]?.externo_id;
+    const { rows: [n4] } = await adm.query(
+      `SELECT a.rescheduled_from, a.patient_id = o.patient_id AS mesmo_paciente FROM appointments a, appointments o WHERE a.id = $1 AND o.id = $2`,
+      [ext4, ext3]);
+    check('anterior já cancelada: remarcar cria a nova com o mesmo paciente', !!ext4 && rem3.status === 201
+      && n4?.mesmo_paciente && n4?.rescheduled_from === ext3, { json: rem3.json, n4 });
+    const c5 = crypto.randomUUID();
+    const rem4 = await chamar('remarcarAgendamento', { ...base, consulta_id: c5, anterior_externo_id: null,
+                                                       profissional_id: s5.profissional.id, inicio: s5.inicio, motivo: null });
+    check('anterior sem id do LigaSystem: remarcar cria a nova com os dados enviados', !!rem4.itens[0]?.externo_id && rem4.status === 201, rem4.json);
+    const canc5 = await chamar('cancelarAgendamento', { externo_id: rem4.itens[0]?.externo_id, motivo: null });
+    check('e a nova pode ser cancelada depois', canc5.json?.status === 'cancelado', canc5.json);
+
     console.log('\n▶ Segurança');
     const { rows: [alheio] } = await adm.query(
       `SELECT a.id FROM appointments a JOIN tenants t ON t.id = a.tenant_id WHERE t.slug = 'esperanca' AND a.external_ref IS NULL LIMIT 1`);

@@ -63,6 +63,15 @@ export const ligazapRescheduleSchema = z.object({
   profissional_id: z.string().uuid(),
   inicio: isoDateTime,
   motivo: optText(300),
+  // Opcionais: usados quando o LigaSystem não tem a consulta anterior (ela nunca chegou aqui).
+  codigo: optText(20),
+  especialidade_id: z.string().trim().nullish().transform((v) => v || undefined),
+  convenio_id: z.string().uuid().nullish().or(z.literal('')).transform((v) => v || undefined),
+  observacao: optText(500),
+  paciente_nome: z.string().trim().max(120).nullish().transform((v) => (v && v.length >= 2 ? v : undefined)),
+  paciente_nascimento: optDate,
+  paciente_cpf: pacienteCampos.paciente_cpf,
+  telefone: pacienteCampos.telefone,
 });
 export const ligazapCancelSchema = z.object({ motivo: optText(300) });
 export const ligazapStatusSchema = z.object({ status: z.string().trim().min(1) });
@@ -277,32 +286,71 @@ export async function ligazapCreate(db: Db, ctx: Ctx, b: z.infer<typeof ligazapC
   const p = await procedureForSpecialty(db, b.especialidade_id);
   const slot = await exactSlot(db, ctx, p, b.profissional_id, b.inicio, await localDay(db, ctx, b.inicio));
   const patient = await resolveLigazapPatient(db, ctx, b);
-  const sameInsurer = b.convenio_id && patient.insurer_id === b.convenio_id;
+  return book(db, ctx, ref, p, slot, patient, b.convenio_id,
+    [`WhatsApp (${ORIGEM})${b.codigo ? ` · consulta ${b.codigo}` : ''}`, b.observacao]);
+}
+
+async function book(db: Db, ctx: Ctx, ref: string, p: Procedure, slot: SlotRow,
+                    patient: { id: string; insurer_id?: string | null; plan_id?: string | null },
+                    convenioId: string | undefined, notes: (string | undefined)[], rescheduledFrom?: string) {
+  const sameInsurer = convenioId && patient.insurer_id === convenioId;
   const created = await createAppointment(db, asIntegration(ctx), {
     slot_token: tokenFor(ctx, p, slot),
     paciente: { id: patient.id },
-    convenio_id: b.convenio_id,
+    convenio_id: convenioId,
     plano_id: sameInsurer ? patient.plan_id ?? undefined : undefined,
-    aceita_particular: !b.convenio_id,
-    observacoes: [`WhatsApp (${ORIGEM})${b.codigo ? ` · consulta ${b.codigo}` : ''}`, b.observacao].filter(Boolean).join(' — ').slice(0, 500),
-  });
+    aceita_particular: !convenioId,
+    observacoes: notes.filter(Boolean).join(' — ').slice(0, 500),
+  }, rescheduledFrom ? { rescheduledFrom } : {});
   await db.query(`UPDATE appointments SET external_ref = $2 WHERE id = $1`, [created.id, ref]);
   return { id: created.id, protocolo: created.protocolo, status: created.status, ja_existente: false };
 }
 
-export async function ligazapReschedule(db: Db, ctx: Ctx, oldId: string, b: z.infer<typeof ligazapRescheduleSchema>) {
+/**
+ * O LigaZap remarca cancelando a consulta antiga e criando outra; os dois eventos saem juntos e o
+ * "cancelada" da antiga costuma chegar primeiro. Por isso:
+ *  - anterior ainda ativa → remarcação normal do LigaSystem (libera o horário e cria o novo);
+ *  - anterior já cancelada/remarcada, ou desconhecida (nunca chegou aqui) → cria a nova consulta,
+ *    com o paciente e a especialidade da anterior quando houver, senão com os dados enviados.
+ */
+export async function ligazapReschedule(db: Db, ctx: Ctx, oldId: string | null, b: z.infer<typeof ligazapRescheduleSchema>) {
   const ref = refConsulta(b.consulta_id);
   const prev = await byRef(db, ref);
   if (prev) return { id: prev.id, protocolo: prev.protocol, status: prev.status, ja_existente: true };
-  await ligazapAppointment(db, oldId);
-  const old = await getAppointment(db, ctx, oldId);
-  const p = await getProcedure(db, old._internal.procedure_id);
+
+  const { rows: [old] } = oldId ? await db.query(
+    `SELECT a.id, a.status, a.protocol, a.patient_id, a.procedure_id, a.external_ref, s.code AS specialty_code, f.insurer_id
+       FROM appointments a JOIN specialties s ON s.id = a.specialty_id
+       LEFT JOIN financial_records f ON f.appointment_id = a.id
+      WHERE a.id = $1 AND a.external_ref LIKE 'ligazap:%'`, [oldId]) : { rows: [] as any[] };
+
+  if (old && ['agendado', 'confirmado'].includes(old.status)) {
+    const p = await getProcedure(db, old.procedure_id);
+    const slot = await exactSlot(db, ctx, p, b.profissional_id, b.inicio, await localDay(db, ctx, b.inicio));
+    const r = await rescheduleAppointment(db, asIntegration(ctx), oldId!, {
+      slot_token: tokenFor(ctx, p, slot), motivo: b.motivo ?? `Remarcado pelo paciente no WhatsApp (${ORIGEM})`,
+    });
+    await db.query(`UPDATE appointments SET external_ref = $2 WHERE id = $1`, [r.novo_agendamento.id, ref]);
+    return { id: r.novo_agendamento.id, protocolo: r.novo_agendamento.protocolo, status: r.novo_agendamento.status, ja_existente: false };
+  }
+
+  const code = b.especialidade_id ?? old?.specialty_code;
+  if (!code) throw new AppError(422, 'ESPECIALIDADE_OBRIGATORIA',
+    'A consulta anterior não está no LigaSystem: envie especialidade_id e os dados do paciente na operação remarcarAgendamento.');
+  const p = await procedureForSpecialty(db, code);
   const slot = await exactSlot(db, ctx, p, b.profissional_id, b.inicio, await localDay(db, ctx, b.inicio));
-  const r = await rescheduleAppointment(db, asIntegration(ctx), oldId, {
-    slot_token: tokenFor(ctx, p, slot), motivo: b.motivo ?? `Remarcado pelo paciente no WhatsApp (${ORIGEM})`,
-  });
-  await db.query(`UPDATE appointments SET external_ref = $2 WHERE id = $1`, [r.novo_agendamento.id, ref]);
-  return { id: r.novo_agendamento.id, protocolo: r.novo_agendamento.protocolo, status: r.novo_agendamento.status, ja_existente: false };
+  let patient: { id: string; insurer_id?: string | null; plan_id?: string | null };
+  if (old) {
+    patient = (await db.query(`SELECT id, insurer_id, plan_id FROM patients WHERE id = $1`, [old.patient_id])).rows[0];
+  } else {
+    if (!b.paciente_nome) throw new AppError(422, 'PACIENTE_OBRIGATORIO',
+      'A consulta anterior não está no LigaSystem: envie paciente_nome (e telefone ou CPF) na operação remarcarAgendamento.');
+    patient = await resolveLigazapPatient(db, ctx, { ...b, paciente_nome: b.paciente_nome });
+  }
+  const convenio = b.convenio_id ?? (old?.insurer_id || undefined);
+  return book(db, ctx, ref, p, slot, patient, convenio,
+    [`WhatsApp (${ORIGEM})${b.codigo ? ` · consulta ${b.codigo}` : ''}`,
+     old ? `Remarcada de ${old.protocol}` : 'Remarcada no LigaZap', b.observacao], old?.id);
 }
 
 export async function ligazapCancel(db: Db, ctx: Ctx, id: string, b: z.infer<typeof ligazapCancelSchema>) {
@@ -380,7 +428,9 @@ export function connectorConfig(baseUrl: string) {
       },
       remarcarAgendamento: {
         metodo: 'POST', caminho: '/agendamentos/{{anterior_externo_id}}/remarcar',
-        corpo: { consulta_id: '{{consulta_id}}', profissional_id: '{{profissional_id}}', inicio: '{{inicio}}', motivo: '{{motivo}}' },
+        corpo: { consulta_id: '{{consulta_id}}', codigo: '{{codigo}}', especialidade_id: '{{especialidade_id}}',
+                 profissional_id: '{{profissional_id}}', convenio_id: '{{convenio_id}}', inicio: '{{inicio}}', motivo: '{{motivo}}',
+                 observacao: '{{observacao}}', ...paciente },
       },
       cancelarAgendamento: { metodo: 'POST', caminho: '/agendamentos/{{externo_id}}/cancelar', corpo: { motivo: '{{motivo}}' } },
       atualizarStatus: { metodo: 'POST', caminho: '/agendamentos/{{externo_id}}/status', corpo: { status: '{{status}}' } },

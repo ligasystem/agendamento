@@ -46,8 +46,9 @@ ligazap.post('/agendamentos', h(async (req, res) => {
   res.status(r.ja_existente ? 200 : 201).json(r);
 }));
 
-ligazap.post('/agendamentos/:id/remarcar', h(async (req, res) => {
-  const id = idParam(req);
+// "//remarcar": a consulta anterior nunca recebeu id do LigaSystem (o LigaZap manda o caminho com o id vazio).
+ligazap.post(['/agendamentos/:id/remarcar', '/agendamentos//remarcar', '/agendamentos/remarcar'], h(async (req, res) => {
+  const id = req.params.id ? idParam(req) : null;
   const b = ligazapRescheduleSchema.parse(req.body);
   const r = await tx(req, (db) => ligazapReschedule(db, req.ctx, id, b));
   res.status(r.ja_existente ? 200 : 201).json(r);
