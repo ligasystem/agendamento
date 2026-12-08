@@ -267,6 +267,7 @@ Corpo:
 | `appointment.authorization_updated` | guia autorizada ou negada pela operadora |
 | `waitlist.added` / `waitlist.slot_available` | fila de espera |
 | `inventory.low_stock` | reserva deixou o item abaixo do mínimo (para compras/farmácia) |
+| `report.ready` | laudo liberado sem achado crítico: `paciente`, `procedimento`, `data_exame_local` e `mensagem_whatsapp` ("Laudo pronto") |
 
 A entrega é *at-least-once*, com retry exponencial (10 s → 1 h, até 8 tentativas). O receptor deve deduplicar por `event_id` (veja `scripts/mock-whatsapp.ts`).
 

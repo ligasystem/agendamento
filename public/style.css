@@ -95,9 +95,11 @@ label.inline { display: inline-flex; align-items: center; gap: .35rem; margin: 0
 .b-reservado, .b-previsto { background: var(--warn-bg); color: var(--warn); }
 .b-ocupado, .b-suspenso { background: var(--err-bg); color: var(--err); }
 .b-em_sala, .b-rpa { background: #efe6fb; color: #5b2a9e; }
-.b-operando, .b-em_dia, .b-concluida { background: var(--ok-bg); color: var(--ok); }
+.b-liberado { background: var(--info-bg); color: var(--info); }
+.b-em_laudo { background: #efe6fb; color: #5b2a9e; }
+.b-entregue, .b-operando, .b-em_dia, .b-concluida { background: var(--ok-bg); color: var(--ok); }
 .b-parada_programada, .b-a_vencer, .b-aberta, .b-media, .b-sem_registro { background: var(--warn-bg); color: var(--warn); }
-.b-parado, .b-vencida, .b-critica, .b-cancelada { background: var(--err-bg); color: var(--err); }
+.b-atrasado, .b-achado_critico, .b-parado, .b-vencida, .b-critica, .b-cancelada { background: var(--err-bg); color: var(--err); }
 .b-finalizado, .b-concluido { background: var(--ok-bg); color: var(--ok); }
 .rep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .rep-grid .card h3 { margin: 0 0 .3rem; font-size: 1rem; } .rep-grid .card p { margin: 0 0 .8rem; }
@@ -111,3 +113,8 @@ label.inline > input { margin-top: 0; width: auto; }
 .mn-card { background: var(--card, #fff); border-radius: 10px; padding: .6rem .75rem; border-left: 4px solid var(--ok); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .mn-card.parado { border-left-color: var(--err); } .mn-card.parada_programada { border-left-color: var(--warn); }
 .mn-card b { display: block; } .mn-h { margin: 1.2rem 0 .5rem; font-size: 15px; }
+
+/* Laudos */
+.ld-resumo { display: flex; gap: .6rem; margin-bottom: .8rem; flex-wrap: wrap; }
+.ld-resumo div { background: var(--card, #fff); border-radius: 10px; padding: .45rem .8rem; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.ld-resumo b { font-size: 18px; margin-right: .3rem; } .ld-resumo .err b { color: var(--err); }

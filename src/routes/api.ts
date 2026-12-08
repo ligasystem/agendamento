@@ -17,6 +17,10 @@ import {
   abrirOs, ativarPlano, cancelarOs, cancelarSchema, concluirOs, concluirSchema, criarPlano, iniciarOs, iniciarSchema,
   listaOsSchema, obterOs, osSchema, painelManutencao, planoAtivoSchema, planoSchema, prorrogarOs, prorrogarSchema,
 } from '../services/manutencao.js';
+import {
+  entregarLaudo, entregarLaudoSchema, iniciarLaudo, iniciarLaudoSchema, liberarLaudo, liberarLaudoSchema, listaLaudosSchema,
+  listarLaudos, obterLaudo,
+} from '../services/laudos.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -495,6 +499,27 @@ api.patch('/maintenance/plans/:id', allow('admin'), h(async (req, res) => {
   const b = planoAtivoSchema.parse(req.body);
   res.json(await tx(req, (db) => ativarPlano(db, req.ctx, id, b)));
 }));
+
+// Gestão de laudos: fila dos exames realizados (id = agendamento do exame); liberar sem achado crítico avisa o paciente
+api.get('/reports', allow(...STAFF), h(async (req, res) => {
+  const q = listaLaudosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarLaudos(db, req.ctx, q)));
+}));
+
+api.get('/reports/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterLaudo(db, req.ctx, id)));
+}));
+
+const acaoLaudo = <S extends z.ZodTypeAny>(rota: string, schema: S, fn: (db: any, ctx: any, id: string, b: z.infer<S>) => Promise<unknown>) =>
+  api.post(`/reports/:id/${rota}`, allow('recepcao'), h(async (req, res) => {
+    const id = uuidParam(req);
+    const b = schema.parse(req.body ?? {});
+    res.json(await tx(req, (db) => fn(db, req.ctx, id, b)));
+  }));
+acaoLaudo('start', iniciarLaudoSchema, iniciarLaudo);
+acaoLaudo('release', liberarLaudoSchema, liberarLaudo);
+acaoLaudo('deliver', entregarLaudoSchema, entregarLaudo);
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {
   res.json(await tx(req, async (db) => ({ eventos: (await db.query(

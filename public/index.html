@@ -56,6 +56,7 @@
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
+        <button data-tab="laudos">Laudos</button>
         <button data-tab="manutencao">Manutenção</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
@@ -245,6 +246,27 @@
         </div>
         <div class="rep-grid" id="repList"></div>
         <p class="muted small">Arquivos CSV com ";" (abrem direto no Excel e no LibreOffice). Cada exportação fica registrada na auditoria.</p>
+      </section>
+
+      <!-- GESTÃO DE LAUDOS -->
+      <section id="tab-laudos" class="tab" hidden>
+        <div class="toolbar">
+          <select id="ldSituacao">
+            <option value="abertos">Fila (pendentes e em laudo)</option><option value="atrasados">Atrasados</option>
+            <option value="pendentes">Pendentes</option><option value="em_laudo">Em laudo</option>
+            <option value="liberados">Liberados (aguardando entrega)</option><option value="entregues">Entregues</option><option value="todos">Todos</option>
+          </select>
+          <select id="ldModalidade"><option value="">Todas as modalidades</option></select>
+          <span id="ldPeriodo" class="toolbar" style="margin:0">
+            <label class="inline">De <input type="date" id="ldDe"></label>
+            <label class="inline">Até <input type="date" id="ldAte"></label>
+          </span>
+          <button id="ldRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Exame marcado como realizado entra na fila. Prazo em dias úteis por modalidade. O texto do laudo fica no RIS/PACS;
+          liberar gera o aviso de laudo pronto para o WhatsApp (evento <code>report.ready</code>), exceto com achado crítico: aí registre a quem foi comunicado.</p>
+        <div id="ldResumo" class="ld-resumo"></div>
+        <div id="ldList"></div>
       </section>
 
       <!-- MANUTENÇÃO DE EQUIPAMENTOS -->
