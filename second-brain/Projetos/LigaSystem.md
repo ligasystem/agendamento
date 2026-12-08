@@ -98,7 +98,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Enfermagem: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento (migration 029) → [[ADR-029 Enfermagem na central de infusão e checagem à beira do leito]]
 - [x] Migration 029 aplicada no Supabase (08/12/2026), antes do merge do PR da Enfermagem
 - [x] Laboratório: pedido, coleta, resultados, valor crítico com leitura de volta, liberação por outra pessoa, ligação com a prescrição de QT (migration 030) → [[ADR-030 Laboratório, valor crítico e liberação laboratorial da quimioterapia]]
-- [ ] Aplicar a migration 030 no Supabase antes do merge do PR do Laboratório
+- [x] Migration 030 aplicada no Supabase (08/12/2026), antes do merge do PR do Laboratório
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
