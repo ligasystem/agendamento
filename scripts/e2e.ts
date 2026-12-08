@@ -1468,6 +1468,60 @@ async function main() {
   check('painel: aplicações, liberação de vacina viva, leitura fora e vacinas sem estoque', im_pn?.resumo?.aplicacoes_hoje === 3 && im_pn.resumo.aplicacoes_30_dias === 3 && im_pn.resumo.liberacoes_viva_30_dias === 1
         && im_pn.resumo.leituras_fora_7_dias === 1 && im_pn.resumo.vacinas_sem_estoque >= 7, im_pn?.resumo);
 
+  section('11zb. Nutrição: NRS 2002, caquexia, metas, prescrição dietética e alerta na quimioterapia');
+  const nu_d = (k: number) => { const x = new Date(`${today()}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + k); return x.toISOString().slice(0, 10); };
+  const NUTRI = '30000000-0000-4000-8000-000000000008';
+  const nu_av = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/nutrition/assessments', b);
+  const nu_maria = { prontuario: 'PR-000101', nutricionista_id: NUTRI, peso: 52, altura: 160, peso_habitual: 58, periodo_perda_meses: 2, ingestao_pct: 40,
+    condicao_geral_comprometida: true, sintomas: ['anorexia', 'disgeusia'], gravidade: 1, meta_kcal: 1560, meta_proteina_g: 70,
+    conduta: 'Suplemento hiperproteico 2x/dia, fracionar refeições, reavaliar em 15 dias' };
+  check('avaliação por quem não é nutricionista → 422', (await nu_av({ ...nu_maria, nutricionista_id: '30000000-0000-4000-8000-000000000006' })).body?.erro?.codigo === 'PROFISSIONAL_INVALIDO');
+  check('peso habitual sem o período → 400', (await nu_av({ ...nu_maria, periodo_perda_meses: undefined })).status === 400);
+  const nu_a1 = await nu_av(nu_maria);
+  check('Maria: IMC 20,3, perda de 10,3% em 2 meses, NRS 2002 = 3 (2 + 1 + 0), em risco, caquexia, reavaliar em 15 dias', nu_a1.status === 201
+        && nu_a1.body.imc === 20.3 && nu_a1.body.perda_pct === 10.3 && nu_a1.body.nrs.estado_nutricional === 2 && nu_a1.body.nrs.total === 3
+        && nu_a1.body.em_risco && nu_a1.body.caquexia && nu_a1.body.reavaliar_em === nu_d(15) && /^AN-\d{4}-000001$/.test(nu_a1.body.codigo), nu_a1.body);
+  check('alertas: caquexia e ingestão abaixo de 50%, metas dentro da faixa', nu_a1.body?.alertas?.length === 2 && nu_a1.body.alertas.some((x: string) => x.startsWith('Caquexia'))
+        && nu_a1.body.alertas.some((x: string) => /Ingestão de 40%/.test(x)), nu_a1.body?.alertas);
+  const nu_a2 = await nu_av({ prontuario: 'PR-000102', nutricionista_id: NUTRI, peso: 80, altura: 175, ingestao_pct: 90, gravidade: 1, meta_kcal: 1500,
+    meta_proteina_g: 60, conduta: 'Orientação alimentar, manter dieta habitual' });
+  check('João (71 anos): NRS 2002 = 2 (0 + 1 + 1), sem risco, reavaliar em 30 dias; metas baixas alertadas', nu_a2.status === 201 && nu_a2.body.nrs.idade === 1
+        && nu_a2.body.nrs.total === 2 && !nu_a2.body.em_risco && !nu_a2.body.caquexia && nu_a2.body.reavaliar_em === nu_d(30)
+        && nu_a2.body.alertas.some((x: string) => /18,8 kcal\/kg/.test(x)) && nu_a2.body.alertas.some((x: string) => /0,8 g\/kg/.test(x)), nu_a2.body);
+  const nu_dt = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/nutrition/diets', b);
+  const nu_oral = { prontuario: 'PR-000101', prescritor_id: NUTRI, via: 'oral', consistencia: 'branda', restricoes: ['hiperproteica'],
+    suplemento: { nome: 'Suplemento hiperproteico', ml: 200, vezes_dia: 2 }, kcal_dia: 1500, proteina_g_dia: 70 };
+  check('dieta sem avaliação nos últimos 30 dias → 422', (await nu_dt({ ...nu_oral, prontuario: 'PR-000103' })).body?.erro?.codigo === 'SEM_AVALIACAO_RECENTE');
+  check('farmacêutico não prescreve dieta → 422', (await nu_dt({ ...nu_oral, prescritor_id: '30000000-0000-4000-8000-000000000007' })).body?.erro?.codigo === 'PRESCRITOR_INVALIDO');
+  check('dieta oral sem consistência → 400', (await nu_dt({ ...nu_oral, consistencia: undefined })).status === 400);
+  check('dieta enteral sem fórmula → 400', (await nu_dt({ ...nu_oral, via: 'enteral', consistencia: undefined })).status === 400);
+  const nu_p1 = await nu_dt(nu_oral);
+  check('dieta oral branda com suplemento, cobrindo as metas', nu_p1.status === 201 && nu_p1.body.situacao === 'ativa' && nu_p1.body.suplemento?.ml === 200
+        && nu_p1.body.cobertura.kcal_pct === 96 && nu_p1.body.alertas.length === 0 && nu_p1.body.avaliacao === nu_a1.body.codigo, nu_p1.body);
+  const nu_p2 = await nu_dt({ prontuario: 'PR-000101', prescritor_id: DRA_ANA, via: 'enteral', enteral: { formula: 'Fórmula polimérica hipercalórica', volume_ml_dia: 1000,
+    acesso: 'sonda_nasoenteral' }, kcal_dia: 1000, proteina_g_dia: 50 });
+  check('enteral pelo médico substitui a oral e alerta cobertura abaixo de 75%', nu_p2.status === 201 && nu_p2.body.substituiu?.[0] === nu_p1.body.codigo
+        && nu_p2.body.alertas.some((x: string) => /cobre 64% da meta calórica/.test(x)) && nu_p2.body.alertas.some((x: string) => /cobre 71% da meta de proteína/.test(x)), nu_p2.body);
+  const nu_s = await call('recepcao', 'POST', `/api/v1/nutrition/diets/${nu_p2.body?.id}/suspend`, { motivo: 'Sonda sacada pelo paciente; retorno à via oral em avaliação' });
+  check('dieta suspensa; de novo → 422', nu_s.body?.situacao === 'suspensa' && (await call('recepcao', 'POST', `/api/v1/nutrition/diets/${nu_p2.body?.id}/suspend`,
+    { motivo: 'outra vez' })).body?.erro?.codigo === 'DIETA_NAO_ATIVA', nu_s.body);
+  await nu_dt({ prontuario: 'PR-000102', prescritor_id: NUTRI, via: 'oral', consistencia: 'geral', kcal_dia: 1600, proteina_g_dia: 70 });
+  const nu_h = (await call('recepcao', 'GET', '/api/v1/nutrition/patient?prontuario=PR-000101')).body;
+  check('histórico: 1 avaliação, 2 prescrições (substituída e suspensa), curva de peso', nu_h?.avaliacoes?.length === 1 && nu_h.prescricoes.length === 2
+        && nu_h.prescricoes.map((x: any) => x.situacao).sort().join() === 'substituida,suspensa' && nu_h.peso[0]?.peso === 52, nu_h?.prescricoes?.map((x: any) => x.situacao));
+  const nu_qc = await call('recepcao', 'POST', '/api/v1/chemo/calculate', { atendimento: qtPc.body?.protocolo, peso: 60, altura: 160, sexo: 'F', idade: 60, creatinina: 0.9 });
+  check('prescrição de QT alerta caquexia e peso 15% acima da avaliação nutricional', nu_qc.body?.alertas?.some((x: string) => /^Caquexia \(NRS 2002 = 3\)/.test(x))
+        && nu_qc.body.alertas.some((x: string) => /difere mais de 10% da avaliação nutricional .* \(52 kg\)/.test(x)), nu_qc.body?.alertas);
+  const nu_vence = await pool.connect();
+  try {
+    await nu_vence.query('BEGIN'); await nu_vence.query(`SELECT set_config('app.tenant_id','10000000-0000-4000-8000-000000000001',true)`);
+    await nu_vence.query(`UPDATE nutrition_assessments SET reassess_on = current_date - 1 WHERE id = $1`, [nu_a2.body?.id]); await nu_vence.query('COMMIT');
+  } finally { nu_vence.release(); }
+  const nu_pn = (await call('recepcao', 'GET', '/api/v1/nutrition')).body;
+  check('painel: 2 avaliações hoje, 1 em risco sem dieta ativa, 1 caquexia, 1 reavaliação vencida, 1 dieta ativa', nu_pn?.resumo?.avaliacoes_hoje === 2
+        && nu_pn.resumo.em_risco === 1 && nu_pn.resumo.em_risco_sem_dieta === 1 && nu_pn.resumo.caquexia === 1 && nu_pn.resumo.reavaliacoes_vencidas === 1
+        && nu_pn.resumo.dietas_ativas === 1 && nu_pn.pacientes[0]?.paciente.prontuario === 'PR-000101', nu_pn?.resumo);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

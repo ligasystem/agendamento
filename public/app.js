@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,127 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Nutrição
+const NU_SINT = { anorexia: 'Anorexia', nausea: 'Náusea', vomito: 'Vômito', mucosite: 'Mucosite', diarreia: 'Diarreia', constipacao: 'Constipação',
+  disgeusia: 'Disgeusia', xerostomia: 'Xerostomia', disfagia: 'Disfagia', saciedade_precoce: 'Saciedade precoce' };
+const NU_REST = { sem_lactose: 'Sem lactose', hipossodica: 'Hipossódica', para_diabetico: 'Para diabético', sem_gluten: 'Sem glúten', hiperproteica: 'Hiperproteica',
+  laxativa: 'Laxativa', obstipante: 'Obstipante', baixa_carga_microbiana: 'Baixa carga microbiana' };
+const NU_CONS = { geral: 'Geral', branda: 'Branda', pastosa: 'Pastosa', liquida_pastosa: 'Líquido-pastosa', liquida: 'Líquida' };
+const NU_ACESSO = { sonda_nasoenteral: 'Sonda nasoenteral', sonda_nasogastrica: 'Sonda nasogástrica', gastrostomia: 'Gastrostomia', jejunostomia: 'Jejunostomia' };
+const NU_GRAV = [['0', '0 · ausente'], ['1', '1 · leve (câncer, doença crônica)'], ['2', '2 · moderada (cirurgia abdominal grande, neoplasia hematológica)'],
+  ['3', '3 · grave (TMO, UTI)']];
+const nuData = (d) => d.split('-').reverse().join('/');
+const nuChecks = (nome, mapa) => `<div class="sp-fatores">${Object.entries(mapa).map(([k, v]) => `<label><input type="checkbox" name="${nome}" value="${k}">${v}</label>`).join('')}</div>`;
+const nuMarcados = (nome) => [...document.querySelectorAll(`#modalBody [name=${nome}]:checked`)].map((x) => x.value);
+const nuDieta = (d) => (d.via === 'enteral' ? `Enteral · ${esc(d.enteral.formula)} ${d.enteral.volume_ml_dia} mL/dia · ${esc(NU_ACESSO[d.enteral.acesso])}`
+  : `Oral ${esc(NU_CONS[d.consistencia] ?? '')}${d.restricoes.length ? ` · ${d.restricoes.map((r) => esc(NU_REST[r])).join(', ')}` : ''}${
+    d.suplemento ? ` · ${esc(d.suplemento.nome)} ${d.suplemento.ml} mL ${d.suplemento.vezes_dia}x/dia` : ''}`);
+const nuHistorico = async (pr) => {
+  const h = await api('GET', `/nutrition/patient?prontuario=${encodeURIComponent(pr)}`);
+  $('#nuDet').hidden = false;
+  $('#nuDet').innerHTML = `<h3 class="mn-h">${esc(h.paciente.nome)} <span class="muted small">${esc(h.paciente.prontuario ?? '')}</span></h3>
+    <p class="small">Peso: ${h.peso.map((x) => `${new Date(x.em).toLocaleDateString('pt-BR')} <b>${num(x.peso, 1)} kg</b> (IMC ${num(x.imc, 1)})`).join(' → ') || '—'}</p>
+    ${table([
+      ['Avaliação', (a) => `<b>${esc(a.codigo)}</b><div class="sub">${dataHora(a.em)} · ${esc(a.nutricionista)}</div>`],
+      ['Medidas', (a) => `${num(a.peso, 1)} kg · IMC ${num(a.imc, 1)}${a.perda_pct != null ? `<div class="sub">perda ${num(a.perda_pct, 1)}% em ${a.periodo_perda_meses} m</div>` : ''}`],
+      ['NRS 2002', (a) => `<b>${a.nrs.total}</b> (${a.nrs.estado_nutricional}+${a.nrs.gravidade}+${a.nrs.idade})${a.em_risco ? ` ${badge('em_risco')}` : ''}${a.caquexia ? ' <span class="ps-alerta">caquexia</span>' : ''}`],
+      ['Metas', (a) => `${a.metas.kcal} kcal (${num(a.metas.kcal_kg, 1)}/kg)<div class="sub">${a.metas.proteina_g} g proteína (${num(a.metas.proteina_g_kg, 1)}/kg)</div>`],
+      ['Conduta', (a) => `${esc(a.conduta)}${a.sintomas.length ? `<div class="sub">${a.sintomas.map((x) => esc(NU_SINT[x])).join(', ')}</div>` : ''}`],
+    ], h.avaliacoes)}
+    <h3 class="mn-h">Prescrições dietéticas</h3>
+    ${table([
+      ['Prescrição', (d) => `<b>${esc(d.codigo)}</b><div class="sub">${dataHora(d.prescrito.em)} · ${esc(d.prescritor)}</div>`], ['Dieta', (d) => nuDieta(d)],
+      ['Oferta', (d) => `${d.kcal_dia} kcal · ${d.proteina_g_dia} g<div class="sub">${d.cobertura.kcal_pct}% / ${d.cobertura.proteina_pct}% da meta</div>`],
+      ['Situação', (d) => `${badge(d.situacao)}${d.encerramento ? `<div class="sub">${esc(d.encerramento.motivo)}</div>` : ''}`],
+    ], h.prescricoes)}`;
+};
+const loadNutrition = run(async () => {
+  const r = await api('GET', '/nutrition');
+  const s = r.resumo;
+  $('#nuResumo').innerHTML = `<div><b>${s.avaliacoes_hoje}</b>avaliações hoje</div><div class="${s.em_risco ? 'err' : ''}"><b>${s.em_risco}</b>em risco (NRS ≥ 3)</div>
+    <div class="${s.caquexia ? 'err' : ''}"><b>${s.caquexia}</b>com caquexia</div><div class="${s.em_risco_sem_dieta ? 'err' : ''}"><b>${s.em_risco_sem_dieta}</b>em risco sem dieta</div>
+    <div class="${s.reavaliacoes_vencidas ? 'err' : ''}"><b>${s.reavaliacoes_vencidas}</b>reavaliações vencidas</div><div><b>${s.dietas_ativas}</b>dietas ativas</div>
+    <div><b>${s.com_suplemento}</b>com suplemento</div><div><b>${s.enterais}</b>enterais</div>`;
+  $('#nuPacientes').innerHTML = table([
+    ['Paciente', (a) => `${esc(a.paciente.nome)}<div class="sub">${esc(a.paciente.prontuario ?? '')}</div>`],
+    ['Última avaliação', (a) => `${esc(a.codigo)} · ${new Date(a.em).toLocaleDateString('pt-BR')}<div class="sub">${num(a.peso, 1)} kg · IMC ${num(a.imc, 1)}</div>`],
+    ['NRS 2002', (a) => `<b>${a.nrs.total}</b>${a.em_risco ? ` ${badge('em_risco')}` : ''}${a.caquexia ? ' <span class="ps-alerta">caquexia</span>' : ''}${
+      a.alertas.length ? `<div class="sub ps-alerta">${esc(a.alertas.join('; '))}</div>` : ''}`],
+    ['Reavaliar', (a) => `${nuData(a.reavaliar_em)}${a.reavaliacao_vencida ? ' <span class="ps-alerta">vencida</span>' : ''}`],
+    ['Dieta', (a) => (a.dieta ? esc(a.dieta) : '<span class="muted">sem dieta ativa</span>')],
+    ['', (a) => `<button class="sm" data-nu-hist="${esc(a.paciente.prontuario ?? '')}">Histórico</button>`],
+  ], r.pacientes);
+  $('#nuDietas').innerHTML = table([
+    ['Prescrição', (d) => `<b>${esc(d.codigo)}</b><div class="sub">${esc(d.prescritor)} · desde ${nuData(d.inicio)}</div>`],
+    ['Paciente', (d) => `${esc(d.paciente.nome)}<div class="sub">${esc(d.paciente.prontuario ?? '')}</div>`],
+    ['Dieta', (d) => `${nuDieta(d)}${d.alertas.length ? `<div class="sub ps-alerta">${esc(d.alertas.join('; '))}</div>` : ''}`],
+    ['Oferta', (d) => `${d.kcal_dia} kcal · ${d.proteina_g_dia} g`],
+    ['', (d) => `<button class="sm" data-nu-susp="${d.id}">Suspender</button>`],
+  ], r.dietas);
+  const q = (sel, fn) => document.querySelectorAll(`#tab-nutricao ${sel}`).forEach((b) => b.onclick = run(() => fn(b)));
+  q('[data-nu-hist]', (b) => nuHistorico(b.dataset.nuHist));
+  q('[data-nu-susp]', async (b) => {
+    const f = await ask('Suspender a dieta', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/nutrition/diets/${b.dataset.nuSusp}/suspend`, f); toast('Dieta suspensa'); loadNutrition();
+  });
+});
+$('#nuRefresh').onclick = () => loadNutrition();
+$('#nuHist').onclick = run(async () => {
+  const f = await ask('Histórico nutricional', '', [{ name: 'prontuario', label: 'Prontuário (PR-…)', required: true }]);
+  if (f) await nuHistorico(f.prontuario.trim().toUpperCase());
+});
+$('#nuAvaliar').onclick = run(async () => {
+  const nutris = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'nutricionista');
+  const p = ask('Avaliação nutricional', `<p class="muted small">O sistema calcula IMC, perda de peso, NRS 2002 (≥ 3 = em risco) e caquexia (perda &gt; 5% em 6 meses, ou IMC &lt; 20 com perda &gt; 2%).
+    Metas usuais: 25 a 30 kcal/kg e acima de 1 g/kg de proteína.</p><p class="muted small">Sintomas</p>${nuChecks('sint', NU_SINT)}`, [
+    { name: 'prontuario', label: 'Prontuário (PR-…)', required: true }, { name: 'nutricionista_id', label: 'Nutricionista', options: nutris.map((m) => [m.id, m.nome]) },
+    { name: 'peso', label: 'Peso atual (kg)', type: 'number', step: '0.1', required: true }, { name: 'altura', label: 'Altura (cm)', type: 'number', step: '0.1', required: true },
+    { name: 'peso_habitual', label: 'Peso habitual (kg), se mudou', type: 'number', step: '0.1' }, { name: 'meses', label: 'Em quantos meses', type: 'number', step: '1' },
+    { name: 'ingestao', label: 'Ingestão na última semana (% do habitual)', type: 'number', step: '1', value: '100', required: true },
+    { name: 'comprometida', label: 'Condição geral comprometida?', options: [['nao', 'Não'], ['sim', 'Sim']] },
+    { name: 'gravidade', label: 'Gravidade da doença (NRS 2002)', options: NU_GRAV }, { name: 'idade', label: 'Idade (se não houver data de nascimento)', type: 'number', step: '1' },
+    { name: 'kcal', label: 'Meta de energia (kcal/dia)', type: 'number', step: '1', required: true },
+    { name: 'prot', label: 'Meta de proteína (g/dia)', type: 'number', step: '1', required: true }, { name: 'conduta', label: 'Conduta', required: true }]);
+  $('#modalBody [name=gravidade]').value = '1';
+  $('#modalBody [name=peso]').oninput = () => { const kg = Number($('#modalBody [name=peso]').value);
+    if (kg > 0) { $('#modalBody [name=kcal]').value = Math.round(kg * 30); $('#modalBody [name=prot]').value = Math.round(kg * 1.2); } };
+  let sint = []; document.querySelectorAll('#modalBody [name=sint]').forEach((x) => x.onchange = () => { sint = nuMarcados('sint'); });
+  const f = await p;
+  if (!f) return;
+  const a = await api('POST', '/nutrition/assessments', { prontuario: f.prontuario.trim().toUpperCase(), nutricionista_id: f.nutricionista_id, peso: Number(f.peso),
+    altura: Number(f.altura), peso_habitual: f.peso_habitual ? Number(f.peso_habitual) : undefined, periodo_perda_meses: f.meses ? Number(f.meses) : undefined,
+    ingestao_pct: Number(f.ingestao), condicao_geral_comprometida: f.comprometida === 'sim', sintomas: sint, gravidade: Number(f.gravidade),
+    idade: f.idade ? Number(f.idade) : undefined, meta_kcal: Number(f.kcal), meta_proteina_g: Number(f.prot), conduta: f.conduta });
+  toast(`${a.codigo}: NRS 2002 = ${a.nrs.total}${a.em_risco ? ' (em risco)' : ''}${a.caquexia ? ', caquexia' : ''}`, a.em_risco || a.caquexia);
+  loadNutrition(); nuHistorico(a.paciente.prontuario);
+});
+$('#nuDieta').onclick = run(async () => {
+  const pres = (state.catalog?.profissionais ?? []).filter((p) => ['nutricionista', 'medico'].includes(p.categoria))
+    .sort((x, y) => (x.categoria === 'nutricionista' ? 0 : 1) - (y.categoria === 'nutricionista' ? 0 : 1));
+  const p = ask('Prescrição dietética', `<p class="muted small">Parte da avaliação nutricional dos últimos 30 dias e substitui a dieta ativa do paciente.</p>
+    <p class="muted small">Restrições (via oral)</p>${nuChecks('rest', NU_REST)}`, [
+    { name: 'prontuario', label: 'Prontuário (PR-…)', required: true }, { name: 'prescritor_id', label: 'Prescritor', options: pres.map((m) => [m.id, m.nome]) },
+    { name: 'via', label: 'Via', options: [['oral', 'Oral'], ['enteral', 'Enteral']] }, { name: 'consistencia', label: 'Consistência (oral)', options: Object.entries(NU_CONS) },
+    { name: 'sup', label: 'Suplemento (nome, se houver)' }, { name: 'sup_ml', label: 'Suplemento: mL por vez', type: 'number', step: '1' },
+    { name: 'sup_vezes', label: 'Suplemento: vezes ao dia', type: 'number', step: '1' },
+    { name: 'formula', label: 'Fórmula (enteral)' }, { name: 'volume', label: 'Volume (mL/dia, enteral)', type: 'number', step: '1' },
+    { name: 'acesso', label: 'Acesso (enteral)', options: Object.entries(NU_ACESSO) },
+    { name: 'kcal', label: 'Energia (kcal/dia)', type: 'number', step: '1', required: true }, { name: 'prot', label: 'Proteína (g/dia)', type: 'number', step: '1', required: true },
+    { name: 'observacao', label: 'Observação' }]);
+  let rest = []; document.querySelectorAll('#modalBody [name=rest]').forEach((x) => x.onchange = () => { rest = nuMarcados('rest'); });
+  const f = await p;
+  if (!f) return;
+  const oral = f.via === 'oral';
+  const d = await api('POST', '/nutrition/diets', { prontuario: f.prontuario.trim().toUpperCase(), prescritor_id: f.prescritor_id, via: f.via,
+    consistencia: oral ? f.consistencia : undefined, restricoes: oral ? rest : [],
+    suplemento: f.sup ? { nome: f.sup, ml: Number(f.sup_ml), vezes_dia: Number(f.sup_vezes) } : undefined,
+    enteral: oral ? undefined : { formula: f.formula, volume_ml_dia: Number(f.volume), acesso: f.acesso },
+    kcal_dia: Number(f.kcal), proteina_g_dia: Number(f.prot), observacao: f.observacao || undefined });
+  toast(`${d.codigo} prescrita${d.substituiu.length ? ` (substitui ${d.substituiu.join(', ')})` : ''}${d.alertas.length ? `: ${d.alertas.join('; ')}` : ''}`, d.alertas.length > 0);
+  loadNutrition();
+});
 
 // ------------------------------------------------------------------ Imunização
 const imData = (d) => (d ? d.split('-').reverse().join('/') : '—');

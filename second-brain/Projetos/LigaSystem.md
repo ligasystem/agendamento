@@ -103,6 +103,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 031 aplicada no Supabase (08/12/2026), antes do merge do PR da CCIH
 - [x] Imunização: lotes e validade, esquema com intervalo mínimo, vacina viva bloqueada em quimioterapia, carteira e rede de frio (migration 032) → [[ADR-032 Imunização, vacina viva na quimioterapia e rede de frio]]
 - [x] Migration 032 aplicada no Supabase (08/12/2026), antes do merge do PR da Imunização
+- [x] Nutrição: avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética oral ou enteral, alerta na quimioterapia (migration 033) → [[ADR-033 Nutrição, NRS 2002, caquexia e prescrição dietética]]
+- [x] Migration 033 aplicada no Supabase (08/12/2026), antes do merge do PR da Nutrição
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
