@@ -19,6 +19,9 @@ import {
   relatorioSchema, reservaLeitoSchema,
 } from '../services/gestao.js';
 import {
+  criarCurso, cursoSchema, listaCursosSchema, listarCursos, obterCurso, reporFracoes, suspenderCurso, suspenderSchema,
+} from '../services/radioterapia.js';
+import {
   createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
 } from '../services/patientAdmin.js';
 import {
@@ -93,7 +96,7 @@ api.get('/catalog', allow(...BOT_AND_STAFF, 'farmacia', 'faturamento'), h(async 
     especialidades: (await db.query(`SELECT id, code AS codigo, name AS nome FROM specialties ORDER BY name`)).rows,
     procedimentos: (await db.query(
       `SELECT p.id, p.code AS codigo, p.name AS nome, p.appointment_type AS tipo, p.default_subtype AS subtipo,
-              s.code AS especialidade, p.duration_minutes AS duracao_minutos, p.room_kind AS tipo_sala, p.bot_bookable AS agendavel_pelo_whatsapp,
+              s.code AS especialidade, p.duration_minutes AS duracao_minutos, p.room_kind AS tipo_sala, p.exam_modality AS modalidade, p.bot_bookable AS agendavel_pelo_whatsapp,
               p.requires_pharma_validation AS exige_validacao_farmaceutica, pr.title AS preparo
          FROM procedures p LEFT JOIN specialties s ON s.id = p.specialty_id LEFT JOIN preparos pr ON pr.id = p.preparo_id
         WHERE p.active ORDER BY p.appointment_type, p.name`)).rows,
@@ -183,12 +186,14 @@ api.get('/appointments', allow(...STAFF), h(async (req, res) => {
             a.pharma_validation_status AS validacao_farmaceutica, a.encaixe_reason AS encaixe_motivo, a.inventory_alerts AS alertas_estoque,
             p.name AS paciente, p.medical_record AS prontuario, pr.name AS procedimento, tp.code AS protocolo_terapeutico,
             pf.name AS profissional, r.name AS sala, ch.code AS poltrona, e.name AS equipamento,
-            f.status AS status_financeiro, coalesce(i.name, 'Particular') AS convenio
+            f.status AS status_financeiro, coalesce(i.name, 'Particular') AS convenio,
+            a.fraction_number AS fracao, rc.fractions AS fracoes
        FROM appointments a JOIN patients p ON p.id = a.patient_id JOIN procedures pr ON pr.id = a.procedure_id
        JOIN rooms r ON r.id = a.room_id LEFT JOIN professionals pf ON pf.id = a.professional_id
        LEFT JOIN chairs ch ON ch.id = a.chair_id LEFT JOIN equipments e ON e.id = a.equipment_id
        LEFT JOIN therapy_protocols tp ON tp.id = a.therapy_protocol_id
        LEFT JOIN financial_records f ON f.appointment_id = a.id LEFT JOIN insurers i ON i.id = f.insurer_id
+       LEFT JOIN radiotherapy_courses rc ON rc.id = a.radiotherapy_course_id
       WHERE (a.start_at AT TIME ZONE $2)::date = $1::date AND ($3::text IS NULL OR a.type::text = $3)
         AND ($4::text IS NULL OR a.status::text = $4)
       ORDER BY a.start_at, r.name`, [q.data, req.ctx.timezone, q.tipo || null, q.status || null])).rows);
@@ -345,6 +350,33 @@ api.get('/reports/:tipo', allow(...STAFF), h(async (req, res) => {
      .set('cache-control', 'no-store')
      .set('x-total-linhas', String(out.linhas))
      .send(out.csv);
+}));
+
+// Radioterapia: plano de tratamento com as frações em dias úteis (só a equipe agenda; o bot não)
+api.get('/radiotherapy/courses', allow(...STAFF), h(async (req, res) => {
+  const q = listaCursosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarCursos(db, req.ctx, q)));
+}));
+
+api.get('/radiotherapy/courses/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterCurso(db, req.ctx, id)));
+}));
+
+api.post('/radiotherapy/courses', allow('recepcao'), idempotency(), h(async (req, res) => {
+  const b = cursoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarCurso(db, req.ctx, b)));
+}));
+
+api.post('/radiotherapy/courses/:id/replace-missing', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => reporFracoes(db, req.ctx, id)));
+}));
+
+api.patch('/radiotherapy/courses/:id/suspend', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = suspenderSchema.parse(req.body);
+  res.json(await tx(req, (db) => suspenderCurso(db, req.ctx, id, b)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

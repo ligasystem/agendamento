@@ -156,7 +156,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     cirurgico: loadCC, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -174,7 +174,7 @@ const loadAgenda = run(async () => {
     ${list.map((a) => `<tr>
       <td><b>${hhmm(a.start_at)}</b>–${hhmm(a.end_at)}<div class="sub">${esc(a.protocolo)}</div></td>
       <td>${esc(a.paciente)}<div class="sub">${esc(a.prontuario)} ${a.origem === 'whatsapp_ia' ? badge('whatsapp_ia') : ''}</div></td>
-      <td>${esc(a.procedimento)}${a.protocolo_terapeutico ? ` <b>${esc(a.protocolo_terapeutico)}</b>` : ''}
+      <td>${esc(a.procedimento)}${a.protocolo_terapeutico ? ` <b>${esc(a.protocolo_terapeutico)}</b>` : ''}${a.fracao ? ` <b>fração ${a.fracao}/${a.fracoes}</b>` : ''}
           <div class="sub">${esc(a.subtipo)}${a.encaixe_motivo ? ` — ${esc(a.encaixe_motivo)}` : ''}</div>
           ${(a.alertas_estoque ?? []).map((x) => `<div class="sub" style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}</td>
       <td>${esc(a.profissional ?? '')}<div class="sub">${esc(a.sala)}${a.poltrona ? ` · ${esc(a.poltrona)}` : ''}${a.equipamento ? ` · ${esc(a.equipamento)}` : ''}</div></td>
@@ -563,6 +563,92 @@ const loadCC = run(async () => {
   }));
 });
 $('#ccDate').onchange = loadCC; $('#ccRefresh').onclick = loadCC;
+
+// ------------------------------------------------------------------ radioterapia
+const dataBR = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: state.tz, weekday: 'short', day: '2-digit', month: '2-digit' });
+const loadRT = run(async () => {
+  const { planos } = await api('GET', `/radiotherapy/courses?situacao=${$('#rtSituacao').value}`);
+  const front = isFront();
+  $('#rtList').innerHTML = table([
+    ['Paciente', (c) => `${esc(c.paciente.nome)}<div class="sub">${esc(c.paciente.prontuario)}</div>`],
+    ['Plano', (c) => `<b>${esc(c.cid)}</b> · ${esc(c.regiao)}<div class="sub">${esc(c.tecnica ?? '')} ${c.dose_total_gy} Gy em ${c.fracoes} × ${String(c.dose_por_fracao_gy).replace('.', ',')} Gy</div>
+                      <div class="sub">${esc(c.profissional ?? '')}</div>`],
+    ['Progresso', (c) => `<div class="bar"><i style="width:${Math.round((c.realizadas / c.fracoes) * 100)}%"></i></div>
+                          <div class="sub">${c.realizadas}/${c.fracoes} realizadas · ${c.agendadas} agendadas${c.a_repor ? ` · <b style="color:var(--warn)">${c.a_repor} a repor</b>` : ''}</div>`],
+    ['Próxima sessão', (c) => (c.proxima_sessao ? `${dataBR(c.proxima_sessao)} ${hhmm(c.proxima_sessao)}` : '—')],
+    ['Situação', (c) => `${badge(c.situacao)}${c.motivo_suspensao ? `<div class="sub">${esc(c.motivo_suspensao)}</div>` : ''}`],
+    ['', (c) => `<div class="actions"><button class="sm" data-rt-ver="${c.id}">Cronograma</button>${front && c.a_repor ? `<button class="sm" data-rt-repor="${c.id}">Repor frações</button>` : ''}${
+      front && c.situacao === 'ativo' ? `<button class="sm" data-rt-susp="${c.id}">Suspender</button>` : ''}</div>`],
+  ], planos);
+  document.querySelectorAll('[data-rt-ver]').forEach((b) => b.onclick = run(async () => cronograma(await api('GET', `/radiotherapy/courses/${b.dataset.rtVer}`))));
+  document.querySelectorAll('[data-rt-repor]').forEach((b) => b.onclick = run(async () => {
+    const r = await api('POST', `/radiotherapy/courses/${b.dataset.rtRepor}/replace-missing`);
+    toast(`${r.repostas} fração(ões) reposta(s) no fim do plano`); loadRT(); cronograma(r);
+  }));
+  document.querySelectorAll('[data-rt-susp]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask('Suspender plano de radioterapia', '<p class="muted">Cancela as frações futuras (estorna estoque e financeiro). Para retomar, crie um novo plano.</p>',
+                        [{ name: 'motivo', label: 'Motivo (toxicidade, internação, decisão médica…)', required: true }]);
+    if (!r?.motivo) return;
+    const out = await api('PATCH', `/radiotherapy/courses/${b.dataset.rtSusp}/suspend`, r);
+    toast(`Plano suspenso: ${out.fracoes_canceladas} fração(ões) cancelada(s)`); loadRT();
+  }));
+});
+$('#rtSituacao').onchange = loadRT; $('#rtRefresh').onclick = loadRT;
+
+/** Cronograma do plano (modal), com versão para imprimir e entregar ao paciente. */
+function cronograma(c) {
+  const linhas = c.sessoes.map((s) => `<tr><td>${s.fracao ?? '—'}</td><td>${dataBR(s.start_at)}</td><td>${hhmm(s.start_at)}</td><td>${badge(s.status)}</td></tr>`).join('');
+  const cab = `<p><b>${esc(c.paciente.nome)}</b> · ${esc(c.paciente.prontuario)}<br>${esc(c.procedimento.nome)} · CID ${esc(c.cid)} · ${esc(c.regiao)}<br>
+    ${c.dose_total_gy} Gy em ${c.fracoes} frações de ${String(c.dose_por_fracao_gy).replace('.', ',')} Gy · ${esc(c.local.sala)}${c.local.equipamento ? ' · ' + esc(c.local.equipamento) : ''}</p>`;
+  const desl = (c.dias_deslocados ?? []).length ? `<div class="notice warn">Dias úteis sem sessão: ${c.dias_deslocados.map((d) => `${esc(d.data.split('-').reverse().join('/'))} (${esc(d.motivo)})`).join(', ')}</div>` : '';
+  $('#modalBody').innerHTML = `<h2>Cronograma de radioterapia</h2>${cab}${desl}
+    <table><thead><tr><th>Fração</th><th>Dia</th><th>Horário</th><th>Status</th></tr></thead><tbody>${linhas}</tbody></table>
+    <button type="button" id="rtPrint">Imprimir para o paciente</button>`;
+  $('#modalOk').hidden = true;
+  $('#rtPrint').onclick = () => {
+    const w = window.open('', '_blank');
+    if (!w) return toast('Libere as janelas pop-up para imprimir', true);
+    const ativas = c.sessoes.filter((s) => ['agendado', 'confirmado'].includes(s.status));
+    w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Cronograma de radioterapia</title>
+      <style>body{font:14px system-ui,sans-serif;margin:2rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:.35rem .6rem;text-align:left}</style></head>
+      <body><h1>${esc(state.me.tenant)}</h1><h2>Cronograma de radioterapia</h2>${cab}
+      <table><thead><tr><th>Fração</th><th>Dia</th><th>Horário</th></tr></thead><tbody>${ativas.map((s) => `<tr><td>${s.fracao}</td><td>${dataBR(s.start_at)}</td><td>${hhmm(s.start_at)}</td></tr>`).join('')}</tbody></table>
+      <p>Chegue 15 minutos antes. Em caso de falta, avise o hospital: a sessão é reposta no fim do tratamento.</p></body></html>`);
+    w.document.close(); w.print();
+  };
+  $('#modal').showModal();
+}
+
+$('#rtNovo').onclick = run(async () => {
+  const procs = state.catalog.procedimentos.filter((p) => p.modalidade === 'radioterapia');
+  if (!procs.length) return toast('Nenhum procedimento de radioterapia cadastrado', true);
+  const medicos = state.catalog.profissionais.filter((p) => p.categoria === 'medico');
+  const r = await ask('Novo plano de radioterapia', '<p class="muted">As frações são marcadas em dias úteis, no horário preferido ou no livre mais próximo.</p>', [
+    { name: 'paciente', label: 'Paciente: CPF ou prontuário', required: true },
+    { name: 'procedimento', label: 'Procedimento', options: procs.map((p) => [p.codigo, `${p.nome} (${p.codigo})`]) },
+    { name: 'profissional_id', label: 'Radio-oncologista responsável', options: [['', '—'], ...medicos.map((p) => [p.id, p.nome])] },
+    { name: 'cid', label: 'CID-10 (ex.: C50.9)', required: true },
+    { name: 'regiao', label: 'Região / volume alvo', required: true },
+    { name: 'tecnica', label: 'Técnica', options: [['IMRT', 'IMRT'], ['VMAT', 'VMAT'], ['3D', '3D conformacional'], ['SBRT', 'SBRT / radiocirurgia'], ['', 'Outra']] },
+    { name: 'dose_total_gy', label: 'Dose total (Gy)', type: 'number', required: true },
+    { name: 'fracoes', label: 'Número de frações', type: 'number', required: true },
+    { name: 'data_inicio', label: 'Início', type: 'date', required: true, value: addDays(today(), 1) },
+    { name: 'horario', label: 'Horário preferido', type: 'time', required: true, value: '08:00' },
+    { name: 'guia', label: 'Nº da guia (se houver)' }, { name: 'senha', label: 'Senha de autorização (se houver)' },
+    { name: 'aceita_particular', label: 'Sem cobertura do convênio', options: [['nao', 'Não agendar'], ['sim', 'Agendar como particular']] },
+  ]);
+  if (!r) return;
+  const doc = r.paciente.replace(/\D/g, '');
+  const body = {
+    paciente: doc.length === 11 ? { cpf: doc } : { prontuario: r.paciente }, procedimento: r.procedimento,
+    profissional_id: r.profissional_id || undefined, cid: r.cid, regiao: r.regiao, tecnica: r.tecnica || undefined,
+    dose_total_gy: Number(String(r.dose_total_gy).replace(',', '.')), fracoes: Number(r.fracoes), data_inicio: r.data_inicio, horario: r.horario,
+    guia: r.guia ? { numero: r.guia, senha: r.senha || undefined } : undefined, aceita_particular: r.aceita_particular === 'sim',
+  };
+  const c = await api('POST', '/radiotherapy/courses', body, { 'idempotency-key': crypto.randomUUID() });
+  toast(`Plano criado: ${c.sessoes.length} fração(ões) agendada(s)`);
+  $('#rtSituacao').value = 'ativo'; loadRT(); cronograma(c);
+});
 
 // ------------------------------------------------------------------ gestão de leitos
 const TIPO_LEITO = { enfermaria: 'Enfermaria', apartamento: 'Apartamento', uti: 'UTI' };

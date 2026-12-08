@@ -31,6 +31,7 @@ INSERT INTO specialties (id, tenant_id, code, name) VALUES
  ('20000000-0000-4000-8000-000000000004', :A, 'CIR_ONC',  'Cirurgia Oncológica'),
  ('20000000-0000-4000-8000-000000000005', :A, 'RADIO',    'Radiologia e Medicina Nuclear'),
  ('20000000-0000-4000-8000-000000000006', :A, 'MULTI',    'Equipe Multiprofissional'),
+ ('20000000-0000-4000-8000-000000000007', :A, 'RADIOTER', 'Radioterapia'),
  ('20000000-0000-4000-8000-000000000101', :B, 'ONC_CLIN', 'Oncologia Clínica');
 
 -- ---------------------------------------------------------------- profissionais
@@ -43,6 +44,7 @@ INSERT INTO professionals (id, tenant_id, name, kind, council, specialty_id) VAL
  ('30000000-0000-4000-8000-000000000006', :A, 'Enf. Fernanda Reis',  'enfermeiro',   'COREN-SP 2001', '20000000-0000-4000-8000-000000000006'),
  ('30000000-0000-4000-8000-000000000007', :A, 'Farm. Gustavo Nunes', 'farmaceutico', 'CRF-SP 3001',   '20000000-0000-4000-8000-000000000006'),
  ('30000000-0000-4000-8000-000000000008', :A, 'Nutri. Helena Dias',  'nutricionista','CRN-3 4001',    '20000000-0000-4000-8000-000000000006'),
+ ('30000000-0000-4000-8000-000000000009', :A, 'Dra. Júlia Torres',   'medico',       'CRM-SP 100009', '20000000-0000-4000-8000-000000000007'),
  ('30000000-0000-4000-8000-000000000101', :B, 'Dr. Igor Martins',    'medico',       'CRM-RJ 500001', '20000000-0000-4000-8000-000000000101');
 
 -- ---------------------------------------------------------------- salas, equipamentos, poltronas, leitos
@@ -56,6 +58,7 @@ INSERT INTO rooms (id, tenant_id, name, kind, floor) VALUES
  ('40000000-0000-4000-8000-000000000013', :A, 'Sala Ultrassonografia',  'sala_exame',     'Térreo'),
  ('40000000-0000-4000-8000-000000000014', :A, 'Sala Mamografia',        'sala_exame',     'Térreo'),
  ('40000000-0000-4000-8000-000000000015', :A, 'Coleta Laboratório',     'laboratorio',    'Térreo'),
+ ('40000000-0000-4000-8000-000000000016', :A, 'Bunker Radioterapia',    'sala_exame',     'Subsolo'),
  ('40000000-0000-4000-8000-000000000020', :A, 'Sala Cirúrgica 1',       'sala_cirurgica', '4º'),
  ('40000000-0000-4000-8000-000000000021', :A, 'RPA',                    'rpa',            '4º'),
  ('40000000-0000-4000-8000-000000000030', :A, 'Central de Infusão',     'infusao',        '3º'),
@@ -67,7 +70,8 @@ INSERT INTO equipments (id, tenant_id, room_id, name, modality) VALUES
  ('41000000-0000-4000-8000-000000000003', :A, '40000000-0000-4000-8000-000000000012', 'Ressonância 1.5T',      'ressonancia'),
  ('41000000-0000-4000-8000-000000000004', :A, '40000000-0000-4000-8000-000000000013', 'Ultrassom Logiq E10',   'ultrassom'),
  ('41000000-0000-4000-8000-000000000005', :A, '40000000-0000-4000-8000-000000000014', 'Mamógrafo digital 3D',  'mamografia'),
- ('41000000-0000-4000-8000-000000000006', :A, '40000000-0000-4000-8000-000000000015', 'Box de coleta',         'laboratorio');
+ ('41000000-0000-4000-8000-000000000006', :A, '40000000-0000-4000-8000-000000000015', 'Box de coleta',         'laboratorio'),
+ ('41000000-0000-4000-8000-000000000007', :A, '40000000-0000-4000-8000-000000000016', 'Acelerador linear',     'radioterapia');
 
 INSERT INTO chairs (id, tenant_id, room_id, code, kind)
 SELECT ('42000000-0000-4000-8000-0000000000' || lpad(g::text, 2, '0'))::uuid, :A,
@@ -162,6 +166,7 @@ INSERT INTO procedures (id, tenant_id, code, name, appointment_type, default_sub
  ('70000000-0000-4000-8000-000000000014', :A, '40808041-MAMO', 'Mamografia digital bilateral',         'exame', 'exame', 'mamografia',  '20000000-0000-4000-8000-000000000005', 20, 0,  'sala_exame', '60000000-0000-4000-8000-000000000005', true, false, 0, NULL, 0, 300),
  ('70000000-0000-4000-8000-000000000015', :A, '40809030-BIO',  'Biópsia de mama por agulha grossa guiada por US', 'exame', 'exame', 'ultrassom', '20000000-0000-4000-8000-000000000003', 45, 15, 'sala_exame', '60000000-0000-4000-8000-000000000009', false, false, 0, NULL, 0, 1900),
  ('70000000-0000-4000-8000-000000000016', :A, '40304361-LAB',  'Hemograma + bioquímica pré-quimio',    'exame', 'exame', 'laboratorio', '20000000-0000-4000-8000-000000000005', 10, 0,  'laboratorio','60000000-0000-4000-8000-000000000006', true, false, 0, NULL, 0, 180),
+ ('70000000-0000-4000-8000-000000000017', :A, '41501012-IMRT', 'Radioterapia IMRT - fração',           'exame', 'exame', 'radioterapia','20000000-0000-4000-8000-000000000007', 15, 5,  'sala_exame', NULL, false, false, 0, NULL, 0, 950),
  ('70000000-0000-4000-8000-000000000020', :A, '30602238-MAST', 'Mastectomia radical modificada',       'cirurgia', 'cirurgia', NULL, '20000000-0000-4000-8000-000000000004', 180, 30, 'sala_cirurgica', '60000000-0000-4000-8000-000000000008', false, false, 90,  'enfermaria', 2, 28000),
  ('70000000-0000-4000-8000-000000000021', :A, '31003079-COLEC','Colectomia oncológica videolaparoscópica','cirurgia', 'cirurgia', NULL, '20000000-0000-4000-8000-000000000004', 240, 30, 'sala_cirurgica', '60000000-0000-4000-8000-000000000008', false, false, 120, 'uti', 1, 42000),
  ('70000000-0000-4000-8000-000000000030', :A, '20104219-QT',   'Sessão de quimioterapia endovenosa',   'medicacao', 'infusao', NULL, '20000000-0000-4000-8000-000000000001', 30, 15, 'infusao', '60000000-0000-4000-8000-000000000007', true, true, 0, NULL, 0, 900),
@@ -205,7 +210,7 @@ INSERT INTO protocol_items (tenant_id, protocol_id, inventory_item_id, quantity,
 -- Unimed Nacional: tudo coberto; imagem avançada, infusão e cirurgia exigem guia
 INSERT INTO coverage_rules (tenant_id, insurer_id, plan_id, procedure_id, covered, requires_authorization, auth_lead_days, copay_amount, negotiated_price)
 SELECT :A, '50000000-0000-4000-8000-000000000002', '51000000-0000-4000-8000-000000000001', p.id, true,
-       p.code IN ('41001060-PET','41101227-RM','40809030-BIO','30602238-MAST','31003079-COLEC','20104219-QT','20104227-IMU'),
+       p.code IN ('41001060-PET','41101227-RM','40809030-BIO','30602238-MAST','31003079-COLEC','20104219-QT','20104227-IMU','41501012-IMRT'),
        CASE WHEN p.appointment_type = 'cirurgia' THEN 5 WHEN p.code = '41001060-PET' THEN 3 ELSE 1 END,
        CASE WHEN p.appointment_type = 'consulta' THEN 30 ELSE 0 END,
        round(p.price_particular * 0.7, 2)
@@ -249,6 +254,8 @@ FROM (VALUES
    ARRAY['70000000-0000-4000-8000-000000000014']::uuid[], '08:00', '17:00', 20, true, ARRAY[1,2,3,4,5]),
  ('Coleta Laboratório',            'exame', NULL, NULL, '40000000-0000-4000-8000-000000000015', '41000000-0000-4000-8000-000000000006',
    ARRAY['70000000-0000-4000-8000-000000000016']::uuid[], '06:30', '10:00', 10, true, ARRAY[1,2,3,4,5,6]),
+ ('Radioterapia - Acelerador linear', 'exame', NULL, NULL, '40000000-0000-4000-8000-000000000016', '41000000-0000-4000-8000-000000000007',
+   ARRAY['70000000-0000-4000-8000-000000000017']::uuid[], '07:00', '19:00', 20, false, ARRAY[1,2,3,4,5]),
  ('Centro Cirúrgico - Dr. Diego',  'cirurgia', '30000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000004', '40000000-0000-4000-8000-000000000020', NULL,
    NULL, '07:00', '19:00', 60, false, ARRAY[1,2,3,4,5]),
  ('Central de Infusão',            'medicacao', NULL, NULL, '40000000-0000-4000-8000-000000000030', NULL,
