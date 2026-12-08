@@ -100,7 +100,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Laboratório: pedido, coleta, resultados, valor crítico com leitura de volta, liberação por outra pessoa, ligação com a prescrição de QT (migration 030) → [[ADR-030 Laboratório, valor crítico e liberação laboratorial da quimioterapia]]
 - [x] Migration 030 aplicada no Supabase (08/12/2026), antes do merge do PR do Laboratório
 - [x] CCIH: antimicrobiano com revisão no 3º dia, IRAS com germe multirresistente, precauções de isolamento na central de infusão (migration 031) → [[ADR-031 CCIH, antimicrobiano com revisão no 3º dia e precauções]]
-- [ ] Aplicar a migration 031 no Supabase antes do merge do PR da CCIH
+- [x] Migration 031 aplicada no Supabase (08/12/2026), antes do merge do PR da CCIH
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
