@@ -90,7 +90,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Anatomia patológica: coleta ao laudo, comunicação ao médico e prazos de 30 e 60 dias (migration 025) → [[ADR-025 Anatomia patológica e prazos legais do paciente oncológico]]
 - [x] Migration 025 aplicada no Supabase (08/12/2026), antes do merge do PR da Anatomia patológica
 - [x] Agência transfusional: tipagem, compatibilidade ABO/Rh, prova cruzada, conferência da bolsa e reação na hemovigilância (migration 026) → [[ADR-026 Agência transfusional e hemovigilância]]
-- [ ] Aplicar a migration 026 no Supabase antes do merge do PR da Agência transfusional
+- [x] Migration 026 aplicada no Supabase (08/12/2026), antes do merge do PR da Agência transfusional
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
