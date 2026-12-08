@@ -130,3 +130,10 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-fechada { background: var(--ok-bg); color: var(--ok); }
 .b-registrado, .b-quitado { background: var(--ok-bg); color: var(--ok); }
 .b-estornado { background: var(--err-bg); color: var(--err); }
+
+/* fluxo de caixa */
+.fx-grafico { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; margin-bottom: 1rem; position: relative; }
+.fx-grafico svg { display: block; }
+.fx-grafico .fx-tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: .8rem; padding: .35rem .55rem; border-radius: 6px; white-space: nowrap; }
+.fx-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+.fx-neg { color: var(--err); font-weight: 600; }

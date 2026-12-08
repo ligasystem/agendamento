@@ -45,6 +45,7 @@ import {
   atualizarConvenio, coberturaConvenio, coberturaQuerySchema, coberturaSchema, convenioSchema, convenioUpdateSchema, criarConvenio,
   criarPlano as criarPlanoConvenio, listarConvenios, planoSchema as planoConvenioSchema, renomearPlano, salvarCobertura,
 } from '../services/convenios.js';
+import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -727,6 +728,12 @@ api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = coberturaSchema.parse(req.body);
   res.json(await tx(req, (db) => salvarCobertura(db, req.ctx, id, b)));
+}));
+
+// Fluxo de caixa (financeiro): realizado, previsto e atrasado no período
+api.get('/cash-flow', allow('faturamento'), h(async (req, res) => {
+  const q = fluxoSchema.parse(req.query);
+  res.json(await tx(req, (db) => fluxoDeCaixa(db, req.ctx, q)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

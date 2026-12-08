@@ -144,6 +144,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Retorno de convênio:** o faturamento registra o demonstrativo de pagamento da operadora (número, data e crédito)
   com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
   glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.
+- **Fluxo de caixa:** entradas e saídas realizadas (crédito de convênio, particular pago, contas pagas) e previstas
+  (contas em aberto pelo vencimento, convênio pelo prazo médio que ele leva para pagar), saldo acumulado dia a dia a partir
+  de um saldo inicial informado e o que está atrasado à parte. Só leitura, sem migration. Ver ADR-020.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
