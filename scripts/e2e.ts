@@ -1157,6 +1157,72 @@ async function main() {
   const audPa = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${paM.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da passagem', audPa.join() === 'chegada,triagem,atendimento,antibiotico,observacao,retriagem,desfecho', audPa);
 
+  section('11w. Prescrição de quimioterapia: SC, AUC, teto, cumulativa e dupla checagem da farmácia');
+  const qtSlot = async (protocolo: string, tel: string, de: string, ate: string, idem: string) => {
+    const r = (await avail('bot', { tipo: 'medicacao', protocolo, telefone: tel, data_inicio: de, data_fim: ate, limite: 3 })).body?.resultados?.[0];
+    return call('bot', 'POST', '/api/v1/appointments', { slot_token: r?.slots?.[0]?.slot_token, paciente: { telefone: tel }, ciclo: 1 }, { 'idempotency-key': idem });
+  };
+  const acA = await qtSlot('AC', MARIA, weekday(12), weekday(16), 'maria-ac-1');
+  const acB = await qtSlot('AC', MARIA, weekday(26), weekday(30), 'maria-ac-2');
+  const qtPc = await qtSlot('PACLI_SEM', MARIA, weekday(19), weekday(23), 'maria-pacli-1');
+  check('infusões agendadas para prescrever', acA.status === 201 && acB.status === 201 && qtPc.status === 201, [acA.body?.erro, acB.body?.erro, qtPc.body?.erro]);
+  const prots = (await call('recepcao', 'GET', '/api/v1/chemo/protocols')).body?.protocolos ?? [];
+  const pAC = prots.find((p: any) => p.codigo === 'AC'), pPac = prots.find((p: any) => p.codigo === 'PACLI_SEM');
+  const doxo = pAC?.drogas?.find((d: any) => d.droga === 'Doxorrubicina'), ciclo = pAC?.drogas?.find((d: any) => d.droga === 'Ciclofosfamida');
+  const pacli = pPac?.drogas?.find((d: any) => d.droga === 'Paclitaxel');
+  check('protocolos com drogas e limites (doxorrubicina 450 mg/m²)', doxo?.limite_cumulativo_mg_m2 === 450 && pacli?.dose === 80, pAC);
+  check('recepção não cadastra droga de protocolo → 403', (await call('recepcao', 'POST', `/api/v1/chemo/protocols/${pPac?.id}/drugs`, { droga: 'Carboplatina', dose: 2, unidade: 'AUC' })).status === 403);
+  const carbo = await call('farmacia', 'POST', `/api/v1/chemo/protocols/${pPac?.id}/drugs`, { posicao: 2, droga: 'Carboplatina', dose: 2, unidade: 'AUC', infusao: 'SG 5% 250 mL em 30 min' });
+  check('farmácia inclui carboplatina AUC 2 no protocolo', carbo.status === 201 && carbo.body.unidade === 'AUC', carbo.body);
+  const presAC = { atendimento: acA.body?.protocolo, profissional_id: DRA_ANA, peso: 70, altura: 170, sexo: 'F', idade: 52 };
+  check('prescritor que não é médico ativo → 422', (await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', { ...presAC, profissional_id: '30000000-0000-4000-8000-0000000000ff' })).body?.erro?.codigo === 'PRESCRITOR_INVALIDO');
+  check('atendimento que não é infusão → 422', (await call('recepcao', 'POST', '/api/v1/chemo/calculate', { ...presAC, atendimento: cA.body?.protocolo })).body?.erro?.codigo === 'ATENDIMENTO_SEM_PROTOCOLO');
+  const q1 = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presAC);
+  const q1d = q1.body?.itens?.find((i: any) => i.droga === 'Doxorrubicina'), q1c = q1.body?.itens?.find((i: any) => i.droga === 'Ciclofosfamida');
+  check('AC: SC de Mosteller 1,82 m²; doxorrubicina 109,2 mg; ciclofosfamida 1092 mg; cumulativa 60 mg/m²', q1.status === 201 && /^PQ-\d{4}-\d{6}$/.test(q1.body.codigo)
+        && q1.body.sc === 1.82 && q1d?.final === 109.2 && q1c?.final === 1092 && q1d?.cumulativa_mg_m2 === 60 && q1.body.situacao === 'prescrita', q1.body);
+  check('segunda prescrição no mesmo atendimento → 409', (await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presAC)).status === 409);
+  check('validação farmacêutica direta com prescrição pendente → 422', (await call('farmacia', 'PATCH', `/api/v1/appointments/${acA.body?.id}/pharma-validation`, { status: 'validado' })).body?.erro?.codigo === 'PRESCRICAO_PENDENTE');
+  check('recepção não valida prescrição → 403', (await call('recepcao', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/validate`, {})).status === 403);
+  const v1 = await call('farmacia', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/validate`, {});
+  const ag1 = await call('recepcao', 'GET', `/api/v1/appointments/${acA.body?.id}`);
+  check('farmácia valida: prescrição validada e validação farmacêutica do agendamento feita', v1.body?.situacao === 'validada' && ag1.body?.validacao_farmaceutica === 'validado', [v1.body, ag1.body?.validacao_farmaceutica]);
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${doxo?.id}`, { limite_cumulativo_mg_m2: 100 });
+  const presB = { ...presAC, atendimento: acB.body?.protocolo, peso: 62, reducoes: { [ciclo?.id]: 25 } };
+  const q2x = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presB);
+  check('dose cumulativa acima do limite sem ciência do médico → 422', q2x.body?.erro?.codigo === 'DOSE_CUMULATIVA_EXCEDIDA', q2x.body);
+  const q2 = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', { ...presB, ciencia_cumulativa: 'Ciente; ecocardiograma com FEVE 62% em 01/12' });
+  const q2c = q2.body?.itens?.find((i: any) => i.droga === 'Ciclofosfamida');
+  check('com ciência: alertas de cumulativa, peso (>10%) e redução de 25% aplicada', q2.status === 201 && q2.body.alertas.some((a: string) => /cumulativa/.test(a))
+        && q2.body.alertas.some((a: string) => /Peso variou/.test(a)) && q2c?.reducao_pct === 25 && q2c.final === Math.round(q2c.calculada * 0.75 * 10) / 10
+        && !!q2.body.ciencia_cumulativa, q2.body);
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${doxo?.id}`, { limite_cumulativo_mg_m2: 450 });
+  const presP = { atendimento: qtPc.body?.protocolo, profissional_id: DRA_ANA, peso: 60, altura: 160, sexo: 'F', idade: 60 };
+  check('AUC sem creatinina → 422', (await call('farmacia', 'POST', '/api/v1/chemo/calculate', presP)).body?.erro?.codigo === 'CREATININA_OBRIGATORIA');
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${pacli?.id}`, { dose_maxima_mg: 100 });
+  const q3 = await call('farmacia', 'POST', '/api/v1/chemo/prescriptions', { ...presP, creatinina: 1.0 });
+  const q3c = q3.body?.itens?.find((i: any) => i.droga === 'Carboplatina'), q3p = q3.body?.itens?.find((i: any) => i.droga === 'Paclitaxel');
+  check('Calvert com Cockcroft-Gault (ClCr 56,7): carboplatina 163,4 mg; paclitaxel limitado a 100 mg', q3.body?.clcr === 56.7 && q3c?.final === 163.4
+        && q3p?.calculada === 130.4 && q3p.final === 100 && q3p.limitada, q3.body);
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${pacli?.id}`, { dose_maxima_mg: null });
+  check('quem registrou não valida (dupla checagem) → 422', (await call('farmacia', 'POST', `/api/v1/chemo/prescriptions/${q3.body?.id}/validate`, {})).body?.erro?.codigo === 'MESMO_RESPONSAVEL');
+  const qtDv = await call('admin', 'POST', `/api/v1/chemo/prescriptions/${q3.body?.id}/return`, { motivo: 'Confirmar creatinina do dia' });
+  const ag3 = await call('recepcao', 'GET', `/api/v1/appointments/${qtPc.body?.id}`);
+  check('devolvida: validação farmacêutica do agendamento reprovada', qtDv.body?.situacao === 'devolvida' && ag3.body?.validacao_farmaceutica === 'reprovado', [qtDv.body?.devolucao, ag3.body?.validacao_farmaceutica]);
+  const q3b = await call('farmacia', 'POST', '/api/v1/chemo/prescriptions', { ...presP, creatinina: 0.8 });
+  check('depois da devolução, nova prescrição no mesmo atendimento', q3b.status === 201 && q3b.body.clcr === 70.8, q3b.body);
+  const big = await call('recepcao', 'POST', '/api/v1/chemo/calculate', { ...presP, creatinina: 1.0, peso: 120, altura: 190, limitar_sc: true });
+  check('SC limitada a 2,00 m² (real 2,52) com alerta', big.body?.sc === 2 && big.body.sc_real === 2.52 && big.body.alertas.some((a: string) => /limitada a 2,00/.test(a)), big.body);
+  const qtSus = await call('recepcao', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/suspend`, { motivo: 'Neutropenia: adiar o ciclo' });
+  const ag1b = await call('recepcao', 'GET', `/api/v1/appointments/${acA.body?.id}`);
+  check('suspensa: agendamento volta a aguardar a farmácia', qtSus.body?.situacao === 'suspensa' && ag1b.body?.validacao_farmaceutica === 'pendente', [qtSus.body?.suspensao, ag1b.body?.validacao_farmaceutica]);
+  check('suspender de novo → 422', (await call('recepcao', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/suspend`, { motivo: 'Teste de recusa' })).body?.erro?.codigo === 'PRESCRICAO_NAO_ATIVA');
+  const pQt = (await call('farmacia', 'GET', '/api/v1/chemo?dias=30')).body;
+  check('painel: aguardando validação (com alerta) e infusão sem prescrição', pQt?.resumo?.aguardando_validacao === 2 && pQt.resumo.com_alerta >= 1
+        && pQt.sem_prescricao.some((a: any) => a.id === acA.body?.id) && pQt.resumo.devolvidas_30_dias === 1, pQt?.resumo);
+  const audQ = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${q1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da prescrição', audQ.join() === 'prescricao,validacao,suspensao', audQ);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

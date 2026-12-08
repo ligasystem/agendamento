@@ -65,6 +65,7 @@
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
+        <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -455,6 +456,22 @@
       </section>
 
       <!-- GESTÃO DE LAUDOS -->
+      <section id="tab-quimio" class="tab" hidden>
+        <div class="toolbar">
+          <button id="qtRefresh">Atualizar</button>
+          <select id="qtDias"><option value="7">Infusões dos próximos 7 dias</option><option value="14">14 dias</option><option value="30">30 dias</option></select>
+          <button id="qtProtocolos">Protocolos e doses</button>
+          <button id="qtNova" class="primary">Nova prescrição</button>
+        </div>
+        <p class="muted small">Dose calculada pela superfície corporal (Mosteller), pelo peso ou por AUC (Calvert com clearance de Cockcroft-Gault), com redução por droga, dose máxima por aplicação e dose cumulativa. Quem registra não valida: a farmácia confere e valida, e isso libera a validação farmacêutica da infusão.</p>
+        <div id="qtResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Infusões sem prescrição</h3>
+        <div id="qtSem"></div>
+        <h3 class="mn-h">Prescrições</h3>
+        <div id="qtLista"></div>
+        <div id="qtDet" class="sp-det" hidden></div>
+      </section>
+
       <section id="tab-pa" class="tab" hidden>
         <div class="toolbar">
           <button id="psRefresh">Atualizar</button>

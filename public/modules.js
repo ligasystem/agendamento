@@ -19,7 +19,7 @@ export const MODULOS = [
       { nome: 'Check-up', desc: 'Pacotes de exames e consultas em um só fluxo.', status: 'em_breve' },
       { nome: 'Consultório Médico', desc: 'Agenda de consultas por profissional e especialidade.', status: 'integrado', ir: { tab: 'agenda', agType: 'consulta' } },
       { nome: 'Home Care', desc: 'Atendimento domiciliar: visitas, equipe e insumos.', status: 'em_breve' },
-      { nome: 'Prescrição Eletrônica', desc: 'Prescrição com checagem de alergias, interações e doses.', status: 'em_breve' },
+      { nome: 'Prescrição Eletrônica', desc: 'Prescrição de quimioterapia: dose por superfície corporal, peso ou AUC, dose máxima e cumulativa, dupla checagem da farmácia.', status: 'integrado', ir: { tab: 'quimio' } },
       { nome: 'Pronto-Atendimento', desc: 'Urgência oncológica: chegada, classificação de risco, neutropenia febril e sepse com antibiótico em 60 min, desfecho.', status: 'integrado', ir: { tab: 'pa' } },
       { nome: 'Prontuário Eletrônico (PEP)', desc: 'Histórico clínico único do paciente.', status: 'em_breve' },
       { nome: 'UTI / Terapia Intensiva', desc: 'Mapa dos leitos de UTI: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos', bedKind: 'uti' } },

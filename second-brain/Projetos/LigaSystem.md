@@ -93,6 +93,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 026 aplicada no Supabase (08/12/2026), antes do merge do PR da Agência transfusional
 - [x] Pronto-atendimento: classificação de risco, neutropenia febril e sepse com antibiótico em 60 min, desfecho (migration 027) → [[ADR-027 Pronto-atendimento oncológico e classificação de risco]]
 - [x] Migration 027 aplicada no Supabase (08/12/2026), antes do merge do PR do Pronto-atendimento
+- [x] Prescrição de quimioterapia: dose por SC/peso/AUC, teto e cumulativa, dupla checagem da farmácia (migration 028) → [[ADR-028 Prescrição de quimioterapia e dupla checagem]]
+- [ ] Aplicar a migration 028 no Supabase antes do merge do PR da Prescrição de QT
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
@@ -100,6 +102,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente
 - [ ] Em produção, cadastrar os planos de preventiva dos equipamentos reais (aba Manutenção, perfil admin)
 - [ ] Em produção, marcar os feriados de 2026 e 2027 na aba Bloqueios (e os municipais com "Novo bloqueio")
+- [ ] Em produção, cadastrar as drogas e doses dos protocolos reais (aba Prescrição de QT → Protocolos e doses)
 - [x] Conector ligado no LigaZap (dez/2026): a grade dos profissionais vem daqui (`GET /ligazap/grade`, operação `listarGrade`) → [[Ligar o LigaZap]]
 - [x] Painel: aba Pacientes (busca, cadastro, edição) e seleção de paciente no agendamento; login sem chaves de demonstração; encaixe no fuso do hospital
 - [x] Desativar os tenants de demonstração `esperanca`/`oncovida` (e seus webhooks) no Supabase

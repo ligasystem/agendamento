@@ -193,3 +193,10 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-aguardando_triagem, .b-aguardando_atendimento { background: var(--warn-bg); color: var(--warn); }
 .b-em_atendimento, .b-em_observacao { background: var(--info-bg); color: var(--info); }
 .b-finalizado { background: var(--ok-bg); color: var(--ok); } .b-evadido { background: var(--err-bg); color: var(--err); }
+
+/* Prescrição de quimioterapia */
+.b-prescrita { background: var(--warn-bg); color: var(--warn); } .b-validada { background: var(--ok-bg); color: var(--ok); }
+.b-devolvida, .b-suspensa { background: var(--err-bg); color: var(--err); }
+.qt-alertas { margin: .4rem 0; padding: .4rem .7rem; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; }
+.qt-alertas li { margin: .15rem 0; }
+.qt-dose { font-weight: 600; font-size: 15px; }
