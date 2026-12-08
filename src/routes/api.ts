@@ -41,6 +41,10 @@ import {
 import {
   estornarRetorno, estornoSchema, listaRetornosSchema, listarRecebiveis, listarRetornos, obterRetorno, recebiveisSchema, registrarRetorno, retornoSchema,
 } from '../services/retornoConvenio.js';
+import {
+  atualizarConvenio, coberturaConvenio, coberturaQuerySchema, coberturaSchema, convenioSchema, convenioUpdateSchema, criarConvenio,
+  criarPlano as criarPlanoConvenio, listarConvenios, planoSchema as planoConvenioSchema, renomearPlano, salvarCobertura,
+} from '../services/convenios.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -688,6 +692,41 @@ api.post('/insurer-payments/:id/reverse', allow('admin'), h(async (req, res) => 
   const id = uuidParam(req);
   const b = estornoSchema.parse(req.body);
   res.json(await tx(req, (db) => estornarRetorno(db, req.ctx, id, b)));
+}));
+
+// Cadastro de convênios (faturamento/admin): convênios e SUS, planos e tabela de cobertura por procedimento
+api.get('/insurers', allow('faturamento'), h(async (req, res) => {
+  res.json(await tx(req, (db) => listarConvenios(db)));
+}));
+api.post('/insurers', allow('faturamento'), h(async (req, res) => {
+  const b = convenioSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarConvenio(db, req.ctx, b)));
+}));
+api.patch('/insurers/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = convenioUpdateSchema.parse(req.body);
+  res.json(await tx(req, (db) => atualizarConvenio(db, req.ctx, id, b)));
+}));
+api.post('/insurers/:id/plans', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = planoConvenioSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarPlanoConvenio(db, req.ctx, id, b)));
+}));
+api.patch('/insurers/:id/plans/:planId', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const planId = z.string().uuid().parse(req.params.planId);
+  const b = planoConvenioSchema.parse(req.body);
+  res.json(await tx(req, (db) => renomearPlano(db, req.ctx, id, planId, b)));
+}));
+api.get('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const q = coberturaQuerySchema.parse(req.query);
+  res.json(await tx(req, (db) => coberturaConvenio(db, id, q)));
+}));
+api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = coberturaSchema.parse(req.body);
+  res.json(await tx(req, (db) => salvarCobertura(db, req.ctx, id, b)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

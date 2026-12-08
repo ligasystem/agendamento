@@ -78,6 +78,7 @@ db/migrations/016_compras.sql     compras: fornecedores e pedidos com entrada no
 db/migrations/017_contas_pagar.sql contas a pagar: títulos do pedido recebido e avulsos
 db/migrations/018_bpa.sql          SUS BPA: SIGTAP/instrumento, CBO e fechamento da competência
 db/migrations/019_retorno_convenio.sql retorno de convênio: demonstrativos de pagamento por atendimento
+db/migrations/020_cobertura_delete.sql cadastro de convênios: plano pode voltar a seguir a regra geral
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
 src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos, glosas, compras
@@ -137,6 +138,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
+- **Convênios:** cadastro de convênios e do SUS pelo painel (faturamento/admin), com planos e a tabela de cobertura por
+  procedimento: coberto, autorização e prazo, valor negociado e coparticipação. A regra geral vale para todos os planos;
+  o plano pode ter regra própria e voltar a seguir a geral. Desativar recusa novos agendamentos. Ver ADR-019.
 - **Retorno de convênio:** o faturamento registra o demonstrativo de pagamento da operadora (número, data e crédito)
   com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
   glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.
