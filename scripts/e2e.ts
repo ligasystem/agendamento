@@ -1638,6 +1638,58 @@ async function main() {
   const so_tl = (await call('recepcao', 'GET', '/api/v1/records/timeline?prontuario=PR-000101&tipo=sos')).body?.eventos ?? [];
   check('o código azul aparece na linha do tempo do prontuário', so_tl.length === 1 && so_tl[0].situacao === 'rosc_sustentado', so_tl);
 
+  section('11ze. Custos: centros de custo, rateio das contas, materiais ao custo médio, absorção e custo por procedimento');
+  const cs_comp = today().slice(0, 7);
+  check('recepção não vê custos → 403', (await call('recepcao', 'GET', `/api/v1/costs/report?competencia=${cs_comp}`)).status === 403);
+  check('competência inválida → 400', (await call('faturamento', 'GET', '/api/v1/costs/report?competencia=2026-13')).status === 400);
+  check('sem centros: o relatório avisa', (await call('faturamento', 'GET', `/api/v1/costs/report?competencia=${cs_comp}`)).body?.pendencias?.sem_centros === true);
+  check('faturamento não carrega o catálogo → 403', (await call('faturamento', 'POST', '/api/v1/costs/centers/default', {})).status === 403);
+  const cs_cat = await call('admin', 'POST', '/api/v1/costs/centers/default', {});
+  check('catálogo padrão: 10 centros, 5 produtivos com salas; carregado uma vez', cs_cat.body?.incluidos === 10
+        && cs_cat.body.centros.filter((c: any) => c.tipo === 'produtivo').length === 5 && cs_cat.body.centros.find((c: any) => c.codigo === 'QT')?.salas.join() === 'infusao'
+        && (await call('admin', 'POST', '/api/v1/costs/centers/default', {})).body?.incluidos === 0, cs_cat.body?.incluidos);
+  const cs_c = (k: string) => cs_cat.body?.centros?.find((c: any) => c.codigo === k);
+  check('tipo de sala já usado por outro centro → 409', (await call('admin', 'POST', '/api/v1/costs/centers', { codigo: 'QT2', nome: 'Infusão 2', tipo: 'produtivo', salas: ['infusao'] })).body?.erro?.codigo === 'SALA_EM_USO');
+  check('centro auxiliar com sala → 400', (await call('admin', 'POST', '/api/v1/costs/centers', { codigo: 'NUT', nome: 'Nutrição', tipo: 'auxiliar', salas: ['consultorio'] })).status === 400);
+  const cs_rt = await call('admin', 'POST', '/api/v1/costs/centers', { codigo: 'RT', nome: 'Radioterapia', tipo: 'produtivo' });
+  check('centro novo incluído e desativado', cs_rt.status === 201 && (await call('admin', 'POST', `/api/v1/costs/centers/${cs_rt.body.id}/deactivate`, {})).body?.centros
+        ?.find((c: any) => c.codigo === 'RT')?.ativo === false, cs_rt.body);
+  const cs_pg = await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Folha da enfermagem e administração', categoria: 'pessoal', valor: 10000, vencimento: today() });
+  const cs_id = cs_pg.body?.titulos?.[0]?.id;
+  const cs_rat = (id: string, rateio: unknown) => call('faturamento', 'POST', `/api/v1/costs/payables/${id}/allocation`, { rateio });
+  check('rateio que não soma 100% → 400; centro repetido → 400', (await cs_rat(cs_id, [{ centro_id: cs_c('QT')?.id, percentual: 90 }])).status === 400
+        && (await cs_rat(cs_id, [{ centro_id: cs_c('QT')?.id, percentual: 50 }, { centro_id: cs_c('QT')?.id, percentual: 50 }])).status === 400);
+  check('centro desativado no rateio → 422', (await cs_rat(cs_id, [{ centro_id: cs_rt.body?.id, percentual: 100 }])).body?.erro?.codigo === 'CENTRO_INVALIDO');
+  const cs_r1 = await cs_rat(cs_id, [{ centro_id: cs_c('ADM')?.id, percentual: 60 }, { centro_id: cs_c('QT')?.id, percentual: 40 }]);
+  check('rateio 60% administração, 40% infusão', cs_r1.body?.rateio?.map((x: any) => `${x.codigo}:${x.valor}`).join() === 'ADM:6000,QT:4000', cs_r1.body);
+  const cs_lista = (await call('faturamento', 'GET', `/api/v1/costs/payables?competencia=${cs_comp}`)).body?.contas ?? [];
+  check('contas da competência com o rateio', cs_lista.find((c: any) => c.id === cs_id)?.rateio?.length === 2, cs_lista.length);
+  const cs_rep = (await call('faturamento', 'GET', `/api/v1/costs/report?competencia=${cs_comp}`)).body;
+  const cs_l = (k: string) => cs_rep?.centros?.find((c: any) => c.codigo === k);
+  const cs_prod = (cs_rep?.centros ?? []).filter((c: any) => c.tipo === 'produtivo');
+  const cs_recebido = cs_prod.reduce((s: number, c: any) => s + c.rateio_recebido, 0);
+  check('relatório: infusão com 4.000 diretos, administração absorvida pelos produtivos proporcional aos atendimentos', cs_l('QT')?.despesas_diretas === 4000
+        && cs_l('ADM')?.rateio_enviado === 6000 && cs_l('ADM')?.custo_total === 0 && Math.abs(cs_recebido - 6000) < 0.05 && cs_rep.totais.atendimentos > 0
+        && cs_prod.every((c: any) => c.atendimentos === 0 || Math.abs(c.rateio_recebido - 6000 * c.atendimentos / cs_rep.totais.atendimentos) < 0.02), cs_rep?.centros);
+  check('custo total dos produtivos = diretos + materiais (tudo absorvido)', Math.abs(cs_rep?.totais?.custo_total - (cs_rep?.totais?.despesas_diretas + cs_rep?.totais?.materiais)) < 0.05
+        && cs_rep.totais.nao_absorvido === 0, cs_rep?.totais);
+  check('resultado = receita − custo, custo por atendimento', cs_prod.every((c: any) => Math.abs(c.resultado - (c.receita - c.custo_total)) < 0.02
+        && (c.atendimentos === 0 || Math.abs(c.custo_por_atendimento - c.custo_total / c.atendimentos) < 0.02)), cs_prod);
+  check('pendências: contas sem rateio e itens sem preço de compra listados', cs_rep?.pendencias?.contas_sem_rateio >= 0 && Array.isArray(cs_rep.pendencias.itens_sem_preco)
+        && typeof cs_rep.pendencias.baixas_sem_centro === 'number', cs_rep?.pendencias);
+  const cs_proc = cs_rep?.procedimentos ?? [];
+  check('custo por procedimento = material padrão + indireto do centro', cs_proc.length > 0 && cs_proc.every((p: any) => Math.abs(p.custo_estimado - (p.material_padrao + p.custo_indireto)) < 0.02
+        && (p.centro === null || p.custo_indireto === (cs_rep.centros.find((c: any) => c.codigo === p.centro)?.custo_indireto_por_atendimento ?? 0))), cs_proc.slice(0, 3));
+  await cs_rat(cs_id, [{ centro_id: cs_c('QT')?.id, percentual: 100 }]);
+  const cs_rep2 = (await call('faturamento', 'GET', `/api/v1/costs/report?competencia=${cs_comp}`)).body;
+  check('novo rateio substitui o anterior', cs_rep2?.centros?.find((c: any) => c.codigo === 'QT')?.despesas_diretas === 10000
+        && cs_rep2.centros.find((c: any) => c.codigo === 'ADM')?.rateio_enviado === 0, cs_rep2?.centros?.find((c: any) => c.codigo === 'QT'));
+  const cs_futuro = (await call('faturamento', 'GET', '/api/v1/payables?status=aberto')).body;
+  const cs_luz = (cs_futuro?.titulos ?? cs_futuro?.contas ?? []).find((t: any) => t.vencimento === '2030-01-31');
+  if (cs_luz) await cs_rat(cs_luz.id, [{ centro_id: cs_c('ADM')?.id, percentual: 100 }]);
+  const cs_rep3 = (await call('faturamento', 'GET', '/api/v1/costs/report?competencia=2030-01')).body;
+  check('competência sem atendimentos: custo de apoio fica não absorvido', !!cs_luz && cs_rep3?.totais?.nao_absorvido === cs_luz.valor && cs_rep3.totais.atendimentos === 0, cs_rep3?.totais);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

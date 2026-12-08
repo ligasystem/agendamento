@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,79 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Custos por absorção
+const CS_TIPO = { produtivo: 'produtivo', auxiliar: 'auxiliar', administrativo: 'administrativo' };
+const CS_SALA = { consultorio: 'Consultório', sala_exame: 'Sala de exame', sala_cirurgica: 'Sala cirúrgica', infusao: 'Infusão', rpa: 'Recuperação', laboratorio: 'Laboratório' };
+const csPct = (x) => (x == null ? '—' : `${num(x, 1)}%`);
+let csCentros = [];
+const loadCosts = run(async () => {
+  if (!$('#csComp').value) $('#csComp').value = today().slice(0, 7);
+  const comp = $('#csComp').value;
+  const admin = state.me?.papel === 'admin';
+  const [c, r, ct] = await Promise.all([api('GET', '/costs/centers'), api('GET', `/costs/report?competencia=${comp}`), api('GET', `/costs/payables?competencia=${comp}`)]);
+  csCentros = c.centros.filter((x) => x.ativo);
+  $('#csPadrao').hidden = !admin || c.centros.length > 0;
+  $('#csNovo').hidden = !admin;
+  const t = r.totais, p = r.pendencias;
+  $('#csResumo').innerHTML = `<div><b>${brl(t.custo_total)}</b>custo dos produtivos</div><div><b>${brl(t.despesas_diretas)}</b>despesas rateadas</div>
+    <div><b>${brl(t.materiais)}</b>materiais (custo médio)</div><div><b>${brl(t.receita)}</b>receita prevista</div><div><b>${t.atendimentos}</b>atendimentos realizados</div>
+    <div class="${p.contas_sem_rateio ? 'err' : ''}"><b>${p.contas_sem_rateio}</b>contas sem rateio (${brl(p.valor_sem_rateio)})</div>
+    <div class="${p.itens_sem_preco.length ? 'err' : ''}"><b>${p.itens_sem_preco.length}</b>itens baixados sem preço de compra</div>
+    <div class="${t.nao_absorvido ? 'err' : ''}"><b>${brl(t.nao_absorvido)}</b>apoio não absorvido</div>`;
+  $('#csAviso').innerHTML = p.sem_centros ? '<p class="ps-alerta">Nenhum centro de custo cadastrado: o administrador carrega o catálogo padrão e revisa.</p>'
+    : `${p.itens_sem_preco.length ? `<p class="small ps-alerta">Sem preço de compra (não entram no custo): ${esc(p.itens_sem_preco.join(', '))}</p>` : ''}${
+      p.baixas_sem_centro ? `<p class="small muted">Baixas sem atendimento ou sem centro: ${brl(p.baixas_sem_centro)}</p>` : ''}${
+      p.atendimentos_sem_centro ? `<p class="small muted">${p.atendimentos_sem_centro} atendimento(s) em sala sem centro de custo</p>` : ''}`;
+  $('#csCentros').innerHTML = table([
+    ['Centro', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.nome)}<div class="sub">${esc(CS_TIPO[x.tipo])}</div>`],
+    ['Diretas', (x) => brl(x.despesas_diretas)], ['Materiais', (x) => brl(x.materiais)],
+    ['Absorção', (x) => (x.tipo === 'produtivo' ? `+ ${brl(x.rateio_recebido)}` : x.rateio_enviado ? `− ${brl(x.rateio_enviado)}` : '—')],
+    ['Custo', (x) => `<b>${brl(x.custo_total)}</b>`], ['Atend.', (x) => x.atendimentos || '—'], ['Por atendimento', (x) => (x.custo_por_atendimento != null ? brl(x.custo_por_atendimento) : '—')],
+    ['Receita', (x) => (x.receita != null ? brl(x.receita) : '—')],
+    ['Resultado', (x) => (x.resultado != null ? `<span class="${x.resultado < 0 ? 'ps-alerta' : ''}">${brl(x.resultado)}</span><div class="sub">${csPct(x.margem_pct)}</div>` : '—')],
+    ['', (x) => (admin ? `<button class="sm" data-cs-off="${x.id}">Desativar</button>` : '')],
+  ], r.centros);
+  $('#csProc').innerHTML = table([
+    ['Procedimento', (x) => `<b>${esc(x.nome)}</b><div class="sub">${esc(x.codigo ?? '')} · ${esc(x.centro ?? 'sem centro')}</div>`], ['Realizados', (x) => x.realizados],
+    ['Material padrão', (x) => `${brl(x.material_padrao)}${x.itens_sem_preco ? `<div class="sub ps-alerta">${x.itens_sem_preco} item(ns) sem preço</div>` : ''}`],
+    ['Indireto', (x) => brl(x.custo_indireto)], ['Custo estimado', (x) => `<b>${brl(x.custo_estimado)}</b>`],
+    ['Preço particular', (x) => (x.preco_particular != null ? brl(x.preco_particular) : '—')],
+    ['Margem', (x) => `<span class="${x.margem_particular_pct != null && x.margem_particular_pct < 0 ? 'ps-alerta' : ''}">${csPct(x.margem_particular_pct)}</span>`],
+  ], r.procedimentos);
+  $('#csContas').innerHTML = table([
+    ['Conta', (x) => `<b>${esc(x.descricao)}</b><div class="sub">${esc(x.fornecedor ?? '')} · ${esc(x.categoria)} · venc. ${x.vencimento.split('-').reverse().join('/')}</div>`],
+    ['Valor', (x) => brl(x.valor)],
+    ['Rateio', (x) => (x.rateio.length ? x.rateio.map((y) => `${esc(y.codigo)} ${num(y.percentual, 0)}%`).join(' · ') : '<span class="ps-alerta">sem rateio</span>')],
+    ['', (x) => `<button class="sm${x.rateio.length ? '' : ' primary'}" data-cs-rat="${x.id}">Ratear</button>`],
+  ], ct.contas);
+  document.querySelectorAll('#tab-custos [data-cs-rat]').forEach((b) => b.onclick = run(async () => {
+    const conta = ct.contas.find((x) => x.id === b.dataset.csRat);
+    const atual = Object.fromEntries(conta.rateio.map((y) => [y.codigo, y.percentual]));
+    const f = await ask(`Ratear: ${conta.descricao}`, `<p class="muted small">${brl(conta.valor)}. Percentual por centro; a soma precisa dar 100%.</p>`,
+      csCentros.map((x) => ({ name: `c_${x.id}`, label: `${x.codigo} · ${x.nome}`, type: 'number', step: '0.01', value: atual[x.codigo] ?? '' })));
+    if (!f) return;
+    const rateio = csCentros.map((x) => ({ centro_id: x.id, percentual: Number(f[`c_${x.id}`] || 0) })).filter((x) => x.percentual > 0);
+    await api('POST', `/costs/payables/${conta.id}/allocation`, { rateio }); toast('Rateio gravado'); loadCosts();
+  }));
+  document.querySelectorAll('#tab-custos [data-cs-off]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Desativar centro de custo', '<p>O centro deixa de receber rateio e libera seus tipos de sala.</p>', []);
+    if (!f) return;
+    await api('POST', `/costs/centers/${b.dataset.csOff}/deactivate`, {}); toast('Centro desativado'); loadCosts();
+  }));
+});
+$('#csComp').onchange = () => loadCosts();
+$('#csRefresh').onclick = () => loadCosts();
+$('#csPadrao').onclick = run(async () => { const r = await api('POST', '/costs/centers/default', {}); toast(`${r.incluidos} centro(s) incluído(s): revise`); loadCosts(); });
+$('#csNovo').onclick = run(async () => {
+  const p = ask('Novo centro de custo', `<p class="muted small">Tipos de sala (só centro produtivo): os atendimentos nessas salas são deste centro.</p><div class="sp-fatores">${
+    Object.entries(CS_SALA).map(([k, v]) => `<label><input type="checkbox" name="sala" value="${k}">${v}</label>`).join('')}</div>`, [
+    { name: 'codigo', label: 'Código', required: true }, { name: 'nome', label: 'Nome', required: true }, { name: 'tipo', label: 'Tipo', options: Object.entries(CS_TIPO) }]);
+  let salas = []; document.querySelectorAll('#modalBody [name=sala]').forEach((x) => x.onchange = () => { salas = [...document.querySelectorAll('#modalBody [name=sala]:checked')].map((y) => y.value); });
+  const f = await p;
+  if (!f) return;
+  await api('POST', '/costs/centers', { ...f, salas: f.tipo === 'produtivo' ? salas : [] }); toast('Centro incluído'); loadCosts();
+});
 
 // ------------------------------------------------------------------ SOS / emergência interna
 const SO_COR = { azul: 'Código azul · parada cardiorrespiratória', amarelo: 'Código amarelo · resposta rápida', vermelho: 'Código vermelho · incêndio',

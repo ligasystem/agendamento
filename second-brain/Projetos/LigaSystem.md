@@ -110,6 +110,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, registrar as alergias conhecidas dos pacientes em tratamento (ou "nega alergias")
 - [x] SOS / emergência interna: códigos azul, amarelo e não clínicos, cronologia com metas de choque e adrenalina, debriefing, carrinho de emergência (migration 035) → [[ADR-035 SOS, código azul com metas de tempo e carrinho de emergência]]
 - [x] Migration 035 aplicada no Supabase (08/12/2026), antes do merge do PR do SOS
+- [x] Custos por absorção: centros de custo, rateio das contas a pagar, materiais ao custo médio, absorção do apoio, custo por procedimento (migration 036) → [[ADR-036 Custos por absorção, rateio e custo por procedimento]]
+- [ ] Aplicar a migration 036 no Supabase antes do merge do PR dos Custos
+- [ ] Em produção, carregar e revisar os centros de custo (aba Custos, administrador) e ratear as contas a pagar de cada mês
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

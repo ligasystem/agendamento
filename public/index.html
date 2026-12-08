@@ -60,6 +60,7 @@
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
+        <button data-tab="custos" data-apac-fat>Custos</button>
         <button data-tab="contasaud" data-apac-fat>Auditoria de contas</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
@@ -596,6 +597,24 @@
         <div id="soEncerrados"></div>
         <h3 class="mn-h">Carrinhos de emergência</h3>
         <div id="soCarrinhos"></div>
+      </section>
+
+      <section id="tab-custos" class="tab" hidden>
+        <div class="toolbar">
+          <label class="small">Competência <input type="month" id="csComp"></label>
+          <button id="csRefresh">Atualizar</button>
+          <button id="csNovo">Novo centro</button>
+          <button id="csPadrao" hidden>Carregar centros padrão</button>
+        </div>
+        <p class="muted small">Custeio por absorção. Despesas: contas a pagar da competência (pelo vencimento) rateadas entre centros. Materiais: baixas de estoque dos atendimentos ao custo médio de compra. Os centros auxiliares e administrativos são absorvidos pelos produtivos na proporção dos atendimentos realizados. O custo por procedimento é o material padrão mais o indireto por atendimento do centro.</p>
+        <div id="csResumo" class="ld-resumo"></div>
+        <div id="csAviso"></div>
+        <h3 class="mn-h">Centros de custo</h3>
+        <div id="csCentros"></div>
+        <h3 class="mn-h">Custo por procedimento</h3>
+        <div id="csProc"></div>
+        <h3 class="mn-h">Contas da competência</h3>
+        <div id="csContas"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>
