@@ -70,6 +70,7 @@
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="visitas">Visitas</button>
+        <button data-tab="sac">SAC / Ouvidoria</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -678,6 +679,27 @@
         <div id="bcLinhas"></div>
         <h3 class="mn-h">Contas</h3>
         <div id="bcContas"></div>
+      </section>
+
+      <section id="tab-sac" class="tab" hidden>
+        <div class="toolbar">
+          <button id="ovNova" class="primary">Nova manifestação</button>
+          <button id="ovPesquisa">Registrar pesquisa de satisfação</button>
+          <select id="ovSituacao"><option value="pendentes">Pendentes</option><option value="respondida">Respondidas</option><option value="encerrada">Encerradas</option><option value="todas">Todas</option></select>
+          <select id="ovTipo"><option value="">Todos os tipos</option><option value="reclamacao">Reclamação</option><option value="elogio">Elogio</option><option value="sugestao">Sugestão</option><option value="solicitacao">Solicitação</option><option value="denuncia">Denúncia</option><option value="informacao">Informação</option></select>
+          <label class="small muted"><input type="checkbox" id="ovVencidas"> só vencidas</label>
+          <input id="ovBusca" placeholder="Protocolo, nome ou texto" style="width:14rem">
+          <button id="ovRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Prazo de resposta em dias úteis (sem fins de semana e feriados nacionais): 10, ou 5 na prioridade alta; denúncia é sempre alta. Fluxo: aberta → encaminhada à área (parecer obrigatório em reclamação e denúncia) → respondida → encerrada com a avaliação do manifestante. Reabre em até 30 dias com novo prazo de 5 dias úteis. Anônima não tem retorno.</p>
+        <div id="ovResumo" class="ld-resumo"></div>
+        <div id="ovDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Manifestações</h3>
+        <div id="ovLista"></div>
+        <h3 class="mn-h">Por área (mês)</h3>
+        <div id="ovPorArea"></div>
+        <h3 class="mn-h">Pesquisa de satisfação (NPS do mês)</h3>
+        <div id="ovNps"></div>
       </section>
 
       <section id="tab-visitas" class="tab" hidden>

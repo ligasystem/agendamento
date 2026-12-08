@@ -124,6 +124,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, cadastrar as contas bancárias com o saldo de abertura e importar o extrato
 - [x] Visitas: portaria com crachá, limites, precauções da CCIH, regras de idade e restrições por paciente (migration 040) → [[ADR-040 Visitas, portaria com crachá, precauções e restrições]]
 - [x] Migration 040 aplicada no Supabase (08/12/2026), antes do merge do PR das Visitas
+- [x] SAC / Ouvidoria: manifestações com prazo em dias úteis, parecer, resposta, reabertura e pesquisa de satisfação com NPS (migration 041) → [[ADR-041 SAC, ouvidoria com prazo e pesquisa de satisfação (NPS)]]
+- [x] Migration 041 aplicada no Supabase (08/12/2026), antes do merge do PR do SAC
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

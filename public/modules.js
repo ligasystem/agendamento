@@ -134,7 +134,7 @@ export const MODULOS = [
     subs: [
       { nome: 'Agenda', desc: 'Agenda do dia com confirmação, check-in, falta e cancelamento.', status: 'integrado', ir: { tab: 'agenda' } },
       { nome: 'Recepção e Internação', desc: 'Cadastro e busca de pacientes.', status: 'integrado', ir: { tab: 'pacientes' } },
-      { nome: 'SAC', desc: 'Atendimento ao cliente; o WhatsApp do hospital já agenda pelo LigaZap.', status: 'em_breve' },
+      { nome: 'SAC', desc: 'Ouvidoria: manifestações com protocolo e prazo em dias úteis, encaminhamento, resposta e reabertura; pesquisa de satisfação com NPS.', status: 'integrado', ir: { tab: 'sac' } },
       { nome: 'Visitas', desc: 'Portaria: visitantes e acompanhantes com crachá, limites, precauções da CCIH e restrições por paciente.', status: 'integrado', ir: { tab: 'visitas' } },
       { nome: 'Classificação de Risco / Triagem', desc: 'Cor por gravidade com tempo-alvo; o sistema eleva a cor em neutropenia febril, sepse, hipóxia e dor intensa.', status: 'integrado', ir: { tab: 'pa' } },
       { nome: 'Pré-Atendimento', desc: 'Novo agendamento com cobertura, estoque e preparo verificados.', status: 'integrado', ir: { tab: 'novo' } },
