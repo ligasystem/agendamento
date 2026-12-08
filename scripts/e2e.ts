@@ -1690,6 +1690,51 @@ async function main() {
   const cs_rep3 = (await call('faturamento', 'GET', '/api/v1/costs/report?competencia=2030-01')).body;
   check('competência sem atendimentos: custo de apoio fica não absorvido', !!cs_luz && cs_rep3?.totais?.nao_absorvido === cs_luz.valor && cs_rep3.totais.atendimentos === 0, cs_rep3?.totais);
 
+  section('11zf. Orçamento anual por centro de custo: planejado x realizado, aprovação e reabertura');
+  const oc_ano = Number(today().slice(0, 4)), oc_mes = Number(today().slice(5, 7));
+  check('recepção não vê orçamento → 403', (await call('recepcao', 'GET', `/api/v1/budgets?ano=${oc_ano}`)).status === 403);
+  const oc_v0 = (await call('faturamento', 'GET', `/api/v1/budgets?ano=${oc_ano}`)).body;
+  check('ano sem orçamento: centros listados, orçamento nulo', oc_v0?.orcamento === null && oc_v0.centros.length >= 10 && oc_v0.meses_realizados === oc_mes, oc_v0?.orcamento);
+  const oc_cr = await call('faturamento', 'POST', '/api/v1/budgets', { ano: oc_ano, base: 'zero' });
+  check('orçamento do ano criado em rascunho, zerado', oc_cr.status === 201 && oc_cr.body?.orcamento?.situacao === 'rascunho' && oc_cr.body.totais.despesa_ano === 0, oc_cr.body?.orcamento);
+  check('segundo orçamento no mesmo ano → 409', (await call('faturamento', 'POST', '/api/v1/budgets', { ano: oc_ano, base: 'zero' })).body?.erro?.codigo === 'ORCAMENTO_JA_EXISTE');
+  const oc_id = oc_cr.body?.orcamento?.id;
+  const oc_c = (k: string, v = oc_cr.body) => v?.centros?.find((c: any) => c.codigo === k);
+  check('aprovar orçamento vazio → 422', (await call('admin', 'POST', `/api/v1/budgets/${oc_id}/approve`, {})).body?.erro?.codigo === 'ORCAMENTO_VAZIO');
+  const oc_12 = (v: number) => Array(12).fill(v);
+  check('lista com 11 meses → 400', (await call('faturamento', 'PUT', `/api/v1/budgets/${oc_id}/lines`, { centro_id: oc_c('QT')?.id, despesa: Array(11).fill(1) })).status === 400);
+  check('receita em centro administrativo → 422', (await call('faturamento', 'PUT', `/api/v1/budgets/${oc_id}/lines`,
+    { centro_id: oc_c('ADM')?.id, despesa: oc_12(1000), receita: oc_12(5) })).body?.erro?.codigo === 'RECEITA_SO_PRODUTIVO');
+  await call('faturamento', 'PUT', `/api/v1/budgets/${oc_id}/lines`, { centro_id: oc_c('ADM')?.id, despesa: oc_12(1000) });
+  const oc_l = await call('faturamento', 'PUT', `/api/v1/budgets/${oc_id}/lines`, { centro_id: oc_c('QT')?.id, despesa: oc_12(100), receita: oc_12(1_000_000) });
+  const oc_qt = oc_c('QT', oc_l.body);
+  check('linha da infusão: 12 meses, totais do ano', oc_qt?.despesa_ano === 1200 && oc_qt.receita_ano === 12_000_000 && oc_l.body.totais.despesa_ano === 13200
+        && oc_l.body.totais.despesa_mensal[0] === 1100, oc_qt);
+  check('realizado da infusão: contas rateadas do mês (10.000) contra 100/mês orçados → acima', oc_qt?.despesa_ate === 100 * oc_mes && oc_qt.despesa_real >= 10000
+        && oc_qt.situacao === 'acima' && oc_qt.alertas.includes('despesa_acima') && oc_qt.despesa_real_mensal[oc_mes - 1] >= 10000
+        && oc_qt.execucao_despesa_pct === Math.round(oc_qt.despesa_real / oc_qt.despesa_ate * 1000) / 10, oc_qt);
+  check('receita muito abaixo do orçado → alerta', oc_qt?.alertas?.includes('receita_abaixo') && oc_qt.receita_real < oc_qt.receita_ate, oc_qt?.alertas);
+  check('administração sem gasto no ano → ok', oc_c('ADM', oc_l.body)?.situacao === 'ok' && oc_c('ADM', oc_l.body)?.despesa_real === 0, oc_c('ADM', oc_l.body));
+  check('faturamento não aprova → 403', (await call('faturamento', 'POST', `/api/v1/budgets/${oc_id}/approve`, {})).status === 403);
+  const oc_ap = await call('admin', 'POST', `/api/v1/budgets/${oc_id}/approve`, {});
+  check('administrador aprova', oc_ap.body?.orcamento?.situacao === 'aprovado' && !!oc_ap.body.orcamento.aprovado_em, oc_ap.body?.orcamento);
+  check('orçamento aprovado não muda → 409', (await call('faturamento', 'PUT', `/api/v1/budgets/${oc_id}/lines`, { centro_id: oc_c('QT')?.id, despesa: oc_12(1) })).body?.erro?.codigo === 'ORCAMENTO_APROVADO');
+  check('reabrir sem motivo → 400', (await call('admin', 'POST', `/api/v1/budgets/${oc_id}/reopen`, { motivo: 'erro' })).status === 400);
+  const oc_re = await call('admin', 'POST', `/api/v1/budgets/${oc_id}/reopen`, { motivo: 'Revisão do orçamento da infusão no segundo semestre' });
+  const oc_cl = await pool.connect();
+  await oc_cl.query('BEGIN'); await oc_cl.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const { rows: [oc_au] } = await oc_cl.query(`SELECT reason FROM audit_logs WHERE entity = 'budget' AND entity_id = $1 AND action = 'reabertura'`, [oc_id]);
+  await oc_cl.query('COMMIT'); oc_cl.release();
+  check('reaberto em rascunho, motivo na auditoria', oc_re.body?.orcamento?.situacao === 'rascunho' && oc_re.body.orcamento.aprovado_em === null && /segundo semestre/.test(oc_au?.reason ?? ''), oc_re.body?.orcamento);
+  const oc_fut = await call('faturamento', 'POST', '/api/v1/budgets', { ano: 2031, base: 'realizado_anterior', reajuste_pct: 10 });
+  const oc_cl2 = await pool.connect();
+  await oc_cl2.query('BEGIN'); await oc_cl2.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const { rows: [oc_luz] } = await oc_cl2.query(`SELECT sum(p.amount * a.percent / 100)::float AS v FROM payables p JOIN payable_allocations a ON a.payable_id = p.id
+                                                  WHERE p.due_date >= '2030-01-01' AND p.due_date < '2030-02-01' AND p.status <> 'cancelado'`);
+  await oc_cl2.query('COMMIT'); oc_cl2.release();
+  check('orçamento de 2031 a partir do realizado de 2030 com reajuste de 10%', oc_fut.status === 201 && oc_fut.body.meses_realizados === 0
+        && !!oc_luz && Math.abs(oc_c('ADM', oc_fut.body)?.despesa_mensal[0] - oc_luz.v * 1.1) < 0.011 && oc_luz.v > 0 && oc_c('ADM', oc_fut.body).despesa_mensal[1] === 0, oc_c('ADM', oc_fut.body)?.despesa_mensal);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,79 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Orçamento (planejado x realizado)
+const OC_MES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+const OC_SIT = { ok: 'no orçado', atencao: 'atenção', acima: 'despesa acima', abaixo: 'receita abaixo' };
+const ocPct = (x) => (x == null ? '—' : `${num(x, 1)}%`);
+const loadBudget = run(async () => {
+  if (!$('#ocAno').value) $('#ocAno').value = today().slice(0, 4);
+  const ano = Number($('#ocAno').value);
+  const admin = state.me?.papel === 'admin';
+  const r = await api('GET', `/budgets?ano=${ano}`);
+  const o = r.orcamento, t = r.totais, p = r.pendencias, rasc = o?.situacao === 'rascunho';
+  $('#ocCriar').hidden = !!o;
+  $('#ocAprovar').hidden = !admin || !rasc;
+  $('#ocReabrir').hidden = !admin || o?.situacao !== 'aprovado';
+  $('#ocInfo').innerHTML = !o ? `<p class="ps-alerta">Sem orçamento para ${ano}.${p.sem_centros ? ' Cadastre antes os centros de custo (aba Custos).' : ''}</p>`
+    : `<p class="small">${badge(o.situacao)} ${o.base === 'realizado_anterior' ? `a partir do realizado de ${ano - 1} com reajuste de ${num(o.reajuste_pct, 1)}%` : 'base zero'} · criado por ${esc(o.criado_por)}${
+      o.aprovado_em ? ` · aprovado por ${esc(o.aprovado_por)} em ${dataHora(o.aprovado_em)}` : ''}${rasc ? '' : ' · reabra para alterar'}</p>`;
+  const meses = r.meses_realizados;
+  $('#ocResumo').innerHTML = !o ? '' : `<div><b>${brl(t.despesa_ano)}</b>despesa orçada no ano</div><div><b>${brl(t.receita_ano)}</b>receita orçada no ano</div>
+    <div class="${t.resultado_ano < 0 ? 'err' : ''}"><b>${brl(t.resultado_ano)}</b>resultado orçado</div>
+    <div class="${t.execucao_despesa_pct > 100 ? 'err' : ''}"><b>${ocPct(t.execucao_despesa_pct)}</b>despesa realizada até ${meses ? OC_MES[meses - 1] : '—'} (${brl(t.despesa_real)} de ${brl(t.despesa_ate)})</div>
+    <div class="${t.execucao_receita_pct != null && t.execucao_receita_pct < 90 ? 'err' : ''}"><b>${ocPct(t.execucao_receita_pct)}</b>receita realizada (${brl(t.receita_real)} de ${brl(t.receita_ate)})</div>`;
+  $('#ocAviso').innerHTML = `${p.contas_sem_rateio ? `<p class="small ps-alerta">${p.contas_sem_rateio} conta(s) sem rateio no período (${brl(p.valor_sem_rateio)}) não entram no realizado: rateie na aba Custos.</p>` : ''}${
+    p.itens_sem_preco.length ? `<p class="small muted">Itens baixados sem preço de compra: ${esc(p.itens_sem_preco.join(', '))}</p>` : ''}${
+    !meses && o ? '<p class="small muted">Ano futuro: ainda sem realizado.</p>' : ''}`;
+  $('#ocCentros').innerHTML = !o ? '' : table([
+    ['Centro', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.nome)}<div class="sub">${esc(x.tipo)}${x.ativo ? '' : ' · inativo'}</div>`],
+    ['Despesa no ano', (x) => brl(x.despesa_ano)],
+    ['Orçado até o mês', (x) => brl(x.despesa_ate)], ['Realizado', (x) => brl(x.despesa_real)],
+    ['Variação', (x) => `<span class="${x.variacao_despesa > 0 ? 'ps-alerta' : ''}">${brl(x.variacao_despesa)}</span><div class="sub">${ocPct(x.execucao_despesa_pct)}</div>`],
+    ['Receita (orçada / realizada)', (x) => (x.tipo === 'produtivo' ? `${brl(x.receita_ate)} / ${brl(x.receita_real)}<div class="sub">${ocPct(x.execucao_receita_pct)}</div>` : '—')],
+    ['Situação', (x) => `<span class="${x.situacao === 'ok' ? 'muted' : 'ps-alerta'}">${OC_SIT[x.situacao]}</span>`],
+    ['', (x) => (rasc && x.ativo ? `<button class="sm" data-oc-ed="${x.id}">Editar</button>` : '')],
+  ], r.centros);
+  $('#ocMeses').innerHTML = !o ? '' : table([
+    ['Mês', (i) => OC_MES[i]], ['Despesa orçada', (i) => brl(t.despesa_mensal[i])],
+    ['Despesa realizada', (i) => (i < meses ? `<span class="${t.despesa_real_mensal[i] > t.despesa_mensal[i] ? 'ps-alerta' : ''}">${brl(t.despesa_real_mensal[i])}</span>` : '—')],
+    ['Receita orçada', (i) => brl(t.receita_mensal[i])], ['Receita realizada', (i) => (i < meses ? brl(t.receita_real_mensal[i]) : '—')],
+  ], OC_MES.map((_, i) => i));
+  document.querySelectorAll('#tab-orcamento [data-oc-ed]').forEach((b) => b.onclick = run(async () => {
+    const c = r.centros.find((x) => x.id === b.dataset.ocEd);
+    const prod = c.tipo === 'produtivo';
+    const campos = [{ name: 'anual', label: 'Despesa anual (distribui igual nos 12 meses; deixe vazio para usar os meses)', type: 'number', step: '0.01' },
+      ...OC_MES.map((m, i) => ({ name: `d${i}`, label: `Despesa ${m}`, type: 'number', step: '0.01', value: c.despesa_mensal[i] }))];
+    if (prod) campos.push({ name: 'anual_r', label: 'Receita anual (distribui igual; vazio para usar os meses)', type: 'number', step: '0.01' },
+      ...OC_MES.map((m, i) => ({ name: `r${i}`, label: `Receita ${m}`, type: 'number', step: '0.01', value: c.receita_mensal[i] })));
+    const f = await ask(`Orçamento ${ano}: ${c.codigo} · ${c.nome}`, '<p class="muted small">Valores em reais por mês.</p>', campos);
+    if (!f) return;
+    const doze = (anual, k) => (anual !== '' && anual != null ? Array(12).fill(Math.round(Number(anual) / 12 * 100) / 100) : OC_MES.map((_, i) => Number(f[`${k}${i}`] || 0)));
+    const corpo = { centro_id: c.id, despesa: doze(f.anual, 'd') };
+    if (prod) corpo.receita = doze(f.anual_r, 'r');
+    await api('PUT', `/budgets/${o.id}/lines`, corpo); toast('Orçamento do centro gravado'); loadBudget();
+  }));
+  $('#ocAprovar').onclick = run(async () => {
+    if (!await ask(`Aprovar o orçamento de ${ano}`, `<p>Despesa ${brl(t.despesa_ano)} e receita ${brl(t.receita_ano)}. Depois de aprovado, só muda se for reaberto.</p>`, [])) return;
+    await api('POST', `/budgets/${o.id}/approve`, {}); toast('Orçamento aprovado'); loadBudget();
+  });
+  $('#ocReabrir').onclick = run(async () => {
+    const f = await ask(`Reabrir o orçamento de ${ano}`, '<p class="muted small">O motivo fica na auditoria.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/budgets/${o.id}/reopen`, f); toast('Orçamento reaberto'); loadBudget();
+  });
+});
+$('#ocAno').onchange = () => loadBudget();
+$('#ocRefresh').onclick = () => loadBudget();
+$('#ocCriar').onclick = run(async () => {
+  const ano = Number($('#ocAno').value);
+  const f = await ask(`Novo orçamento ${ano}`, `<p class="muted small">A partir do realizado: despesa (rateada + materiais) e receita de cada centro em ${ano - 1}, mês a mês, com o reajuste.</p>`, [
+    { name: 'base', label: 'Base', options: [['realizado_anterior', `Realizado de ${ano - 1}`], ['zero', 'Zero (preencher à mão)']] },
+    { name: 'reajuste_pct', label: 'Reajuste (%)', type: 'number', step: '0.1', value: 0 }]);
+  if (!f) return;
+  await api('POST', '/budgets', { ano, base: f.base, reajuste_pct: Number(f.reajuste_pct || 0) }); toast('Orçamento criado em rascunho'); loadBudget();
+});
 
 // ------------------------------------------------------------------ Custos por absorção
 const CS_TIPO = { produtivo: 'produtivo', auxiliar: 'auxiliar', administrativo: 'administrativo' };

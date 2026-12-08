@@ -113,6 +113,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Custos por absorção: centros de custo, rateio das contas a pagar, materiais ao custo médio, absorção do apoio, custo por procedimento (migration 036) → [[ADR-036 Custos por absorção, rateio e custo por procedimento]]
 - [x] Migration 036 aplicada no Supabase (08/12/2026), antes do merge do PR dos Custos
 - [ ] Em produção, carregar e revisar os centros de custo (aba Custos, administrador) e ratear as contas a pagar de cada mês
+- [x] Orçamento anual por centro de custo: planejado x realizado, aprovação e reabertura justificada (migration 037) → [[ADR-037 Orçamento anual por centro de custo, planejado x realizado]]
+- [ ] Aplicar a migration 037 no Supabase antes do merge do PR do Orçamento
+- [ ] Em produção, criar o orçamento do ano (aba Orçamento), ajustar por centro e aprovar
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

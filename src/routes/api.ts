@@ -71,6 +71,7 @@ import * as nut from '../services/nutricao.js';
 import * as pep from '../services/prontuario.js';
 import * as sos from '../services/sos.js';
 import * as cst from '../services/custos.js';
+import * as orc from '../services/orcamento.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -838,6 +839,28 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Orçamento anual por centro de custo: planejado x realizado
+api.get('/budgets', allow('faturamento'), h(async (req, res) => {
+  const q = orc.anoSchema.parse(req.query);
+  res.json(await tx(req, (db) => orc.obter(db, req.ctx, q)));
+}));
+api.post('/budgets', allow('faturamento'), h(async (req, res) => {
+  const b = orc.criarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => orc.criar(db, req.ctx, b)));
+}));
+api.put('/budgets/:id/lines', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = orc.linhaSchema.parse(req.body);
+  res.json(await tx(req, (db) => orc.definirLinha(db, req.ctx, id, b)));
+}));
+api.post('/budgets/:id/approve', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => orc.aprovar(db, req.ctx, id)));
+}));
+api.post('/budgets/:id/reopen', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = orc.reabrirSchema.parse(req.body);
+  res.json(await tx(req, (db) => orc.reabrir(db, req.ctx, id, b)));
 }));
 
 // Custos por absorção: centros de custo, rateio das contas a pagar, relatório mensal e custo por procedimento
