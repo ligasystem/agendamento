@@ -51,6 +51,10 @@ no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPO
   devolve o mesmo agendamento (200) em vez de criar outro.
 - **Cancelar/confirmar** só valem para agendamentos que vieram do LigaZap. Os prazos de cancelamento são do LigaZap
   (o paciente já foi avisado lá): aqui o cancelamento sempre é aceito e fica na auditoria.
+- **Remarcar:** o LigaZap cancela a consulta antiga e cria a nova, e manda os dois eventos juntos (o "cancelada" da
+  antiga costuma chegar primeiro). Se a anterior ainda está ativa, é uma remarcação normal (fica "reagendado"); se já
+  foi cancelada, cria a nova com o mesmo paciente e liga as duas (`rescheduled_from`); se a anterior nunca chegou ao
+  LigaSystem (caminho `/agendamentos//remarcar`), cria a nova com a especialidade e o paciente do corpo.
 - "realizada" e "faltou" vindos do LigaZap são ignorados: quem registra é a recepção do LigaSystem.
 
 ## Passo a passo
@@ -126,9 +130,17 @@ no topo do JSON, que é o que o diário do LigaZap mostra (ex.: `HORARIO_INDISPO
     "caminho": "/agendamentos/{{anterior_externo_id}}/remarcar",
     "corpo": {
       "consulta_id": "{{consulta_id}}",
+      "codigo": "{{codigo}}",
+      "especialidade_id": "{{especialidade_id}}",
       "profissional_id": "{{profissional_id}}",
+      "convenio_id": "{{convenio_id}}",
       "inicio": "{{inicio}}",
-      "motivo": "{{motivo}}"
+      "motivo": "{{motivo}}",
+      "observacao": "{{observacao}}",
+      "paciente_nome": "{{paciente_nome}}",
+      "paciente_nascimento": "{{paciente_nascimento}}",
+      "paciente_cpf": "{{paciente_cpf}}",
+      "telefone": "{{telefone}}"
     }
   },
   "cancelarAgendamento": {
