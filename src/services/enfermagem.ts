@@ -12,6 +12,7 @@ import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
 import { notificarEvento } from './segurancaPaciente.js';
 import { precaucoesAtivas } from './ccih.js';
+import { alergiasAtivas } from './prontuario.js';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
 export const CHECAGEM = ['paciente', 'droga', 'dose', 'via', 'tempo_infusao', 'validade', 'acesso_venoso'] as const;
@@ -255,6 +256,7 @@ export async function painelEnfermagem(db: Db, ctx: Ctx, q: z.infer<typeof paine
   const ids = ats.map((a: any) => a.id);
   const det = await detalhes(db, ids);
   const prec = await precaucoesAtivas(db, [...new Set(ats.map((a: any) => a.patient_id as string))]);
+  const alg = await alergiasAtivas(db, [...new Set(ats.map((a: any) => a.patient_id as string))]);
   const infusoes = ats.map((a: any) => {
     const d = det.get(a.id)!;
     const pre = d.sinais.find((s: any) => s.fase === 'pre');
@@ -262,7 +264,8 @@ export async function painelEnfermagem(db: Db, ctx: Ctx, q: z.infer<typeof paine
     const itens = d.prescricao?.itens ?? [];
     return {
       id: a.id, atendimento: a.protocol, situacao: a.status, inicio: a.start_at, fim: a.end_at, ciclo: a.cycle_number, poltrona: a.poltrona,
-      paciente: { id: a.patient_id, nome: a.paciente, prontuario: a.prontuario, precaucoes: (prec.get(a.patient_id) ?? []).map((x: any) => ({ tipo: x.tipo, motivo: x.motivo })) },
+      paciente: { id: a.patient_id, nome: a.paciente, prontuario: a.prontuario, precaucoes: (prec.get(a.patient_id) ?? []).map((x: any) => ({ tipo: x.tipo, motivo: x.motivo })),
+                  alergias: alg.get(a.patient_id) ?? [] },
       protocolo: a.protocolo, validacao_farmaceutica: a.pharma_validation_status,
       prescricao: d.prescricao, sinais_pre: !!pre, ultimos_sinais: ultimo, sinais: d.sinais, administracoes: d.adm, reacoes: d.reacoes,
       em_infusao: d.adm.find((x: any) => x.situacao === 'em_andamento')?.droga ?? null,

@@ -21,7 +21,7 @@ export const MODULOS = [
       { nome: 'Home Care', desc: 'Atendimento domiciliar: visitas, equipe e insumos.', status: 'em_breve' },
       { nome: 'Prescrição Eletrônica', desc: 'Prescrição de quimioterapia: dose por superfície corporal, peso ou AUC, dose máxima e cumulativa, dupla checagem da farmácia.', status: 'integrado', ir: { tab: 'quimio' } },
       { nome: 'Pronto-Atendimento', desc: 'Urgência oncológica: chegada, classificação de risco, neutropenia febril e sepse com antibiótico em 60 min, desfecho.', status: 'integrado', ir: { tab: 'pa' } },
-      { nome: 'Prontuário Eletrônico (PEP)', desc: 'Histórico clínico único do paciente.', status: 'em_breve' },
+      { nome: 'Prontuário Eletrônico (PEP)', desc: 'Alergias, problemas por CID-10, evoluções SOAP assinadas com adendo e linha do tempo de todos os módulos.', status: 'integrado', ir: { tab: 'prontuario' } },
       { nome: 'UTI / Terapia Intensiva', desc: 'Mapa dos leitos de UTI: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos', bedKind: 'uti' } },
     ],
   },

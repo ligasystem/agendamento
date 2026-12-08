@@ -189,6 +189,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Nutrição:** avaliação pelo nutricionista com IMC, perda de peso, triagem NRS 2002 calculada e critério de caquexia, metas de
   energia e proteína com alerta fora das faixas da ESPEN e reavaliação programada; prescrição dietética oral ou enteral (uma ativa por
   paciente) com cobertura das metas; a prescrição de quimioterapia avisa risco nutricional e peso diferente da avaliação. Ver ADR-033.
+- **Prontuário eletrônico:** alergias com gravidade (ou "nega alergias" registrado), lista de problemas por CID-10 e evoluções
+  SOAP assinadas que o banco não deixa alterar (correção por adendo); resumo do paciente e linha do tempo de todos os módulos; a alergia
+  ativa aparece na central de infusão e como primeiro alerta da prescrição de quimioterapia. Ver ADR-034.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

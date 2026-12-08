@@ -1522,6 +1522,63 @@ async function main() {
         && nu_pn.resumo.em_risco === 1 && nu_pn.resumo.em_risco_sem_dieta === 1 && nu_pn.resumo.caquexia === 1 && nu_pn.resumo.reavaliacoes_vencidas === 1
         && nu_pn.resumo.dietas_ativas === 1 && nu_pn.pacientes[0]?.paciente.prontuario === 'PR-000101', nu_pn?.resumo);
 
+  section('11zc. Prontuário eletrônico: alergias, problemas, evoluções assinadas com adendo, resumo e linha do tempo');
+  const pe_r = (await call('recepcao', 'GET', '/api/v1/records?prontuario=PR-000101')).body;
+  check('resumo: alergias não verificadas, em quimioterapia, nutrição e exames recentes', pe_r?.alergias?.situacao === 'nao_verificado' && !!pe_r.em_quimioterapia
+        && pe_r.nutricao?.caquexia === true && pe_r.paciente?.idade >= 57 && pe_r.evolucoes?.length === 0, pe_r?.alergias);
+  const pe_al = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/records/allergies', { prontuario: 'PR-000101', ...b });
+  const pe_a1 = await pe_al({ substancia: 'Paclitaxel', categoria: 'medicamento', reacao: 'Broncoespasmo e hipotensão no 1º ciclo', gravidade: 'anafilaxia' });
+  check('alergia registrada', pe_a1.status === 201 && pe_a1.body.situacao === 'ativa', pe_a1.body);
+  check('mesma substância de novo (outra grafia) → 409', (await pe_al({ substancia: 'PACLITAXEL', categoria: 'medicamento', reacao: 'Rash', gravidade: 'leve' })).status === 409);
+  check('gravidade inválida → 400', (await pe_al({ substancia: 'Dipirona', categoria: 'medicamento', reacao: 'Urticária', gravidade: 'severa' })).status === 400);
+  const pe_a2 = await pe_al({ substancia: 'Látex', categoria: 'latex', reacao: 'Dermatite de contato', gravidade: 'leve' });
+  check('nega alergias com alergia ativa → 422', (await call('recepcao', 'POST', '/api/v1/records/no-known-allergies', { prontuario: 'PR-000101' })).body?.erro?.codigo === 'ALERGIAS_ATIVAS');
+  const pe_nka = await call('recepcao', 'POST', '/api/v1/records/no-known-allergies', { prontuario: 'PR-000102' });
+  check('João: nega alergias registrado', pe_nka.body?.alergias?.situacao === 'nega' && !!pe_nka.body.alergias.verificado, pe_nka.body?.alergias);
+  const pe_qc = await call('recepcao', 'POST', '/api/v1/chemo/calculate', { atendimento: qtPc.body?.protocolo, peso: 52, altura: 160, sexo: 'F', idade: 60, creatinina: 0.9 });
+  check('prescrição de QT: alerta de alergia ao paclitaxel em primeiro lugar', /^ALERGIA: Paclitaxel \(anafilaxia/.test(pe_qc.body?.alertas?.[0] ?? ''), pe_qc.body?.alertas);
+  const pe_enf = (await call('recepcao', 'GET', `/api/v1/nursing?data=${en_diaA}`)).body?.infusoes?.find((i: any) => i.id === acA.body?.id);
+  check('central de infusão mostra as alergias', pe_enf?.paciente?.alergias?.map((x: any) => x.substancia).sort().join() === 'Látex,Paclitaxel', pe_enf?.paciente);
+  check('inativar com motivo curto → 400', (await call('recepcao', 'POST', `/api/v1/records/allergies/${pe_a2.body?.id}/inactivate`, { motivo: 'erro' })).status === 400);
+  const pe_in = await call('recepcao', 'POST', `/api/v1/records/allergies/${pe_a2.body?.id}/inactivate`, { motivo: 'Registrada no paciente errado; confirmado com a família' });
+  check('alergia inativada com motivo; de novo → 422', pe_in.body?.situacao === 'inativada' && (await call('recepcao', 'POST',
+    `/api/v1/records/allergies/${pe_a2.body?.id}/inactivate`, { motivo: 'Registrada no paciente errado de novo' })).body?.erro?.codigo === 'ALERGIA_INATIVA', pe_in.body);
+  const pe_pb = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/records/problems', { prontuario: 'PR-000101', ...b });
+  const pe_p1 = await pe_pb({ cid10: 'c509', descricao: 'Neoplasia maligna da mama', inicio: '2026-03-10' });
+  check('problema por CID-10 (normalizado C50.9)', pe_p1.status === 201 && pe_p1.body.cid10 === 'C50.9', pe_p1.body);
+  check('mesmo CID ativo → 409; CID inválido → 400; início futuro → 422', (await pe_pb({ cid10: 'C50.9', descricao: 'Repetido' })).status === 409
+        && (await pe_pb({ cid10: '50X', descricao: 'Inválido' })).status === 400 && (await pe_pb({ cid10: 'D70', descricao: 'Neutropenia', inicio: '2099-01-01' })).body?.erro?.codigo === 'DATA_FUTURA');
+  const pe_p2 = await pe_pb({ cid10: 'D70', descricao: 'Neutropenia induzida por quimioterapia', inicio: today() });
+  const pe_res = await call('recepcao', 'POST', `/api/v1/records/problems/${pe_p2.body?.id}/resolve`, { observacao: 'Neutrófilos recuperados após G-CSF' });
+  check('problema resolvido', pe_res.body?.situacao === 'resolvido' && pe_res.body.resolucao?.data === today(), pe_res.body);
+  const pe_ev = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/records/notes', { prontuario: 'PR-000101', profissional_id: DRA_ANA, tipo: 'consulta', ...b });
+  check('evolução sem avaliação e plano → 400', (await pe_ev({ subjetivo: 'Cansaço' })).status === 400);
+  check('profissional inexistente → 422', (await pe_ev({ profissional_id: '30000000-0000-4000-8000-000000000999', avaliacao: 'Estável', plano: 'Manter' })).body?.erro?.codigo === 'PROFISSIONAL_INVALIDO');
+  const pe_e1 = await pe_ev({ subjetivo: 'Refere náusea grau 1 e inapetência', objetivo: 'PA 120x80, afebril, mucosas hipocoradas +/4',
+    avaliacao: 'Tolerando o ciclo; perda de peso em acompanhamento com a nutrição', plano: 'Manter protocolo, ondansetrona se náusea, retorno em 21 dias' });
+  check('evolução assinada (EVO-AAAA-000001)', pe_e1.status === 201 && /^EVO-\d{4}-000001$/.test(pe_e1.body.codigo) && pe_e1.body.assinado.por.includes('recep'), pe_e1.body);
+  const pe_ad = await call('recepcao', 'POST', `/api/v1/records/notes/${pe_e1.body?.id}/addendum`, { profissional_id: DRA_ANA, texto: 'Correção: PA 130x80 (digitação)' });
+  check('adendo ligado à evolução original', pe_ad.status === 201 && pe_ad.body.adendos?.length === 1 && pe_ad.body.adendos[0].texto.startsWith('Correção'), pe_ad.body);
+  check('adendo de adendo → 422', (await call('recepcao', 'POST', `/api/v1/records/notes/${pe_ad.body?.adendos?.[0]?.id}/addendum`,
+    { profissional_id: DRA_ANA, texto: 'Mais uma correção' })).body?.erro?.codigo === 'ADENDO_DE_ADENDO');
+  let pe_imut = '';
+  const pe_c = await pool.connect();
+  try {
+    await pe_c.query('BEGIN'); await pe_c.query(`SELECT set_config('app.tenant_id','10000000-0000-4000-8000-000000000001',true)`);
+    await pe_c.query(`UPDATE clinical_notes SET plan = 'alterado' WHERE id = $1`, [pe_e1.body?.id]);
+  } catch (e: any) { pe_imut = e.code; } finally { await pe_c.query('ROLLBACK').catch(() => {}); pe_c.release(); }
+  check('a aplicação não consegue alterar uma evolução assinada (permissão negada no banco)', pe_imut === '42501', pe_imut);
+  const pe_r2 = (await call('recepcao', 'GET', '/api/v1/records?prontuario=PR-000101')).body;
+  check('resumo: 1 alergia ativa, 1 inativada, 2 problemas, 1 evolução com adendo', pe_r2?.alergias?.situacao === 'com_alergias' && pe_r2.alergias.ativas.length === 1
+        && pe_r2.alergias.inativadas.length === 1 && pe_r2.problemas.length === 2 && pe_r2.evolucoes.length === 1 && pe_r2.evolucoes[0].adendos.length === 1, pe_r2?.alergias);
+  const pe_tl = (await call('recepcao', 'GET', '/api/v1/records/timeline?prontuario=PR-000101')).body?.eventos ?? [];
+  const pe_tipos = new Set(pe_tl.map((x: any) => x.tipo));
+  check('linha do tempo junta agenda, quimioterapia, laboratório, vacina, nutrição, CCIH, evolução e alergia',
+        ['agendamento', 'quimioterapia', 'laboratorio', 'vacina', 'nutricao', 'dieta', 'antimicrobiano', 'evolucao', 'alergia'].every((t) => pe_tipos.has(t)), [...pe_tipos]);
+  const pe_tf = (await call('recepcao', 'GET', '/api/v1/records/timeline?prontuario=PR-000101&tipo=evolucao')).body?.eventos ?? [];
+  check('linha do tempo filtrada por tipo', pe_tf.length === 2 && pe_tf.every((x: any) => x.tipo === 'evolucao'), pe_tf.length);
+  check('prontuário inexistente → 404', (await call('recepcao', 'GET', '/api/v1/records?prontuario=PR-999999')).status === 404);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

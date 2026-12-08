@@ -105,6 +105,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 032 aplicada no Supabase (08/12/2026), antes do merge do PR da Imunização
 - [x] Nutrição: avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética oral ou enteral, alerta na quimioterapia (migration 033) → [[ADR-033 Nutrição, NRS 2002, caquexia e prescrição dietética]]
 - [x] Migration 033 aplicada no Supabase (08/12/2026), antes do merge do PR da Nutrição
+- [x] Prontuário eletrônico: alergias, problemas por CID-10, evoluções SOAP imutáveis com adendo, resumo e linha do tempo; alergia na QT e na infusão (migration 034) → [[ADR-034 Prontuário eletrônico, alergias e evolução assinada com adendo]]
+- [x] Migration 034 aplicada no Supabase (08/12/2026), antes do merge do PR do Prontuário
+- [ ] Em produção, registrar as alergias conhecidas dos pacientes em tratamento (ou "nega alergias")
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
