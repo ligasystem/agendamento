@@ -120,7 +120,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 038 aplicada no Supabase (08/12/2026), antes do merge do PR do Patrimônio
 - [ ] Em produção, tombar os bens com data e valor de aquisição (ligando os equipamentos) e fazer o primeiro inventário
 - [x] Controle bancário: contas, extrato OFX/CSV, conciliação sugerida, automática e manual (migration 039) → [[ADR-039 Controle bancário, extrato OFX-CSV e conciliação]]
-- [ ] Aplicar a migration 039 no Supabase antes do merge do PR do Controle bancário
+- [x] Migration 039 aplicada no Supabase (08/12/2026), antes do merge do PR do Controle bancário
 - [ ] Em produção, cadastrar as contas bancárias com o saldo de abertura e importar o extrato
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
