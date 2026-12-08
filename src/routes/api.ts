@@ -38,6 +38,9 @@ import {
   atualizarProcedimentoSus, atualizarProfissionalSus, cadastroSus, competenciaSchema, exportarBpa, exportarBpaSchema, fecharBpa, producaoBpa,
   procedimentoSusSchema, profissionalSusSchema, reabrirBpa, reabrirSchema, atualizarPacienteSus, pacienteSusSchema,
 } from '../services/bpa.js';
+import {
+  estornarRetorno, estornoSchema, listaRetornosSchema, listarRecebiveis, listarRetornos, obterRetorno, recebiveisSchema, registrarRetorno, retornoSchema,
+} from '../services/retornoConvenio.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -662,6 +665,29 @@ api.post('/payables/:id/cancel', allow('admin'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = cancelarTituloSchema.parse(req.body);
   res.json(await tx(req, (db) => cancelarTitulo(db, req.ctx, id, b)));
+}));
+
+// Retorno de convênio: a receber por convênio e idade, demonstrativos de pagamento (faturamento); estorno é do admin
+api.get('/receivables', allow('faturamento'), h(async (req, res) => {
+  const q = recebiveisSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarRecebiveis(db, req.ctx, q)));
+}));
+api.get('/insurer-payments', allow('faturamento'), h(async (req, res) => {
+  const q = listaRetornosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarRetornos(db, req.ctx, q)));
+}));
+api.get('/insurer-payments/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterRetorno(db, req.ctx, id)));
+}));
+api.post('/insurer-payments', allow('faturamento'), h(async (req, res) => {
+  const b = retornoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarRetorno(db, req.ctx, b)));
+}));
+api.post('/insurer-payments/:id/reverse', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = estornoSchema.parse(req.body);
+  res.json(await tx(req, (db) => estornarRetorno(db, req.ctx, id, b)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

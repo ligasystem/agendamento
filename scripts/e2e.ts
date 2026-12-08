@@ -632,6 +632,57 @@ async function main() {
   const audB = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${BRUNO}`)).body?.eventos ?? []).map((e: any) => e.acao);
   check('cadastro SUS do profissional auditado', audB.includes('cadastro_sus'), audB);
 
+  section('11l. Retorno de convênio: demonstrativo de pagamento, diferença como glosa, saldo a receber e estorno');
+  const BRAD = '50000000-0000-4000-8000-000000000003';
+  const pBrad = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(902), cpf: '27182818205', nome: 'Caio Bradesco Teste', convenio_id: BRAD });
+  const DB8 = weekday(8);
+  const cons: any[] = [];
+  for (const h of ['09:00', '10:00']) {
+    const a = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: '10101012-ONC1', inicio: `${DB8}T${h}:00-03:00`,
+      sala_id: '40000000-0000-4000-8000-000000000001', profissional_id: DRA_ANA, paciente: { cpf: pBrad.body?.cpf }, convenio_id: BRAD });
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${a.body?.id}/status`, { status: 'realizado' });
+    cons.push(a.body);
+  }
+  check('recepção não vê o retorno de convênio', (await call('recepcao', 'GET', '/api/v1/receivables')).status === 403);
+  const rcv0 = (await call('faturamento', 'GET', `/api/v1/receivables?convenio_id=${BRAD}`)).body;
+  const doCaio = (r: any) => (r?.atendimentos ?? []).filter((x: any) => cons.some((c) => c?.protocolo === x.protocolo));
+  check('2 consultas faturadas a receber (R$ 487,50 cada), na faixa de até 30 dias', doCaio(rcv0).length === 2 && doCaio(rcv0).every((x: any) => x.saldo === 487.5 && x.dias === 0)
+        && rcv0.resumo.por_idade.ate_30 === 975 && rcv0.resumo.a_receber === 975, rcv0?.resumo);
+  const dem = (numero: string, itens: any[], extra = {}) => call('faturamento', 'POST', '/api/v1/insurer-payments', { convenio_id: BRAD, numero, data_demonstrativo: today(), itens, ...extra });
+  check('demonstrativo com data futura → 422', (await dem('DEM-001', [{ atendimento: cons[0].protocolo, valor_pago: 1 }], { data_credito: addD(today(), 2) })).body?.erro?.codigo === 'DATA_FUTURA');
+  check('atendimento de outro convênio → 422', (await dem('DEM-001', [{ atendimento: protQT, valor_pago: 1 }])).body?.erro?.codigo === 'OUTRO_CONVENIO');
+  check('pago acima do saldo → 422', (await dem('DEM-001', [{ atendimento: cons[0].protocolo, valor_pago: 500 }])).body?.erro?.codigo === 'VALOR_ACIMA_DO_SALDO');
+  check('atendimento repetido no demonstrativo → 400', (await dem('DEM-001', [{ atendimento: cons[0].protocolo, valor_pago: 1 }, { atendimento: cons[0].protocolo.toLowerCase(), valor_pago: 1 }])).status === 400);
+  const d1 = await dem('DEM-001', [{ atendimento: cons[0].protocolo, valor_pago: 487.5 },
+    { atendimento: cons[1].protocolo, valor_pago: 400, glosa: { categoria: 'tecnica', codigo_tiss: '2001', motivo: 'Consulta sem relatório médico' } }], { data_credito: today() });
+  check('demonstrativo registrado: R$ 887,50 pagos e a diferença (R$ 87,50) vira glosa aberta', d1.status === 201 && d1.body.total_pago === 887.5
+        && d1.body.total_glosado === 87.5 && d1.body.itens.find((i: any) => i.protocolo === cons[1].protocolo)?.glosa?.situacao === 'aberta', d1.body);
+  check('mesmo demonstrativo de novo → 409', (await dem('DEM-001', [{ atendimento: cons[0].protocolo, valor_pago: 1 }])).body?.erro?.codigo === 'DEMONSTRATIVO_JA_REGISTRADO');
+  const rcv1 = (await call('faturamento', 'GET', `/api/v1/receivables?convenio_id=${BRAD}&situacao=todos`)).body;
+  const c2 = doCaio(rcv1).find((x: any) => x.protocolo === cons[1].protocolo);
+  check('saldo zerado; a glosa fica em disputa', doCaio(rcv1).every((x: any) => x.saldo === 0) && c2?.pago === 400 && c2.em_disputa === 87.5 && rcv1.resumo.a_receber === 0
+        && rcv1.resumo.em_disputa === 87.5 && rcv1.resumo.recebido_no_mes === 887.5, rcv1?.resumo);
+  check('glosa não passa do saldo depois do pagamento → 422', (await call('faturamento', 'POST', '/api/v1/denials',
+    { atendimento: cons[0].protocolo, categoria: 'administrativa', motivo: 'Teste', valor: 10 })).body?.erro?.codigo === 'VALOR_ACIMA_DO_FATURADO');
+  const gR = d1.body.itens.find((i: any) => i.glosa).glosa.id;
+  await call('faturamento', 'POST', `/api/v1/denials/${gR}/appeal`, { justificativa: 'Relatório médico anexado ao recurso' });
+  await call('faturamento', 'POST', `/api/v1/denials/${gR}/decision`, { resultado: 'revertida' });
+  check('glosa revertida volta a ser saldo a receber', (await call('faturamento', 'GET', `/api/v1/receivables?convenio_id=${BRAD}`)).body?.resumo?.a_receber === 87.5);
+  const d2 = await dem('DEM-002', [{ atendimento: cons[1].guia ?? cons[1].protocolo, valor_pago: 87.5 }]);
+  check('pagamento do recurso quita o atendimento', d2.status === 201 && (await call('faturamento', 'GET', `/api/v1/receivables?convenio_id=${BRAD}`)).body?.resumo?.a_receber === 0, d2.body);
+  check('faturamento não estorna → 403', (await call('faturamento', 'POST', `/api/v1/insurer-payments/${d2.body.id}/reverse`, { motivo: 'Lançado em duplicidade' })).status === 403);
+  const est = await call('admin', 'POST', `/api/v1/insurer-payments/${d2.body.id}/reverse`, { motivo: 'Crédito não caiu na conta' });
+  check('admin estorna: o valor volta a receber', est.body?.situacao === 'estornado' && est.body.avisos.length === 0
+        && (await call('faturamento', 'GET', `/api/v1/receivables?convenio_id=${BRAD}`)).body?.resumo?.a_receber === 87.5, est.body);
+  check('estornar de novo → 409', (await call('admin', 'POST', `/api/v1/insurer-payments/${d2.body.id}/reverse`, { motivo: 'de novo' })).body?.erro?.codigo === 'JA_ESTORNADO');
+  check('número estornado pode ser registrado de novo', (await dem('DEM-002', [{ atendimento: cons[1].protocolo, valor_pago: 87.5 }])).status === 201);
+  const est1 = await call('admin', 'POST', `/api/v1/insurer-payments/${d1.body.id}/reverse`, { motivo: 'Demonstrativo trocado' });
+  check('estorno avisa que a glosa gerada continua na aba Glosas', est1.body?.avisos?.length === 1, est1.body);
+  const lstRet = (await call('faturamento', 'GET', `/api/v1/insurer-payments?convenio_id=${BRAD}`)).body?.retornos ?? [];
+  check('lista de demonstrativos com situação', lstRet.length === 3 && lstRet.filter((r: any) => r.situacao === 'estornado').length === 2, lstRet.map((r: any) => [r.numero, r.situacao]));
+  const audR = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${d2.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do demonstrativo (registro, estorno)', audR.join() === 'registro,estorno', audR);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

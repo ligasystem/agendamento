@@ -102,7 +102,7 @@ export const MODULOS = [
       { nome: 'Controle Bancário', desc: 'Contas, conciliação e extratos.', status: 'em_breve' },
       { nome: 'Fluxo de Caixa', desc: 'Entradas e saídas previstas e realizadas.', status: 'em_breve' },
       { nome: 'Repasses a Terceiros / Médicos', desc: 'Produção por profissional e procedimento (CSV), base para o cálculo dos honorários.', status: 'integrado', ir: { tab: 'relatorios' } },
-      { nome: 'Retorno de Convênio', desc: 'Pagamentos recebidos e demonstrativos.', status: 'em_breve' },
+      { nome: 'Retorno de Convênio', desc: 'Demonstrativos de pagamento, diferença como glosa e saldo a receber por convênio e idade.', status: 'integrado', ir: { tab: 'retorno' } },
       { nome: 'Tesouraria', desc: 'Caixa, aplicações e movimentações.', status: 'em_breve' },
     ],
   },

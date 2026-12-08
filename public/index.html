@@ -56,6 +56,7 @@
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="bpa" data-apac-fat>SUS BPA</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
+        <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
@@ -270,6 +271,23 @@
         <div id="bpC"></div>
         <h3 class="mn-h">BPA-I (individualizado)</h3>
         <div id="bpI"></div>
+      </section>
+
+      <!-- RETORNO DE CONVÊNIO -->
+      <section id="tab-retorno" class="tab" hidden>
+        <div class="toolbar">
+          <select id="rcConvenio"><option value="">Todos os convênios</option></select>
+          <select id="rcSituacao"><option value="a_receber">A receber</option><option value="quitados">Quitados</option><option value="todos">Todos</option></select>
+          <button id="rcRefresh">Atualizar</button>
+          <button id="rcNovo" class="primary">Registrar demonstrativo</button>
+        </div>
+        <div id="rcResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Por convênio</h3>
+        <div id="rcConv"></div>
+        <h3 class="mn-h">Atendimentos faturados</h3>
+        <div id="rcList"></div>
+        <h3 class="mn-h">Demonstrativos registrados (este ano)</h3>
+        <div id="rcDem"></div>
       </section>
 
       <!-- CONTAS A PAGAR -->

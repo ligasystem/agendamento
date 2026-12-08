@@ -128,3 +128,5 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-pago { background: var(--ok-bg); color: var(--ok); }
 .b-reaberta { background: var(--warn-bg); color: var(--warn); }
 .b-fechada { background: var(--ok-bg); color: var(--ok); }
+.b-registrado, .b-quitado { background: var(--ok-bg); color: var(--ok); }
+.b-estornado { background: var(--err-bg); color: var(--err); }

@@ -74,6 +74,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 017 aplicada no Supabase (08/12/2026), antes do merge do PR de Contas a pagar
 - [x] SUS BPA: produção ambulatorial em BPA-C/BPA-I, pendências de cadastro e fechamento (migration 018) → [[ADR-017 SUS BPA a partir dos atendimentos realizados]]
 - [x] Migration 018 aplicada no Supabase (08/12/2026), antes do merge do PR do SUS BPA
+- [x] Retorno de convênio: demonstrativos de pagamento, diferença como glosa e saldo a receber (migration 019) → [[ADR-018 Retorno de convênio e saldo a receber]]
+- [ ] Migration 019 no Supabase, antes do merge do PR do Retorno de convênio
 - [ ] Em produção, cadastrar o SUS como convênio (tipo sus), o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
 - [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente

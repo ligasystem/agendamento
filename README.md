@@ -77,6 +77,7 @@ db/migrations/015_glosas.sql      glosas de convênio e recursos
 db/migrations/016_compras.sql     compras: fornecedores e pedidos com entrada no estoque
 db/migrations/017_contas_pagar.sql contas a pagar: títulos do pedido recebido e avulsos
 db/migrations/018_bpa.sql          SUS BPA: SIGTAP/instrumento, CBO e fechamento da competência
+db/migrations/019_retorno_convenio.sql retorno de convênio: demonstrativos de pagamento por atendimento
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
 src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos, glosas, compras
@@ -136,6 +137,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
+- **Retorno de convênio:** o faturamento registra o demonstrativo de pagamento da operadora (número, data e crédito)
+  com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
+  glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
