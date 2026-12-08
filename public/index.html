@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LigaSystem — Central de Agendamento Oncológico</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="hub.css">
 </head>
 <body>
   <!-- Login por API Key (papéis: recepcao, farmacia, faturamento, admin) -->
@@ -44,9 +45,10 @@
 
   <div id="app" hidden>
     <header class="topbar">
-      <div class="brand">LigaSystem <span id="tenantName"></span></div>
+      <button type="button" class="brand" id="brandHome" title="Voltar ao menu Liga System">LigaSystem <span id="tenantName"></span></button>
       <nav id="tabs">
-        <button data-tab="agenda" class="active">Agenda</button>
+        <button data-tab="inicio" class="active">Liga System</button>
+        <button data-tab="agenda">Agenda</button>
         <button data-tab="pacientes">Pacientes</button>
         <button data-tab="novo">Novo agendamento</button>
         <button data-tab="estoque">Estoque</button>
@@ -61,8 +63,11 @@
     </header>
 
     <main>
+      <!-- LIGA SYSTEM: menu radial com os macro-módulos (public/hub.js + public/modules.js) -->
+      <section id="tab-inicio" class="tab"><div id="hubRoot"></div></section>
+
       <!-- AGENDA -->
-      <section id="tab-agenda" class="tab">
+      <section id="tab-agenda" class="tab" hidden>
         <div class="toolbar">
           <input type="date" id="agDate">
           <select id="agType">

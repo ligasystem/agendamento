@@ -1,4 +1,5 @@
 // LigaSystem — Web UI (Recepção · Farmácia · Faturamento · Admin). Vanilla JS, consome /api/v1.
+import { initHub } from './hub.js';
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(String(v).replaceAll('_', ' '))}</span>` : '');
@@ -128,7 +129,22 @@ async function boot() {
   document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   fillNewForm(); loadAgenda();
+  if (!hubPronto) { initHub($('#hubRoot'), { navigate: irPara, getRole: () => state.me?.papel }); hubPronto = true; }
 }
+
+// ------------------------------------------------------------------ menu Liga System (tela inicial)
+let hubPronto = false;
+/** Leva a um submódulo integrado: { tab, agType?, finStatus? } (ver public/modules.js). */
+function irPara(ir) {
+  const botao = document.querySelector(`#tabs button[data-tab="${ir?.tab}"]`);
+  if (!botao) return toast('Esta tela ainda não existe no sistema', true);
+  if (botao.hidden) return toast('Seu perfil não tem acesso a esta tela. Fale com o administrador do hospital.', true);
+  if (ir.tab === 'agenda') $('#agType').value = ir.agType ?? '';
+  if (ir.tab === 'financeiro') $('#finStatus').value = ir.finStatus ?? '';
+  botao.click();
+  window.scrollTo({ top: 0 });
+}
+$('#brandHome').onclick = () => document.querySelector('#tabs button[data-tab="inicio"]').click();
 
 // ------------------------------------------------------------------ abas
 document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
