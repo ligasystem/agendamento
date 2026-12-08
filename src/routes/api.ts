@@ -72,6 +72,7 @@ import * as pep from '../services/prontuario.js';
 import * as sos from '../services/sos.js';
 import * as cst from '../services/custos.js';
 import * as orc from '../services/orcamento.js';
+import * as pat from '../services/patrimonio.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -839,6 +840,42 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Patrimônio: bens, depreciação, transferência, baixa e inventário físico
+api.get('/assets', allow('faturamento'), h(async (req, res) => {
+  const q = pat.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => pat.listar(db, req.ctx, q)));
+}));
+api.post('/assets', allow('faturamento'), h(async (req, res) => {
+  const b = pat.bemSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pat.incluir(db, req.ctx, b)));
+}));
+api.get('/assets/inventories', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => pat.listarInventarios(db))); }));
+api.post('/assets/inventories', allow('faturamento'), h(async (req, res) => { res.status(201).json(await tx(req, (db) => pat.abrirInventario(db, req.ctx))); }));
+api.get('/assets/inventories/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => pat.obterInventario(db, req.ctx, id)));
+}));
+api.post('/assets/inventories/:id/counts', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pat.conferenciaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pat.conferir(db, req.ctx, id, b)));
+}));
+api.post('/assets/inventories/:id/close', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => pat.encerrarInventario(db, req.ctx, id)));
+}));
+api.get('/assets/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => pat.obter(db, req.ctx, id)));
+}));
+api.post('/assets/:id/transfer', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pat.transferenciaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pat.transferir(db, req.ctx, id, b)));
+}));
+api.post('/assets/:id/dispose', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pat.baixaSchema.parse(req.body);
+  res.json(await tx(req, (db) => pat.baixar(db, req.ctx, id, b)));
 }));
 
 // Orçamento anual por centro de custo: planejado x realizado

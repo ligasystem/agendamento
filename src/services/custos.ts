@@ -5,6 +5,7 @@
  *  - rateio de cada conta a pagar entre centros, somando 100%, substituído por inteiro a cada alteração;
  *  - relatório da competência (AAAA-MM), calculado na hora:
  *      despesas diretas = contas a pagar (não canceladas, vencimento na competência) × percentual do rateio;
+ *      depreciação = bens do patrimônio do centro (ADR-038);
  *      materiais = baixas de estoque ligadas a atendimentos × custo médio de compra (pedidos recebidos);
  *      absorção = custo dos centros auxiliares e administrativos distribuído aos produtivos na proporção dos
  *        atendimentos realizados (método direto, um passo);
@@ -17,6 +18,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { depreciacaoCompetencia } from './patrimonio.js';
 
 const SALAS = ['consultorio', 'sala_exame', 'sala_cirurgica', 'infusao', 'rpa', 'laboratorio'] as const;
 export const CENTROS_PADRAO: { codigo: string; nome: string; tipo: 'produtivo' | 'auxiliar' | 'administrativo'; salas: (typeof SALAS)[number][] }[] = [
@@ -129,6 +131,7 @@ export async function relatorio(db: Db, ctx: Ctx, q: z.infer<typeof competenciaS
   const porSala = new Map<string, string>();
   for (const c of centros) for (const s of c.salas) porSala.set(s, c.id);
   const preco = await custoMedio(db);
+  const dep = await depreciacaoCompetencia(db, q.competencia);
 
   const [{ rows: desp }, { rows: semRateio }, { rows: baixas }, { rows: ats }, { rows: rec }, { rows: itensProc }] = await Promise.all([
     db.query(`SELECT a.cost_center_id AS centro, sum(p.amount * a.percent / 100)::float AS valor
@@ -150,8 +153,10 @@ export async function relatorio(db: Db, ctx: Ctx, q: z.infer<typeof competenciaS
     db.query(`SELECT pi.procedure_id, pi.inventory_item_id AS item, pi.quantity::float AS qtd FROM procedure_items pi`),
   ]);
 
-  const linha = new Map<string, any>(centros.map((c) => [c.id, { ...c, despesas_diretas: 0, materiais: 0, rateio_recebido: 0, rateio_enviado: 0, atendimentos: 0, receita: 0 }]));
+  const linha = new Map<string, any>(centros.map((c) => [c.id, { ...c, despesas_diretas: 0, materiais: 0, depreciacao: 0, rateio_recebido: 0, rateio_enviado: 0, atendimentos: 0, receita: 0 }]));
   for (const d of desp) if (linha.has(d.centro)) linha.get(d.centro).despesas_diretas += d.valor;
+  let depForaDeCentro = dep.semCentro;
+  for (const [c, v] of dep.porCentro) { if (linha.has(c)) linha.get(c).depreciacao += v; else depForaDeCentro += v; }
   const semPreco = new Set<string>();
   let baixasSemCentro = 0;
   for (const b of baixas) {
@@ -173,17 +178,17 @@ export async function relatorio(db: Db, ctx: Ctx, q: z.infer<typeof competenciaS
   const totalAts = produtivos.reduce((s, l) => s + l.atendimentos, 0);
   let naoAbsorvido = 0;
   for (const l of [...linha.values()].filter((x) => x.tipo !== 'produtivo')) {
-    const custo = l.despesas_diretas + l.materiais;
+    const custo = l.despesas_diretas + l.materiais + l.depreciacao;
     if (!custo) continue;
     if (!totalAts) { naoAbsorvido += custo; continue; }
     l.rateio_enviado = custo;
     for (const p of produtivos) p.rateio_recebido += custo * (p.atendimentos / totalAts);
   }
   const out = [...linha.values()].map((l) => {
-    const custo = l.despesas_diretas + l.materiais + l.rateio_recebido - l.rateio_enviado;
+    const custo = l.despesas_diretas + l.materiais + l.depreciacao + l.rateio_recebido - l.rateio_enviado;
     const resultado = l.tipo === 'produtivo' ? l.receita - custo : null;
     return {
-      id: l.id, codigo: l.codigo, nome: l.nome, tipo: l.tipo, despesas_diretas: r2(l.despesas_diretas), materiais: r2(l.materiais),
+      id: l.id, codigo: l.codigo, nome: l.nome, tipo: l.tipo, despesas_diretas: r2(l.despesas_diretas), materiais: r2(l.materiais), depreciacao: r2(l.depreciacao),
       rateio_recebido: r2(l.rateio_recebido), rateio_enviado: r2(l.rateio_enviado), custo_total: r2(custo), atendimentos: l.atendimentos,
       custo_por_atendimento: l.atendimentos ? r2(custo / l.atendimentos) : null,
       custo_indireto_por_atendimento: l.atendimentos ? r2((custo - l.materiais) / l.atendimentos) : null,
@@ -214,12 +219,12 @@ export async function relatorio(db: Db, ctx: Ctx, q: z.infer<typeof competenciaS
   const soma = (k: string) => r2(out.reduce((s: number, x: any) => s + (x[k] ?? 0), 0));
   return {
     competencia: q.competencia, centros: out,
-    totais: { despesas_diretas: soma('despesas_diretas'), materiais: soma('materiais'), receita: soma('receita'), atendimentos: totalAts,
+    totais: { despesas_diretas: soma('despesas_diretas'), materiais: soma('materiais'), depreciacao: soma('depreciacao'), receita: soma('receita'), atendimentos: totalAts,
               custo_total: r2(out.filter((x) => x.tipo === 'produtivo').reduce((s, x) => s + x.custo_total, 0)), nao_absorvido: r2(naoAbsorvido) },
     procedimentos,
     pendencias: {
       contas_sem_rateio: semRateio[0].n, valor_sem_rateio: r2(semRateio[0].valor), baixas_sem_centro: r2(baixasSemCentro),
-      itens_sem_preco: [...semPreco].sort(), atendimentos_sem_centro: atsSemCentro, sem_centros: centros.length === 0,
+      itens_sem_preco: [...semPreco].sort(), atendimentos_sem_centro: atsSemCentro, depreciacao_sem_centro: r2(depForaDeCentro), sem_centros: centros.length === 0,
     },
   };
 }
