@@ -113,6 +113,20 @@ export async function listarGlosas(db: Db, ctx: Ctx, q: z.infer<typeof listaGlos
   };
 }
 
+/** Partes do valor faturado de um atendimento ($1 = registro financeiro): pago (demonstrativos não estornados),
+ *  glosa retida (glosado − recuperado; em disputa conta inteira) e em disputa (glosa aberta ou recorrida). */
+export const partesDoFaturado = (f = 'f') => `
+  ${f}.amount_expected AS faturado,
+  coalesce((SELECT sum(pi.paid_amount) FROM insurer_payment_items pi JOIN insurer_payments ip ON ip.id = pi.payment_id
+             WHERE pi.financial_record_id = ${f}.id AND ip.status = 'registrado'), 0) AS pago,
+  coalesce((SELECT sum(g.amount - coalesce(g.recovered_amount, 0)) FROM claim_denials g WHERE g.financial_record_id = ${f}.id), 0) AS glosa_retida,
+  coalesce((SELECT sum(g.amount) FROM claim_denials g WHERE g.financial_record_id = ${f}.id AND g.status IN ('aberta','recorrida')), 0) AS em_disputa`;
+/** Saldo a receber = faturado − pago − glosa retida. */
+export async function saldoAReceber(db: Db, financialRecordId: string) {
+  const { rows: [r] } = await db.query(`SELECT ${partesDoFaturado('f')} FROM financial_records f WHERE f.id = $1`, [financialRecordId]);
+  return Math.round((Number(r.faturado) - Number(r.pago) - Number(r.glosa_retida)) * 100) / 100;
+}
+
 async function obter(db: Db, id: string, lock = false) {
   const { rows: [g] } = await db.query(`${SELECT} WHERE g.id = $1${lock ? ' FOR UPDATE OF g' : ''}`, [id]);
   if (!g) throw notFound('Glosa');
@@ -130,10 +144,9 @@ export async function registrarGlosa(db: Db, ctx: Ctx, b: z.infer<typeof glosaSc
   const f = rows[0];
   if (!f.insurer_id || !['convenio', 'sus'].includes(f.kind)) throw new AppError(422, 'SEM_CONVENIO', 'Glosa só existe em atendimento de convênio ou SUS');
   if (f.status !== 'faturado') throw new AppError(422, 'NAO_FATURADO', `O atendimento ${f.protocol} ainda não foi faturado`);
-  const { rows: [s] } = await db.query(`SELECT coalesce(sum(amount), 0) AS total FROM claim_denials WHERE financial_record_id = $1 AND status <> 'revertida'`, [f.id]);
-  const saldo = Number(f.amount_expected) - Number(s.total);
+  const saldo = await saldoAReceber(db, f.id);
   if (b.valor > saldo + 0.001) {
-    throw new AppError(422, 'VALOR_ACIMA_DO_FATURADO', `A glosa passa do valor faturado: restam R$ ${saldo.toFixed(2).replace('.', ',')} sem glosa neste atendimento`);
+    throw new AppError(422, 'VALOR_ACIMA_DO_FATURADO', `A glosa passa do saldo do atendimento: restam R$ ${saldo.toFixed(2).replace('.', ',')} sem pagamento nem glosa`);
   }
   const demonstrativo = b.data_demonstrativo ?? hojeLocal(ctx);
   if (demonstrativo > hojeLocal(ctx)) throw new AppError(422, 'DATA_FUTURA', 'A data do demonstrativo não pode ser futura');

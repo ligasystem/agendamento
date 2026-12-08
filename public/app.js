@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1024,6 +1024,83 @@ $('#cpNova').onclick = run(async () => {
   const r = await api('POST', '/payables', { descricao: f.descricao, categoria: f.categoria, fornecedor_id: f.fornecedor_id || undefined, documento: f.documento || undefined,
     valor: reaisCampo(f.valor), vencimento: f.vencimento, parcelas: Number(f.parcelas) || 1 });
   toast(`${r.titulos.length} título(s) lançado(s)`); loadPayables();
+});
+
+// ------------------------------------------------------------------ retorno de convênio
+let rcCache = null;
+const loadReturns = run(async () => {
+  const conv = $('#rcConvenio').value;
+  const qs = new URLSearchParams({ situacao: $('#rcSituacao').value });
+  if (conv) qs.set('convenio_id', conv);
+  const [r, d] = await Promise.all([api('GET', `/receivables?${qs}`), api('GET', `/insurer-payments${conv ? `?convenio_id=${conv}` : ''}`)]);
+  rcCache = r;
+  if ($('#rcConvenio').options.length === 1) $('#rcConvenio').insertAdjacentHTML('beforeend', r.convenios.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''));
+  const s = r.resumo, idade = s.por_idade;
+  $('#rcResumo').innerHTML = `<div><b>${brl(s.a_receber)}</b>a receber (${s.atendimentos_em_aberto})</div><div><b>${brl(s.em_disputa)}</b>em disputa (glosas)</div>
+    <div><b>${brl(s.recebido_no_mes)}</b>recebido no mês</div><div><b>${brl(idade.ate_30)}</b>até 30 dias</div><div><b>${brl(idade.de_31_a_60)}</b>31 a 60 dias</div>
+    <div class="${idade.de_61_a_90 ? 'err' : ''}"><b>${brl(idade.de_61_a_90)}</b>61 a 90 dias</div><div class="${idade.acima_90 ? 'err' : ''}"><b>${brl(idade.acima_90)}</b>mais de 90 dias</div>`;
+  $('#rcConv').innerHTML = table([['Convênio', (c) => esc(c.nome)], ['Faturado', (c) => brl(c.faturado)], ['Pago', (c) => brl(c.pago)],
+    ['Glosa retida', (c) => brl(c.glosa_retida)], ['Em disputa', (c) => brl(c.em_disputa)], ['A receber', (c) => `<b>${brl(c.saldo)}</b> <span class="muted">(${c.atendimentos_em_aberto})</span>`]], r.por_convenio);
+  $('#rcList').innerHTML = table([
+    ['Atendimento', (a) => `${esc(a.paciente)}<div class="sub">${esc(a.protocolo)}${a.guia ? ` · guia ${esc(a.guia)}` : ''} · ${diaBR(a.data_atendimento)}</div><div class="sub">${esc(a.procedimento)}</div>`],
+    ['Convênio', (a) => `${esc(a.convenio.nome)}<div class="sub">faturado ${diaBR(a.faturado_em)} · ${a.dias} dia(s)</div>`],
+    ['Faturado', (a) => brl(a.faturado)], ['Pago', (a) => brl(a.pago)],
+    ['Glosa', (a) => `${a.glosa_retida ? brl(a.glosa_retida) : '—'}${a.em_disputa ? `<div class="sub">${brl(a.em_disputa)} em disputa</div>` : ''}`],
+    ['Saldo', (a) => a.saldo > 0 ? `<b${a.dias > 60 ? ' style="color:var(--err)"' : ''}>${brl(a.saldo)}</b>` : badge('quitado')],
+  ], r.atendimentos);
+  $('#rcDem').innerHTML = table([
+    ['Demonstrativo', (x) => `<b>${esc(x.numero)}</b><div class="sub">${esc(x.convenio.nome)}</div>`],
+    ['Datas', (x) => `${diaBR(x.data_demonstrativo)}<div class="sub">crédito ${diaBR(x.data_credito)}</div>`],
+    ['Pago', (x) => `${brl(x.total_pago)}<div class="sub">${x.atendimentos} atendimento(s)</div>`], ['Glosado', (x) => x.total_glosado ? brl(x.total_glosado) : '—'],
+    ['Situação', (x) => `${badge(x.situacao)}${x.estorno ? `<div class="sub">${esc(x.estorno.motivo)}</div>` : ''}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-rc-ver="${x.id}">Detalhes</button>${x.situacao === 'registrado' && state.me?.papel === 'admin'
+      ? `<button class="sm" data-rc-est="${x.id}">Estornar</button>` : ''}</div>`],
+  ], d.retornos);
+  document.querySelectorAll('[data-rc-ver]').forEach((b) => b.onclick = run(async () => {
+    const x = await api('GET', `/insurer-payments/${b.dataset.rcVer}`);
+    $('#modalBody').innerHTML = `<h2>Demonstrativo ${esc(x.numero)} · ${esc(x.convenio.nome)}</h2>
+      <p class="muted">${diaBR(x.data_demonstrativo)} · crédito ${diaBR(x.data_credito)} · ${brl(x.total_pago)} pago · registrado por ${esc(x.registrado_por)}</p>
+      ${x.observacao ? `<p>${esc(x.observacao)}</p>` : ''}
+      ${table([['Atendimento', (i) => `${esc(i.paciente)}<div class="sub">${esc(i.protocolo)} · ${esc(i.procedimento)}</div>`], ['Faturado', (i) => brl(i.faturado)],
+               ['Pago', (i) => brl(i.pago)], ['Glosa', (i) => i.glosa ? `${brl(i.glosa.valor)} ${badge(i.glosa.situacao)}` : '—']], x.itens)}`;
+    $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+  }));
+  document.querySelectorAll('[data-rc-est]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Estornar demonstrativo', '<p class="muted">Os valores voltam a ficar a receber. Glosas geradas por ele continuam na aba Glosas.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f?.motivo) return;
+    const r2 = await api('POST', `/insurer-payments/${b.dataset.rcEst}/reverse`, f);
+    toast(r2.avisos?.[0] ?? 'Demonstrativo estornado'); loadReturns();
+  }));
+});
+['#rcConvenio', '#rcSituacao'].forEach((s) => $(s).onchange = loadReturns); $('#rcRefresh').onclick = loadReturns;
+
+$('#rcNovo').onclick = run(async () => {
+  const convs = rcCache?.convenios ?? (await api('GET', '/receivables')).convenios;
+  const f1 = await ask('Registrar demonstrativo', '<p class="muted">Do demonstrativo de pagamento da operadora.</p>', [
+    { name: 'convenio_id', label: 'Convênio', options: convs.map((c) => [c.id, c.nome]) },
+    { name: 'numero', label: 'Nº do demonstrativo / lote', required: true },
+    { name: 'data_demonstrativo', label: 'Data do demonstrativo', type: 'date', value: today(), required: true },
+    { name: 'data_credito', label: 'Data do crédito na conta', type: 'date', value: today() }]);
+  if (!f1) return;
+  const abertos = (await api('GET', `/receivables?convenio_id=${f1.convenio_id}`)).atendimentos;
+  if (!abertos.length) return toast('Esse convênio não tem atendimento faturado a receber', true);
+  const f2 = await ask(`Demonstrativo ${f1.numero}: valores pagos`,
+    '<p class="muted">Deixe em branco o que não veio neste demonstrativo. O valor já vem com o saldo a receber.</p>', [
+      ...abertos.map((a) => ({ name: `p_${a.id}`, label: `${a.protocolo} · ${a.paciente} · ${a.procedimento} (saldo ${brl(a.saldo)})`, type: 'number', step: '0.01', value: String(a.saldo) })),
+      { name: 'glosar', label: 'O que veio a menos', options: [['sim', 'Registrar a diferença como glosa'], ['nao', 'Deixar a receber (pode vir em outro demonstrativo)']] },
+      { name: 'categoria', label: 'Categoria da glosa', options: Object.entries(CATEGORIA_GLOSA) },
+      { name: 'motivo', label: 'Motivo da glosa (do demonstrativo)' }]);
+  if (!f2) return;
+  const itens = abertos.filter((a) => f2[`p_${a.id}`] !== '').map((a) => {
+    const pago = reaisCampo(f2[`p_${a.id}`]);
+    const it = { atendimento: a.protocolo, valor_pago: pago };
+    if (f2.glosar === 'sim' && pago < a.saldo) it.glosa = { categoria: f2.categoria, motivo: f2.motivo || 'Diferença do demonstrativo de pagamento' };
+    return it;
+  });
+  if (!itens.length) return toast('Nenhum valor informado', true);
+  const x = await api('POST', '/insurer-payments', { convenio_id: f1.convenio_id, numero: f1.numero, data_demonstrativo: f1.data_demonstrativo,
+    data_credito: f1.data_credito || undefined, itens });
+  toast(`Demonstrativo registrado: ${brl(x.total_pago)} pago${x.total_glosado ? `, ${brl(x.total_glosado)} em glosa` : ''}`); loadReturns();
 });
 
 // ------------------------------------------------------------------ gestão de laudos
