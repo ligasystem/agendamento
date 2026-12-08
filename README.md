@@ -180,6 +180,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Laboratório:** catálogo de analitos com referência e valores críticos (catálogo padrão para revisar), pedido, coleta, resultados
   sinalizados, valor crítico comunicado com leitura de volta e liberação por outra pessoa; o hemograma e a creatinina liberados em 7 dias
   entram no cálculo e nos alertas da prescrição de quimioterapia. Ver ADR-030.
+- **CCIH:** pedido de antimicrobiano com decisão da CCIH (quem registra não decide), revisão obrigatória no 3º dia e alertas de
+  cultura, profilaxia longa e duração; IRAS por sítio e dispositivo com germe multirresistente, que abre precaução de contato; precauções
+  de isolamento visíveis na central de infusão, encerradas só pela CCIH. Ver ADR-031.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
