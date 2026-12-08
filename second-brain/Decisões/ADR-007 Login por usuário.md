@@ -16,7 +16,7 @@ trocar a chave afetava todos e não havia como bloquear uma pessoa. Para dados d
 - Senha: hash **scrypt** calculado na API (Node `crypto`, sem dependência); o banco nunca vê a senha.
 - Sessão: token aleatório `lss_…` enviado como Bearer; no banco só o SHA-256. Expira com 2 h sem uso ou 12 h no total.
 - Login antes de conhecer o tenant via funções `auth_*` SECURITY DEFINER mínimas (como `auth_api_key`).
-- Proteções: mesma resposta para e-mail inexistente e senha errada (inclusive no tempo), bloqueio de 15 min após 5 erros, limite por IP.
+- Proteções: mesma resposta para e-mail inexistente e senha errada (inclusive no tempo), limite por IP (20 tentativas em 15 min). O bloqueio de 15 min por usuário após 5 erros foi retirado em dez/2026, a pedido do hospital: senhas erradas não travam mais a conta.
 - Senha provisória gerada pelo sistema; troca obrigatória no primeiro acesso e após redefinição (demais rotas bloqueadas até trocar).
 - Admin do hospital gerencia usuários no painel; o hospital nunca fica sem admin ativo. Primeiro admin via `npm run user:create`.
 - Chaves de API continuam para **integrações** (agente do WhatsApp).

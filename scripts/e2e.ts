@@ -277,10 +277,10 @@ async function main() {
   await call('admin', 'PATCH', `/api/v1/users/${nu.body.usuario.id}`, { ativo: true });
   for (let i = 0; i < 4; i++) await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'errada' + i });
   const lock = await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'errada5' });
-  check('5 senhas erradas → bloqueio de 15 min (mesmo com a senha certa)', lock.status === 423
-        && (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'NovaSenha2026' })).status === 423, lock.body);
+  check('5 senhas erradas não bloqueiam o usuário: a senha certa ainda entra', lock.status === 401
+        && (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: 'NovaSenha2026' })).status === 200, lock.body);
   const rs2 = await call('admin', 'POST', `/api/v1/users/${nu.body.usuario.id}/reset-password`);
-  check('admin redefine a senha: desbloqueia e exige troca de novo',
+  check('admin redefine a senha e exige troca de novo',
         (await raw('POST', '/api/v1/auth/login', { email: 'rita@hospital.test', senha: rs2.body?.senha_provisoria })).status === 200, rs2.body);
   const ad = await call('admin', 'POST', '/api/v1/users', { nome: 'Único Admin', email: 'admin@hospital.test', papel: 'admin' });
   check('não deixa o hospital sem admin ativo', (await call('admin', 'PATCH', `/api/v1/users/${ad.body.usuario.id}`, { papel: 'recepcao' })).body?.erro?.codigo === 'ULTIMO_ADMIN');

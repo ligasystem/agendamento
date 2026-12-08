@@ -534,7 +534,7 @@ const loadUsers = run(async () => {
   $('#userList').innerHTML = table([
     ['Nome', (u) => `<b>${esc(u.nome)}</b><div class="sub">${esc(u.email)}</div>`],
     ['Papel', (u) => esc(papelNome(u.papel))],
-    ['Situação', (u) => `${badge(u.ativo ? 'ativo' : 'inativo')}${u.bloqueado ? ' ' + badge('bloqueado') : ''}${
+    ['Situação', (u) => `${badge(u.ativo ? 'ativo' : 'inativo')}${
       u.troca_senha_pendente ? '<div class="sub">aguardando primeiro acesso</div>' : ''}`],
     ['Último acesso', (u) => (u.ultimo_acesso ? new Date(u.ultimo_acesso).toLocaleString('pt-BR', { timeZone: state.tz }) : '<span class="muted">nunca</span>')],
     ['', (u) => u.email === state.me.email ? '<span class="muted small">você</span>' : `<div class="actions">
