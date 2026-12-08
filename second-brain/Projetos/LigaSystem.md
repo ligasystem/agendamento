@@ -57,6 +57,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Integração com o LigaZap pronta na API (rotas `/api/v1/ligazap`, migration 010) → [[ADR-008 Integração com o LigaZap]]
 - [x] Tela inicial Liga System: menu radial com os 10 macro-módulos de gestão hospitalar (`public/modules.js`) → [[ADR-009 Menu radial Liga System]]
 - [x] Telas de gestão ligadas ao menu: Centro Cirúrgico, Gestão de Leitos, Indicadores e Relatórios CSV (`src/services/gestao.ts`)
+- [x] Radioterapia: planos com frações em dias úteis (migration 011) → [[ADR-010 Radioterapia por plano de tratamento]]
+- [ ] Aplicar a migration 011 no Supabase ANTES de mesclar o PR da radioterapia
+- [ ] Calendário de feriados / tela de bloqueios de agenda (hoje só por SQL em `schedule_blocks`)
 - [x] Conector ligado no LigaZap (dez/2026): a grade dos profissionais vem daqui (`GET /ligazap/grade`, operação `listarGrade`) → [[Ligar o LigaZap]]
 - [x] Painel: aba Pacientes (busca, cadastro, edição) e seleção de paciente no agendamento; login sem chaves de demonstração; encaixe no fuso do hospital
 - [x] Desativar os tenants de demonstração `esperanca`/`oncovida` (e seus webhooks) no Supabase

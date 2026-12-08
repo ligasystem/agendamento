@@ -55,6 +55,7 @@
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
+        <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
         <button data-tab="indicadores">Indicadores</button>
         <button data-tab="relatorios">Relatórios</button>
@@ -180,6 +181,17 @@
           <span id="ccSummary" class="muted"></span>
         </div>
         <div id="ccList"></div>
+      </section>
+
+      <!-- RADIOTERAPIA: planos de tratamento com as frações em dias úteis -->
+      <section id="tab-radioterapia" class="tab" hidden>
+        <div class="toolbar">
+          <select id="rtSituacao"><option value="ativo">Planos ativos</option><option value="suspenso">Suspensos</option><option value="todos">Todos</option></select>
+          <button id="rtRefresh">Atualizar</button>
+          <button id="rtNovo" class="primary" data-front>Novo plano</button>
+          <span class="muted small">As frações entram na agenda do acelerador em dias úteis; só a 1ª gera mensagem no WhatsApp.</span>
+        </div>
+        <div id="rtList"></div>
       </section>
 
       <!-- GESTÃO DE LEITOS: mapa do dia (livre, reservado, ocupado), internação e liberação -->

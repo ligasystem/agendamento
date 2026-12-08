@@ -36,7 +36,7 @@ export const MODULOS = [
       { nome: 'Imunização', desc: 'Vacinas, lotes e carteira de vacinação.', status: 'em_breve' },
       { nome: 'Laboratório', desc: 'Coleta, processamento e resultados de análises clínicas.', status: 'em_breve' },
       { nome: 'Quimioterapia', desc: 'Central de infusão: poltronas, protocolos e validação farmacêutica.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
-      { nome: 'Radioterapia', desc: 'Planejamento e sessões de radioterapia.', status: 'em_breve' },
+      { nome: 'Radioterapia', desc: 'Planos de tratamento (dose, frações, CID) com as sessões no acelerador em dias úteis.', status: 'integrado', ir: { tab: 'radioterapia' } },
       { nome: 'Transplantes', desc: 'Lista de espera, captação e acompanhamento.', status: 'em_breve' },
       { nome: 'Gestão de Laudos', desc: 'Emissão, assinatura e entrega de laudos.', status: 'em_breve' },
     ],

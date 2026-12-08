@@ -233,6 +233,57 @@ async function main() {
         /;cirurgiao;30602238-MAST;Mastectomia[^;]*;1;/.test(prod) && /;anestesista;30602238-MAST;Mastectomia[^;]*;1;/.test(prod), prod.slice(0, 600));
   check('exportação fica na auditoria', (await call('admin', 'GET', '/api/v1/audit?entidade_id=agenda')).body?.eventos?.some((e: any) => e.acao === 'exportacao'));
 
+  section('11c. Radioterapia: plano com frações em dias úteis, deslocamento, reposição e suspensão');
+  const RT = '70000000-0000-4000-8000-000000000017', BUNKER = '40000000-0000-4000-8000-000000000016', LINAC = '41000000-0000-4000-8000-000000000007';
+  const qui = weekday(4, [4]);                                   // quinta-feira
+  const addD = (d: string, n: number) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
+  const sex = addD(qui, 1), seg = addD(qui, 4), ter = addD(qui, 5);
+  const localHm = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+  const localD = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  // sexta 08:00 já ocupada no acelerador por outro paciente; segunda bloqueada (manutenção)
+  const ocup = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: RT, sala_id: BUNKER, equipamento_id: LINAC,
+    inicio: new Date(`${sex}T11:00:00Z`).toISOString(), paciente: newPatient(901) });
+  const blk = await pool.connect();
+  await blk.query('BEGIN'); await blk.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await blk.query(`INSERT INTO schedule_blocks (tenant_id, equipment_id, period, reason) VALUES ('10000000-0000-4000-8000-000000000001', $1,
+                   tstzrange(($2::date)::timestamp AT TIME ZONE 'America/Sao_Paulo', ($2::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo'), 'Manutenção preventiva do acelerador')`, [LINAC, seg]);
+  await blk.query('COMMIT'); blk.release();
+  const plano = { paciente: newPatient(900), procedimento: '41501012-IMRT', profissional_id: '30000000-0000-4000-8000-000000000009',
+    cid: 'c50.9', tecnica: 'IMRT', regiao: 'Mama esquerda e fossa supraclavicular', dose_total_gy: 10, fracoes: 5, data_inicio: qui, horario: '08:00' };
+  check('bot não cria plano de radioterapia', (await call('bot', 'POST', '/api/v1/radiotherapy/courses', plano)).status === 403);
+  check('procedimento que não é de radioterapia → 422',
+        (await call('recepcao', 'POST', '/api/v1/radiotherapy/courses', { ...plano, procedimento: '41001095-TC' })).body?.erro?.codigo === 'PROCEDIMENTO_INVALIDO');
+  const rt = await call('recepcao', 'POST', '/api/v1/radiotherapy/courses', plano);
+  const rtSes = rt.body?.sessoes ?? [];
+  check('plano criado: 5 frações, 2 Gy/fração, CID normalizado', rt.status === 201 && rtSes.length === 5 && rt.body.dose_por_fracao_gy === 2
+        && rt.body.cid === 'C50.9' && rtSes.map((x: any) => x.fracao).join() === '1,2,3,4,5', rt.body);
+  check('frações em dias úteis: pula o fim de semana e a segunda bloqueada',
+        rtSes.map((x: any) => localD(x.start_at)).join() === [qui, sex, ter, addD(ter, 1), addD(ter, 2)].join()
+        && rt.body.dias_deslocados?.some((x: any) => x.data === seg), { sessoes: rtSes.map((x: any) => x.start_at), desl: rt.body?.dias_deslocados });
+  check('sexta com 08:00 ocupado: fração no horário livre mais próximo (07:40)', ocup.status === 201
+        && localHm(rtSes[1]?.start_at) === '07:40' && localHm(rtSes[0]?.start_at) === '08:00', rtSes.map((x: any) => localHm(x.start_at)));
+  const agSex = await call('recepcao', 'GET', `/api/v1/appointments?data=${sex}&tipo=exame`);
+  check('agenda do dia mostra a fração (2/5)', agSex.body?.agendamentos?.some((a: any) => a.fracao === 2 && a.fracoes === 5));
+  const ob = await pool.connect();
+  await ob.query('BEGIN'); await ob.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const evs = (await ob.query(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'appointment.created' AND payload->>'id' = ANY($1)`,
+                               [rtSes.map((x: any) => x.id)])).rows[0].n;
+  await ob.query('ROLLBACK'); ob.release();
+  check('WhatsApp: só a 1ª fração gera mensagem de confirmação', evs === 1, evs);
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${rtSes[0].id}/status`, { status: 'faltou', motivo: 'Não compareceu' });
+  const aRepor = await call('farmacia', 'GET', `/api/v1/radiotherapy/courses/${rt.body.id}`);
+  check('falta deixa 1 fração a repor', aRepor.body?.a_repor === 1 && aRepor.body?.agendadas === 4, aRepor.body);
+  const rep = await call('recepcao', 'POST', `/api/v1/radiotherapy/courses/${rt.body.id}/replace-missing`);
+  const nova = rep.body?.sessoes?.find((x: any) => x.fracao === 6);
+  check('reposição: fração 6 no dia útil seguinte à última', rep.status === 200 && rep.body.repostas === 1 && rep.body.a_repor === 0
+        && localD(nova?.start_at) === addD(ter, 3), rep.body);
+  check('nada mais a repor → 409', (await call('recepcao', 'POST', `/api/v1/radiotherapy/courses/${rt.body.id}/replace-missing`)).body?.erro?.codigo === 'NADA_A_REPOR');
+  const sus = await call('recepcao', 'PATCH', `/api/v1/radiotherapy/courses/${rt.body.id}/suspend`, { motivo: 'Radiodermite grau 3' });
+  check('suspensão cancela as 5 frações futuras', sus.body?.situacao === 'suspenso' && sus.body?.fracoes_canceladas === 5
+        && sus.body.sessoes.filter((x: any) => x.status === 'cancelado').length === 5, sus.body);
+  const lst = await call('faturamento', 'GET', '/api/v1/radiotherapy/courses?situacao=todos');
+  check('lista de planos traz o plano suspenso', lst.body?.planos?.some((x: any) => x.id === rt.body.id && x.situacao === 'suspenso'));
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

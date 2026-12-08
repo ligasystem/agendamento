@@ -95,7 +95,7 @@ label.inline { display: inline-flex; align-items: center; gap: .35rem; margin: 0
 .b-reservado, .b-previsto { background: var(--warn-bg); color: var(--warn); }
 .b-ocupado, .b-suspenso { background: var(--err-bg); color: var(--err); }
 .b-em_sala, .b-rpa { background: #efe6fb; color: #5b2a9e; }
-.b-finalizado { background: var(--ok-bg); color: var(--ok); }
+.b-finalizado, .b-concluido { background: var(--ok-bg); color: var(--ok); }
 .rep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .rep-grid .card h3 { margin: 0 0 .3rem; font-size: 1rem; } .rep-grid .card p { margin: 0 0 .8rem; }
 label.inline > input { margin-top: 0; width: auto; }

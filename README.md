@@ -61,7 +61,7 @@ Abra http://localhost:3000 e entre com `ls_recesp01_demoRecepcao2026` (Recepçã
 ```bash
 npm run e2e
 ```
-O teste recria o banco e executa 97 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria, entrega dos webhooks e as telas de gestão (centro cirúrgico, leitos, indicadores e relatórios CSV).
+O teste recria o banco e executa 109 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria, entrega dos webhooks e as telas de gestão (centro cirúrgico, leitos, indicadores e relatórios CSV).
 
 ## Estrutura
 ```
@@ -69,9 +69,10 @@ db/roles.sql                      papéis do Postgres: ligasystem_owner, ligasys
 db/migrations/001_schema.sql      tabelas, enums, FKs compostas por tenant, EXCLUDE anti-overbooking
 db/migrations/002_security.sql    RLS em todas as tabelas, grants, auth de API key, protocolo sequencial
 db/migrations/003_scheduling_functions.sql  slot_conflicts() e free_bed()
+db/migrations/011_radioterapia.sql   planos de radioterapia (frações ligadas aos agendamentos)
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
-src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao
+src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia
 src/routes/api.ts                 /api/v1 (bot + backoffice)
 src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
 public/                           Web UI (index.html, app.js, style.css)
@@ -102,6 +103,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Agenda do dia**, estoque, financeiro, fila de espera, auditoria e webhooks (admin).
 - **Centro cirúrgico:** mapa do dia por sala, com equipe (cirurgião primeiro), anestesia, lateralidade, OPME, RPA e leito
   pós-operatório. A recepção faz check-in (paciente em sala), envia à RPA e marca como realizado.
+- **Radioterapia:** plano de tratamento (CID, região alvo, técnica, dose total e frações). As frações entram na agenda
+  do acelerador linear em dias úteis, no horário preferido ou no livre mais próximo; dia bloqueado passa para o próximo.
+  Só a 1ª fração gera mensagem e lembretes no WhatsApp; o cronograma sai impresso para o paciente. Falta ou cancelamento
+  avulso se repõe no fim do plano ("Repor frações"); suspender cancela as futuras. Ver ADR-010.
 - **Leitos:** mapa do dia por unidade (livre, reservado, ocupado), com filtro por tipo (enfermaria, apartamento, UTI). A recepção interna (reservado → ocupado) e dá alta ou
   libera a reserva com motivo; tudo auditado.
 - **Indicadores:** por período, ocupação da grade por agenda (na infusão, por poltrona), ocupação de leitos, absenteísmo,
@@ -112,7 +117,8 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 
 Rotas usadas só pelo painel: `GET /patients?busca=`, `GET /patients/:id`, `POST /patients`, `PATCH /patients/:id`,
 `GET /surgeries/map?data=`, `PATCH /surgeries/:id/rpa`, `GET /beds/map?data=`, `PATCH /bed-reservations/:id`,
-`GET /indicators?de=&ate=` e `GET /reports/{agenda|faltas|financeiro|estoque|producao}?de=&ate=` (período de até 366 dias).
+`GET|POST /radiotherapy/courses`, `GET /radiotherapy/courses/:id`, `POST /radiotherapy/courses/:id/replace-missing`,
+`PATCH /radiotherapy/courses/:id/suspend`, `GET /indicators?de=&ate=` e `GET /reports/{agenda|faltas|financeiro|estoque|producao}?de=&ate=` (período de até 366 dias).
 
 ## Cadastrar um hospital real
 

@@ -130,7 +130,8 @@ async function lockResources(db: Db, s: { professionalId: string | null; roomId:
   if (s.chairId) await db.query(`SELECT id FROM chairs WHERE id = $1 FOR UPDATE`, [s.chairId]);
 }
 
-export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentInput, opts: { rescheduledFrom?: string; ignoreId?: string } = {}) {
+export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentInput,
+                                        opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean } = {}) {
   // 1. Slot (token assinado ou modo explícito da equipe)
   const slot = await resolveSlot(db, ctx, b);
   const p = slot.procedure;
@@ -221,6 +222,7 @@ export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentIn
     newStatus: 'agendado', reason: b.encaixe_motivo ?? b.observacoes,
     diff: { protocolo: ap.protocol, procedimento: p.code, inicio: slot.start, financeiro: finStatus, estoque: stock.status } });
   const dto = await getAppointment(db, ctx, ap.id);
+  if (opts.silent) return dto;   // ex.: frações 2..N da radioterapia: sem uma mensagem de WhatsApp por sessão
   await enqueue(db, ctx.tenantId, opts.rescheduledFrom ? 'appointment.rescheduled' : 'appointment.created',
                 webhookData(dto, { agendamento_anterior_id: opts.rescheduledFrom }));
   if (dto.preparo) await enqueue(db, ctx.tenantId, 'appointment.preparo', webhookData(dto));
@@ -446,7 +448,7 @@ export async function confirmAppointment(db: Db, ctx: Ctx, id: string, o: z.infe
 }
 
 /** Libera agenda, estorna estoque, cancela financeiro, libera leito e avisa a fila de espera. */
-async function releaseAppointment(db: Db, ctx: Ctx, dto: AppointmentDTO, newStatus: 'cancelado' | 'faltou' | 'reagendado', reason: string) {
+export async function releaseAppointment(db: Db, ctx: Ctx, dto: AppointmentDTO, newStatus: 'cancelado' | 'faltou' | 'reagendado', reason: string) {
   await setStatus(db, dto.id, newStatus, newStatus === 'faltou' ? {} : { cancel_reason: reason });
   const estornos = await settle(db, ctx, dto.id, 'estorno');
   await db.query(`UPDATE financial_records SET status = 'cancelado' WHERE appointment_id = $1 AND status NOT IN ('faturado','particular_pago')`, [dto.id]);

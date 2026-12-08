@@ -50,6 +50,8 @@ profissionais:
 # Salas. tipo: consultorio | sala_exame | sala_cirurgica | infusao | rpa | laboratorio
 # Salas de exame têm equipamentos. "modalidade" liga o equipamento aos procedimentos de exame
 # (ex.: pet_ct, tomografia, ressonancia, ultrassom, mamografia, laboratorio).
+# Radioterapia: sala_exame (bunker) com equipamento de modalidade "radioterapia" (acelerador linear) e um
+# procedimento de exame com a mesma modalidade; os planos de tratamento ficam na aba Radioterapia.
 # Central de infusão: liste os códigos das poltronas e dos leitos.
 salas:
   - { nome: Consultório 1, tipo: consultorio, andar: 1º }
