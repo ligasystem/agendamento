@@ -54,6 +54,10 @@
         <button data-tab="estoque">Estoque</button>
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="fila">Fila de espera</button>
+        <button data-tab="cirurgico">Centro cirúrgico</button>
+        <button data-tab="leitos">Leitos</button>
+        <button data-tab="indicadores">Indicadores</button>
+        <button data-tab="relatorios">Relatórios</button>
         <button data-tab="auditoria">Auditoria</button>
         <button data-tab="usuarios" data-role="admin">Usuários</button>
         <button data-tab="webhooks" data-role="admin">Webhooks</button>
@@ -147,7 +151,18 @@
         </div>
       </section>
 
-      <section id="tab-estoque" class="tab" hidden><div id="stockList"></div></section>
+      <section id="tab-estoque" class="tab" hidden>
+        <div class="toolbar">
+          <select id="stockCat">
+            <option value="">Todas as categorias</option><option value="medicamento">Medicamentos</option>
+            <option value="quimioterapico">Quimioterápicos</option><option value="contraste">Contrastes</option>
+            <option value="radiofarmaco">Radiofármacos</option><option value="insumo">Insumos</option>
+            <option value="opme">OPME (órteses, próteses e materiais especiais)</option><option value="kit">Kits</option>
+          </select>
+          <button id="stockRefresh">Atualizar</button>
+        </div>
+        <div id="stockList"></div>
+      </section>
       <section id="tab-financeiro" class="tab" hidden>
         <div class="toolbar">
           <select id="finStatus">
@@ -158,6 +173,48 @@
         </div>
         <div id="finList"></div>
       </section>
+      <!-- CENTRO CIRÚRGICO: mapa do dia por sala, com equipe, RPA, OPME e leito pós-op -->
+      <section id="tab-cirurgico" class="tab" hidden>
+        <div class="toolbar">
+          <input type="date" id="ccDate"> <button id="ccRefresh">Atualizar</button>
+          <span id="ccSummary" class="muted"></span>
+        </div>
+        <div id="ccList"></div>
+      </section>
+
+      <!-- GESTÃO DE LEITOS: mapa do dia (livre, reservado, ocupado), internação e liberação -->
+      <section id="tab-leitos" class="tab" hidden>
+        <div class="toolbar">
+          <input type="date" id="ltDate">
+          <select id="ltKind"><option value="">Todos os leitos</option><option value="enfermaria">Enfermaria</option>
+            <option value="apartamento">Apartamento</option><option value="uti">UTI</option></select>
+          <button id="ltRefresh">Atualizar</button>
+          <span id="ltSummary" class="muted"></span>
+        </div>
+        <div id="ltList"></div>
+      </section>
+
+      <!-- INDICADORES HOSPITALARES -->
+      <section id="tab-indicadores" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">De <input type="date" id="kpiDe"></label>
+          <label class="inline">Até <input type="date" id="kpiAte"></label>
+          <button id="kpiRefresh">Atualizar</button>
+          <span class="muted small">Datas no fuso do hospital.</span>
+        </div>
+        <div id="kpiBody"></div>
+      </section>
+
+      <!-- RELATÓRIOS (CSV) -->
+      <section id="tab-relatorios" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">De <input type="date" id="repDe"></label>
+          <label class="inline">Até <input type="date" id="repAte"></label>
+        </div>
+        <div class="rep-grid" id="repList"></div>
+        <p class="muted small">Arquivos CSV com ";" (abrem direto no Excel e no LibreOffice). Cada exportação fica registrada na auditoria.</p>
+      </section>
+
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
       <section id="tab-auditoria" class="tab" hidden><div id="auditList"></div></section>
       <section id="tab-usuarios" class="tab" hidden>

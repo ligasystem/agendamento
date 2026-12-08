@@ -45,6 +45,7 @@ function weekday(n: number, wanted?: number[]): string {
   while ([0, 6].includes(d.getUTCDay()) || (wanted && !wanted.includes(d.getUTCDay()))) d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
 }
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
 function cpf(seed: number): string {
   const base = String(100000000 + seed * 7919).slice(0, 9).split('').map(Number);
   const dv = (arr: number[]) => { const s = arr.reduce((a, n, i) => a + n * (arr.length + 1 - i), 0); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
@@ -182,6 +183,55 @@ async function main() {
   check('cirurgia agendada: RPA, equipe, OPME reservado e leito de enfermaria',
         cs.status === 201 && cs.body?.cirurgia?.leito_pos_operatorio?.tipo === 'enfermaria' && cs.body?.cirurgia?.opme === true
         && cs.body?.cirurgia?.equipe?.length === 2 && cs.body?.financeiro?.status === 'autorizado', cs.body);
+
+  section('11b. Telas de gestão: centro cirúrgico, leitos, indicadores e relatórios CSV');
+  const diaCir = new Date(sr.slots[0].inicio).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const mc = await call('farmacia', 'GET', `/api/v1/surgeries/map?data=${diaCir}`);
+  const cir = mc.body?.salas?.flatMap((s: any) => s.cirurgias).find((c: any) => c.agendamento_id === cs.body?.id);
+  check('mapa cirúrgico do dia: sala, equipe (cirurgião primeiro) e leito pós-op',
+        mc.status === 200 && cir?.equipe?.[0]?.papel === 'cirurgiao' && cir?.equipe?.length === 2 && cir?.leito?.tipo === 'enfermaria', mc.body);
+  check('RPA só depois do check-in na sala', (await call('recepcao', 'PATCH', `/api/v1/surgeries/${cir?.id}/rpa`)).body?.erro?.codigo === 'TRANSICAO_INVALIDA');
+  check('farmácia não movimenta o mapa cirúrgico', (await call('farmacia', 'PATCH', `/api/v1/surgeries/${cir?.id}/rpa`)).status === 403);
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${cs.body?.id}/status`, { status: 'em_atendimento' });
+  const rpa = await call('recepcao', 'PATCH', `/api/v1/surgeries/${cir?.id}/rpa`);
+  const mc2 = await call('recepcao', 'GET', `/api/v1/surgeries/map?data=${diaCir}`);
+  check('check-in → em sala → RPA', rpa.status === 200
+        && mc2.body.salas.flatMap((s: any) => s.cirurgias).find((c: any) => c.id === cir?.id)?.status_mapa === 'rpa', rpa.body);
+
+  const diaLeito = new Date(new Date(sr.slots[0].inicio).getTime() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const ml = await call('recepcao', 'GET', `/api/v1/beds/map?data=${diaLeito}`);
+  const leito = ml.body?.leitos?.find((b: any) => b.reservas.some((r: any) => r.agendamento_id === cs.body?.id));
+  check('mapa de leitos: leito reservado para o pós-operatório', ml.status === 200 && leito?.situacao === 'reservado'
+        && ml.body.resumo.total === 4 && ml.body.resumo.reservados >= 1, ml.body);
+  const resId = leito?.reservas[0]?.id;
+  check('internação: reservado → ocupado', (await call('recepcao', 'PATCH', `/api/v1/bed-reservations/${resId}`, { status: 'ocupado' })).body?.status === 'ocupado');
+  check('ocupado não volta a reservado', (await call('recepcao', 'PATCH', `/api/v1/bed-reservations/${resId}`, { status: 'reservado' })).status === 400);
+  check('mapa mostra o leito ocupado',
+        (await call('recepcao', 'GET', `/api/v1/beds/map?data=${diaLeito}`)).body?.leitos?.find((b: any) => b.id === leito?.id)?.situacao === 'ocupado');
+
+  const ind = await call('faturamento', 'GET', `/api/v1/indicators?de=${today()}&ate=${D2}`);
+  const occ = (t: string) => ind.body?.ocupacao?.find((o: any) => o.tipo === t);
+  check('indicadores: totais, taxas, origem e ocupação da grade e dos leitos',
+        ind.status === 200 && ind.body.agendamentos.total > 0 && ind.body.origem.some((o: any) => o.origem === 'whatsapp_ia')
+        && occ('exame')?.minutos_grade > 0 && occ('exame')?.ocupacao_pct > 0 && ind.body.leitos.ocupacao_pct > 0
+        && typeof ind.body.taxas.cancelamento_pct === 'number', ind.body);
+  check('indicadores: período invertido recusado', (await call('faturamento', 'GET', `/api/v1/indicators?de=${D2}&ate=${today()}`)).status === 400);
+
+  const csvR = await fetch(`${BASE}/api/v1/reports/agenda?de=${today()}&ate=${D2}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+  const csvBytes = new Uint8Array(await csvR.arrayBuffer());
+  const csv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvBytes);
+  check('relatório CSV da agenda (BOM, ";" e uma linha por agendamento)',
+        csvR.status === 200 && /text\/csv/.test(csvR.headers.get('content-type') ?? '') && csv.startsWith('﻿protocolo;inicio;')
+        && csv.trim().split('\r\n').length - 1 === ind.body?.agendamentos?.total, csv.slice(0, 300));
+  const csvE = await fetch(`${BASE}/api/v1/reports/estoque?de=${today()}&ate=${D2}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+  check('relatório CSV do estoque traz as movimentações', csvE.status === 200 && /reserva/.test(await csvE.text()));
+  check('relatório desconhecido → 404', (await call('faturamento', 'GET', `/api/v1/reports/senhas?de=${today()}&ate=${D2}`)).status === 404);
+  check('bot não acessa relatórios', (await call('bot', 'GET', `/api/v1/reports/agenda?de=${today()}&ate=${D2}`)).status === 403);
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${cs.body?.id}/status`, { status: 'realizado' });
+  const prod = await (await fetch(`${BASE}/api/v1/reports/producao?de=${today()}&ate=${D2}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).text();
+  check('produção por profissional: cirurgião e anestesista da cirurgia realizada',
+        /;cirurgiao;30602238-MAST;Mastectomia[^;]*;1;/.test(prod) && /;anestesista;30602238-MAST;Mastectomia[^;]*;1;/.test(prod), prod.slice(0, 600));
+  check('exportação fica na auditoria', (await call('admin', 'GET', '/api/v1/audit?entidade_id=agenda')).body?.eventos?.some((e: any) => e.acao === 'exportacao'));
 
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',

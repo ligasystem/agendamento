@@ -74,3 +74,30 @@ code.pw { font: 600 16px/1 ui-monospace, Consolas, monospace; background: #fff; 
 #tabs button { white-space: nowrap; flex: none; }
 .user { margin-left: auto; white-space: nowrap; }
 @media (max-width: 1500px) { #tabs { order: 3; flex-basis: 100%; } }
+
+/* ---------- telas de gestão: indicadores, leitos, centro cirúrgico, relatórios */
+label.inline { display: inline-flex; align-items: center; gap: .35rem; margin: 0; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .75rem; margin-bottom: 1.2rem; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; }
+.kpi b { display: block; font-size: 1.6rem; color: var(--brand); line-height: 1.2; }
+.kpi span { color: var(--muted); font-size: .85rem; }
+.kpi.warn b { color: var(--warn); } .kpi.err b { color: var(--err); }
+.bar { height: .55rem; background: var(--line); border-radius: 99px; overflow: hidden; min-width: 60px; }
+#kpiBody .grid2 > .card { min-width: 0; overflow-x: auto; }
+.bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
+.bar.high i { background: var(--warn); }
+.beds { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; }
+.bed { background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--ok); border-radius: 10px; padding: .75rem .9rem; }
+.bed.reservado { border-left-color: var(--warn); } .bed.ocupado { border-left-color: var(--err); }
+.bed h4 { margin: 0 0 .25rem; display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.bed .res { border-top: 1px dashed var(--line); margin-top: .5rem; padding-top: .5rem; font-size: .9rem; }
+.b-livre { background: var(--ok-bg); color: var(--ok); }
+.b-reservado, .b-previsto { background: var(--warn-bg); color: var(--warn); }
+.b-ocupado, .b-suspenso { background: var(--err-bg); color: var(--err); }
+.b-em_sala, .b-rpa { background: #efe6fb; color: #5b2a9e; }
+.b-finalizado { background: var(--ok-bg); color: var(--ok); }
+.rep-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.rep-grid .card h3 { margin: 0 0 .3rem; font-size: 1rem; } .rep-grid .card p { margin: 0 0 .8rem; }
+label.inline > input { margin-top: 0; width: auto; }
+#kpiBody .grid2 { grid-template-columns: 1fr 1fr; }
+@media (max-width: 960px) { #kpiBody .grid2 { grid-template-columns: 1fr; } }
