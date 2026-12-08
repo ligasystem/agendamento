@@ -35,7 +35,7 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 function ask(title, html, fields = []) {
   $('#modalBody').innerHTML = `<h2>${esc(title)}</h2>${html ?? ''}` + fields.map((f) => `<label>${esc(f.label)}${
     f.options ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
-              : `<input name="${f.name}" type="${f.type ?? 'text'}" ${f.required ? 'required' : ''} value="${esc(f.value ?? '')}">`}</label>`).join('');
+              : `<input name="${f.name}" type="${f.type ?? 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} ${f.required ? 'required' : ''} value="${esc(f.value ?? '')}">`}</label>`).join('');
   $('#modalOk').hidden = false;
   return new Promise((resolve) => {
     const dlg = $('#modal');
@@ -129,6 +129,7 @@ async function boot() {
   document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
   document.querySelectorAll('[data-apac-sol]').forEach((el) => { el.hidden = !['recepcao', 'faturamento', 'admin'].includes(state.me.papel); });
   document.querySelectorAll('[data-apac-fat]').forEach((el) => { el.hidden = !isFat(); });
+  document.querySelectorAll('[data-admin]').forEach((el) => { el.hidden = state.me.papel !== 'admin'; });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   $('#ccDate').value = today(); $('#ltDate').value = today();
   $('#apComp').value = today().slice(0, 7);
@@ -160,7 +161,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -653,6 +654,123 @@ $('#apExport').onclick = run(async () => {
   Object.assign(document.createElement('a'), { href: url, download: `ligasystem-apac-${comp}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
   toast(`Competência ${fmtComp(comp)}: ${r.headers.get('x-total-linhas') ?? '?'} APAC(s)`);
+});
+
+// ------------------------------------------------------------------ manutenção de equipamentos
+const TIPO_OS = { corretiva: 'Corretiva', preventiva: 'Preventiva', calibracao: 'Calibração' };
+const agoraLocal = (h = 0) => new Date(Date.now() + h * 36e5).toLocaleString('sv-SE', { timeZone: state.tz }).slice(0, 16).replace(' ', 'T');
+const avisoParada = (af) => {
+  if (!af?.length) return;
+  toast(`${af.length} agendamento(s) já marcado(s) na parada: remarque (veja em Detalhes da OS)`, true);
+};
+let mnCache = null;
+const loadMaint = run(async () => {
+  mnCache = await api('GET', `/maintenance?situacao=${$('#mnSituacao').value}`);
+  const { equipamentos, ordens, planos } = mnCache;
+  const front = isFront(), admin = state.me.papel === 'admin';
+  $('#mnEquip').innerHTML = equipamentos.map((e) => `<div class="mn-card ${e.situacao}"><b>${esc(e.nome)}</b>
+    <div class="sub">${esc(e.sala)}</div>${badge(e.situacao)}
+    ${e.parado ? `<div class="sub">${esc(e.parado.os)} · retorno previsto ${esc(e.parado.previsao_retorno)}</div>` : ''}
+    ${e.proxima_parada ? `<div class="sub">${esc(e.proxima_parada.os)}: ${esc(e.proxima_parada.inicio)} a ${esc(e.proxima_parada.fim)}</div>` : ''}
+    ${e.os_abertas && !e.parado && !e.proxima_parada ? `<div class="sub">${e.os_abertas} OS aberta(s) sem parada</div>` : ''}</div>`).join('');
+  $('#mnOrdens').innerHTML = table([
+    ['OS', (o) => `<b>${esc(o.codigo)}</b><div class="sub">${esc(o.aberta_em)}</div>`],
+    ['Equipamento', (o) => `${esc(o.equipamento.nome)}<div class="sub">${esc(o.equipamento.sala)}</div>`],
+    ['Serviço', (o) => `${esc(TIPO_OS[o.tipo])} ${badge(o.prioridade)}<div class="sub">${esc(o.descricao)}</div>${o.plano ? `<div class="sub">Plano: ${esc(o.plano.nome)}</div>` : ''}`],
+    ['Parada', (o) => o.parada ? `${esc(o.parada.inicio)}<div class="sub">até ${esc(o.parada.fim)} (${o.parada.horas} h)</div>` : '<span class="muted">sem parada</span>'],
+    ['Situação', (o) => `${badge(o.situacao)}${o.tecnico || o.empresa ? `<div class="sub">${esc([o.tecnico, o.empresa].filter(Boolean).join(' · '))}</div>` : ''}
+                       ${o.solucao ? `<div class="sub">${esc(o.solucao)}${o.custo !== null ? ` · ${o.custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}` : ''}</div>` : ''}
+                       ${o.motivo_cancelamento ? `<div class="sub">${esc(o.motivo_cancelamento)}</div>` : ''}`],
+    ['', (o) => `<div class="actions"><button class="sm" data-os-ver="${o.id}">Detalhes</button>${front && ['aberta', 'em_andamento'].includes(o.situacao) ? `
+      ${o.situacao === 'aberta' ? `<button class="sm" data-os-ini="${o.id}">Iniciar</button>` : ''}
+      ${o.parada ? `<button class="sm" data-os-pro="${o.id}">Prorrogar</button>` : ''}
+      <button class="sm" data-os-fim="${o.id}">Concluir</button><button class="sm" data-os-can="${o.id}">Cancelar</button>` : ''}</div>`],
+  ], ordens);
+  $('#mnPlanos').innerHTML = table([
+    ['Equipamento', (p) => esc(p.equipamento.nome)],
+    ['Plano', (p) => `${esc(p.nome)}<div class="sub">${esc(TIPO_OS[p.tipo])} · a cada ${p.intervalo_dias} dia(s)</div>`],
+    ['Última', (p) => p.ultima_execucao ? p.ultima_execucao.split('-').reverse().join('/') : '—'],
+    ['Próxima', (p) => p.proxima ? `${p.proxima.split('-').reverse().join('/')}<div class="sub">${p.dias_para_vencer < 0 ? `${-p.dias_para_vencer} dia(s) de atraso` : `em ${p.dias_para_vencer} dia(s)`}</div>` : '—'],
+    ['Situação', (p) => `${badge(p.situacao)}${p.os_aberta ? `<div class="sub">${esc(p.os_aberta)} aberta</div>` : ''}`],
+    ['', (p) => `<div class="actions">${front && p.ativo && !p.os_aberta ? `<button class="sm" data-pl-os="${p.id}">Abrir OS</button>` : ''}${
+      admin ? `<button class="sm" data-pl-at="${p.id}" data-ativo="${p.ativo ? '0' : '1'}">${p.ativo ? 'Desativar' : 'Reativar'}</button>` : ''}</div>`],
+  ], planos);
+
+  const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr), b)) loadMaint(); }));
+  acao('data-os-ver', async (id) => {
+    const o = await api('GET', `/maintenance/orders/${id}`);
+    $('#modalBody').innerHTML = `<h2>${esc(o.codigo)} · ${esc(o.equipamento.nome)}</h2><p>${esc(TIPO_OS[o.tipo])}: ${esc(o.descricao)}</p>
+      <p class="muted small">Aberta por ${esc(o.aberta_por)} em ${esc(o.aberta_em)}${o.iniciada_em ? ` · iniciada ${esc(o.iniciada_em)}` : ''}${o.concluida_em ? ` · concluída ${esc(o.concluida_em)}` : ''}</p>
+      <h3>Agendamentos marcados na parada</h3>${o.agendamentos_afetados.length ? table([['Protocolo', (a) => esc(a.protocolo)], ['Data', (a) => dataHoraBR(a.start_at)],
+        ['Paciente', (a) => esc(a.paciente)], ['Procedimento', (a) => esc(a.procedimento)]], o.agendamentos_afetados) : '<p class="muted">Nenhum.</p>'}`;
+    $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+  });
+  acao('data-os-ini', async (id) => {
+    const r = await ask('Iniciar OS', '', [{ name: 'tecnico', label: 'Técnico responsável (opcional)' }]);
+    if (!r) return false;
+    await api('PATCH', `/maintenance/orders/${id}/start`, { tecnico: r.tecnico || undefined }); toast('OS em andamento'); return true;
+  });
+  acao('data-os-pro', async (id) => {
+    const o = mnCache.ordens.find((x) => x.id === id);
+    const r = await ask('Prorrogar a parada', `<p class="muted">Retorno previsto hoje: ${esc(o.parada.fim)}. O equipamento continua fora da agenda até a nova data.</p>`, [
+      { name: 'previsao_fim', label: 'Nova previsão de retorno', type: 'datetime-local', required: true, value: agoraLocal(24) },
+      { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!r) return false;
+    const x = await api('PATCH', `/maintenance/orders/${id}/extend`, r); toast('Parada prorrogada'); avisoParada(x.agendamentos_afetados); return true;
+  });
+  acao('data-os-fim', async (id) => {
+    const r = await ask('Concluir OS', '<p class="muted">O equipamento volta para a agenda agora. Se a OS é de um plano, a próxima preventiva é recalculada.</p>', [
+      { name: 'solucao', label: 'Serviço executado / solução', required: true },
+      { name: 'custo', label: 'Custo (R$, opcional)', type: 'number', step: '0.01' }, { name: 'tecnico', label: 'Técnico (opcional)' }]);
+    if (!r) return false;
+    await api('PATCH', `/maintenance/orders/${id}/finish`, { solucao: r.solucao, custo: r.custo ? Number(r.custo.replace(',', '.')) : undefined, tecnico: r.tecnico || undefined });
+    toast('OS concluída'); return true;
+  });
+  acao('data-os-can', async (id) => {
+    const r = await ask('Cancelar OS', '<p class="muted">A parada é desfeita e os horários voltam para a agenda.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!r?.motivo) return false;
+    await api('PATCH', `/maintenance/orders/${id}/cancel`, r); toast('OS cancelada'); return true;
+  });
+  acao('data-pl-os', async (id) => { const p = mnCache.planos.find((x) => x.id === id); await abrirOs(p); return false; });
+  acao('data-pl-at', async (id, b) => {
+    await api('PATCH', `/maintenance/plans/${id}`, { ativo: b.dataset.ativo === '1' }); toast('Plano atualizado'); return true;
+  });
+});
+$('#mnSituacao').onchange = loadMaint; $('#mnRefresh').onclick = loadMaint;
+
+async function abrirOs(plano) {
+  const equips = mnCache?.equipamentos ?? (await api('GET', '/maintenance')).equipamentos;
+  const r = await ask(plano ? `Abrir OS: ${plano.nome}` : 'Abrir ordem de serviço', '<p class="muted">Com parada, o equipamento sai da agenda no período. Sem parada, a agenda não muda.</p>', [
+    ...(plano ? [] : [{ name: 'equipamento_id', label: 'Equipamento', options: equips.map((e) => [e.id, `${e.nome} (${e.sala})`]) },
+                      { name: 'tipo', label: 'Tipo', options: Object.entries(TIPO_OS) }]),
+    { name: 'prioridade', label: 'Prioridade', options: [['media', 'Média'], ['alta', 'Alta'], ['critica', 'Crítica (equipamento parado)'], ['baixa', 'Baixa']] },
+    { name: 'descricao', label: plano ? 'Descrição' : 'Defeito / serviço', required: true, value: plano ? plano.nome : '' },
+    { name: 'parar', label: 'Tirar o equipamento da agenda?', options: plano ? [['nao', 'Não'], ['sim', 'Sim, no período abaixo']] : [['sim', 'Sim, no período abaixo'], ['nao', 'Não']] },
+    { name: 'inicio', label: 'Início da parada', type: 'datetime-local', value: agoraLocal() },
+    { name: 'previsao_fim', label: 'Previsão de retorno', type: 'datetime-local', value: agoraLocal(4) },
+    { name: 'tecnico', label: 'Técnico (opcional)' }, { name: 'empresa', label: 'Empresa / fabricante (opcional)' }]);
+  if (!r) return;
+  const o = await api('POST', '/maintenance/orders', {
+    equipamento_id: plano ? plano.equipamento.id : r.equipamento_id, tipo: plano ? plano.tipo : r.tipo, plano_id: plano?.id,
+    prioridade: r.prioridade, descricao: r.descricao, tecnico: r.tecnico || undefined, empresa: r.empresa || undefined,
+    parada: r.parar === 'sim' ? { inicio: r.inicio, previsao_fim: r.previsao_fim } : undefined,
+  });
+  toast(`${o.codigo} aberta`); avisoParada(o.agendamentos_afetados);
+  $('#mnSituacao').value = 'abertas'; loadMaint();
+}
+$('#mnNova').onclick = run(() => abrirOs(null));
+
+$('#mnPlano').onclick = run(async () => {
+  const equips = mnCache?.equipamentos ?? (await api('GET', '/maintenance')).equipamentos;
+  const r = await ask('Novo plano de preventiva', '', [
+    { name: 'equipamento_id', label: 'Equipamento', options: equips.map((e) => [e.id, `${e.nome} (${e.sala})`]) },
+    { name: 'nome', label: 'Nome (ex.: Preventiva trimestral do fabricante)', required: true },
+    { name: 'tipo', label: 'Tipo', options: [['preventiva', 'Preventiva'], ['calibracao', 'Calibração / controle de qualidade']] },
+    { name: 'intervalo_dias', label: 'Intervalo (dias)', type: 'number', step: '1', required: true, value: '90' },
+    { name: 'ultima_execucao', label: 'Última execução (se souber)', type: 'date' }]);
+  if (!r) return;
+  await api('POST', '/maintenance/plans', { ...r, intervalo_dias: Number(r.intervalo_dias), ultima_execucao: r.ultima_execucao || undefined });
+  toast('Plano criado'); loadMaint();
 });
 
 // ------------------------------------------------------------------ feriados e bloqueios de agenda

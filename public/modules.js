@@ -59,7 +59,7 @@ export const MODULOS = [
       { nome: 'CME (Material e Esterilização)', desc: 'Ciclos de esterilização e rastreio de kits.', status: 'em_breve' },
       { nome: 'Comunicação', desc: 'Integrações com outros sistemas por webhooks (ex.: LigaZap).', status: 'integrado', ir: { tab: 'webhooks' }, role: 'admin' },
       { nome: 'Controle de Infecção (CCIH)', desc: 'Vigilância de infecções e uso de antimicrobianos.', status: 'em_breve' },
-      { nome: 'Manutenção', desc: 'Ordens de serviço e manutenção preventiva de equipamentos.', status: 'em_breve' },
+      { nome: 'Manutenção', desc: 'Ordens de serviço e planos de preventiva; equipamento parado sai da agenda.', status: 'integrado', ir: { tab: 'manutencao' } },
       { nome: 'Qualidade / Acreditação', desc: 'Trilha de auditoria de todas as ações do sistema.', status: 'integrado', ir: { tab: 'auditoria' } },
       { nome: 'SAME', desc: 'Arquivo médico e estatística.', status: 'em_breve' },
       { nome: 'SOS / Emergência Interna', desc: 'Códigos de emergência e times de resposta rápida.', status: 'em_breve' },

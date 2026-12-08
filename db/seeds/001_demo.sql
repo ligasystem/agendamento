@@ -305,3 +305,9 @@ UPDATE preparos SET whatsapp_text = replace(whatsapp_text, '\n', E'\n');
 UPDATE patients SET cns = '168725384710003' WHERE id = '90000000-0000-4000-8000-000000000001';   -- Maria
 UPDATE professionals SET cns = '200000000170006' WHERE id = '30000000-0000-4000-8000-000000000009';   -- Dra. Júlia (radio-oncologista)
 UPDATE professionals SET cns = '700000000000005' WHERE id = '30000000-0000-4000-8000-000000000001';   -- Dra. Ana (oncologia clínica)
+
+-- Manutenção: planos de preventiva/calibração (um vencido, um a vencer, um em dia)
+INSERT INTO maintenance_plans (id, tenant_id, equipment_id, name, kind, interval_days, last_done_on, created_by) VALUES
+ ('43000000-0000-4000-8000-000000000001', :A, '41000000-0000-4000-8000-000000000007', 'Controle de qualidade mensal (dosimetria)', 'calibracao', 30, current_date - 35, 'seed'),
+ ('43000000-0000-4000-8000-000000000002', :A, '41000000-0000-4000-8000-000000000001', 'Preventiva trimestral do fabricante',       'preventiva', 90, current_date - 80, 'seed'),
+ ('43000000-0000-4000-8000-000000000003', :A, '41000000-0000-4000-8000-000000000002', 'Preventiva semestral',                      'preventiva', 180, current_date - 20, 'seed');

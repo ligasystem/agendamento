@@ -62,6 +62,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Aba Bloqueios: feriados nacionais e bloqueios de sala, equipamento ou profissional (sem migration)
 - [x] SUS APAC de oncologia: solicitação, autorização, produção por competência e CSV (migration 012) → [[ADR-011 SUS APAC em oncologia]]
 - [x] Migration 012 aplicada no Supabase (08/12/2026), antes do merge do PR da APAC
+- [x] Manutenção de equipamentos: OS com parada na agenda e planos de preventiva (migration 013) → [[ADR-012 Manutenção de equipamentos com parada na agenda]]
+- [ ] Aplicar a migration 013 no Supabase antes do merge do PR da Manutenção
+- [ ] Em produção, cadastrar os planos de preventiva dos equipamentos reais (aba Manutenção, perfil admin)
 - [ ] Em produção, marcar os feriados de 2026 e 2027 na aba Bloqueios (e os municipais com "Novo bloqueio")
 - [x] Conector ligado no LigaZap (dez/2026): a grade dos profissionais vem daqui (`GET /ligazap/grade`, operação `listarGrade`) → [[Ligar o LigaZap]]
 - [x] Painel: aba Pacientes (busca, cadastro, edição) e seleção de paciente no agendamento; login sem chaves de demonstração; encaixe no fuso do hospital
