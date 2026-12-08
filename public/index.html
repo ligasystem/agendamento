@@ -65,6 +65,7 @@
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="laudos">Laudos</button>
+        <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="manutencao">Manutenção</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
@@ -452,6 +453,25 @@
       </section>
 
       <!-- GESTÃO DE LAUDOS -->
+      <section id="tab-patologia" class="tab" hidden>
+        <div class="toolbar">
+          <select id="ptSituacao">
+            <option value="abertos">Em andamento (coletados, no laboratório e laudados)</option><option value="comunicados">Comunicados</option>
+            <option value="cancelados">Cancelados</option><option value="todos">Todos</option>
+          </select>
+          <input id="ptBusca" placeholder="Código, paciente ou CPF">
+          <button id="ptRefresh">Atualizar</button>
+          <button id="ptNova" class="primary">Nova coleta</button>
+        </div>
+        <p class="muted small">Coleta → envio ao laboratório → laudo → comunicação ao médico. Com suspeita de câncer, o laudo deve sair em até 30 dias da coleta (Lei 13.896/2019); o diagnóstico inicial de câncer abre o prazo de 60 dias até o início do tratamento (Lei 12.732/2012), contado pela primeira quimioterapia, cirurgia ou radioterapia realizada.</p>
+        <div id="ptResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Prazo de 60 dias até o tratamento</h3>
+        <div id="pt60"></div>
+        <h3 class="mn-h">Exames</h3>
+        <div id="ptLista"></div>
+        <div id="ptDet" class="sp-det" hidden></div>
+      </section>
+
       <section id="tab-laudos" class="tab" hidden>
         <div class="toolbar">
           <select id="ldSituacao">

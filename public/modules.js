@@ -29,7 +29,7 @@ export const MODULOS = [
     id: 'sadt', nome: 'SADT', cor: 200, icone: 'microscopio',
     descricao: 'Serviços de apoio ao diagnóstico e terapia: exames, laboratório e terapias oncológicas.',
     subs: [
-      { nome: 'Anatomia Patológica', desc: 'Biópsias, peças cirúrgicas e laudos histopatológicos.', status: 'em_breve' },
+      { nome: 'Anatomia Patológica', desc: 'Biópsias e peças da coleta ao laudo, comunicação ao médico e prazos de 30 e 60 dias do paciente oncológico.', status: 'integrado', ir: { tab: 'patologia' } },
       { nome: 'Banco de Sangue', desc: 'Estoque de hemocomponentes, tipagem e transfusões.', status: 'em_breve' },
       { nome: 'Exames (Imagem e Análises Clínicas)', desc: 'Agenda de exames com preparo, sala e equipamento.', status: 'integrado', ir: { tab: 'agenda', agType: 'exame' } },
       { nome: 'Hemodiálise', desc: 'Sessões, máquinas e acompanhamento do paciente renal.', status: 'em_breve' },

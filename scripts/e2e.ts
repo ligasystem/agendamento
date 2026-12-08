@@ -951,6 +951,83 @@ async function main() {
   const audCg = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${cg1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da carga', audCg.join() === 'abertura,liberacao,recolhimento', audCg);
 
+  section('11s. Anatomia patológica: coleta, laudo, comunicação e prazos de 30 e 60 dias');
+  const agoraMenos = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const baseAp = { material: 'biopsia', topografia: 'Mama esquerda, QSE', lateralidade: 'esquerda', laboratorio: 'Lab. Patologia Central' };
+  check('coleta sem atendimento nem CPF → 400', (await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, coletado_em: agoraMenos(60) })).status === 400);
+  check('coleta no futuro → 422', (await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, atendimento: cA.body?.protocolo,
+        coletado_em: new Date(Date.now() + 3 * 3600_000).toISOString() })).body?.erro?.codigo === 'DATA_FUTURA');
+  check('fixação antes da coleta → 422', (await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, atendimento: cA.body?.protocolo,
+        coletado_em: agoraMenos(60), fixacao_em: agoraMenos(90) })).body?.erro?.codigo === 'FIXACAO_ANTES_DA_COLETA');
+  const xp1 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, atendimento: cA.body?.protocolo.toLowerCase(), frascos: 2,
+                                                                     coletado_em: agoraMenos(120), fixacao_em: agoraMenos(90) });
+  check('coleta registrada: código AP, paciente do atendimento, isquemia fria e prazo de 30 dias', xp1.status === 201 && /^AP-\d{4}-\d{6}$/.test(xp1.body.codigo)
+        && xp1.body.paciente.nome === 'Elisa Auditoria Teste' && xp1.body.isquemia_fria_min === 30 && !xp1.body.isquemia_acima_1h
+        && xp1.body.prazo_laudo === addD(today(), 30) && xp1.body.situacao === 'coletado', xp1.body);
+  const xp2 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, material: 'peca_cirurgica', topografia: 'Mama esquerda (mastectomia)',
+                                                                     atendimento: cA.body?.protocolo, coletado_em: agoraMenos(180), fixacao_em: agoraMenos(60) });
+  check('peça com 2 h até o formol: isquemia acima de 1 h', xp2.body?.isquemia_fria_min === 120 && xp2.body.isquemia_acima_1h, xp2.body);
+  const envAp = await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/send`, {});
+  check('enviado ao laboratório', envAp.body?.situacao === 'enviado' && !!envAp.body.envio?.por, envAp.body);
+  check('envio repetido → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/send`, {})).body?.erro?.codigo === 'EXAME_JA_ENVIADO');
+  check('comunicar sem laudo → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/communicate`, { comunicado_a: 'Dra. Ana' })).body?.erro?.codigo === 'SEM_LAUDO');
+  const laudoAp = { data_laudo: today(), numero_laudo: 'LP-26-4411', diagnostico: 'Carcinoma invasivo de tipo não especial, grau histológico 2', maligno: true };
+  check('maligno sem CID → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/result`, laudoAp)).body?.erro?.codigo === 'CID_OBRIGATORIO');
+  check('laudo com data futura → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/result`, { ...laudoAp, cid10: 'C50.2', data_laudo: addD(today(), 1) })).body?.erro?.codigo === 'DATA_FUTURA');
+  check('CID inválido → 400', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/result`, { ...laudoAp, cid10: 'mama' })).status === 400);
+  const resAp = await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/result`, { ...laudoAp, cid10: 'c50.2', morfologia: '8500/3' });
+  check('laudo maligno da biópsia inicia o prazo de 60 dias', resAp.body?.situacao === 'laudado' && resAp.body.resultado?.cid10 === 'C50.2'
+        && resAp.body.resultado.diagnostico_inicial && resAp.body.resultado.no_prazo && resAp.body.prazo_tratamento?.situacao === 'aguardando'
+        && resAp.body.prazo_tratamento.restam === 60 && resAp.body.prazo_tratamento.prazo === addD(today(), 60), resAp.body);
+  check('laudo repetido → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/result`, { ...laudoAp, cid10: 'C50.2' })).body?.erro?.codigo === 'LAUDO_JA_REGISTRADO');
+  const pAp = (await call('recepcao', 'GET', '/api/v1/pathology')).body;
+  check('painel: maligno aguardando comunicação, peça não enviada, isquemia > 1 h e caso no prazo de 60 dias', pAp?.resumo?.malignos_nao_comunicados === 1
+        && pAp.resumo.nao_enviados === 1 && pAp.resumo.isquemia_acima_1h_30_dias === 1 && pAp.resumo.tratamento_aguardando === 1
+        && pAp.exames[0].id === xp1.body?.id && pAp.prazo_60_dias.some((c: any) => c.id === xp1.body?.id), pAp?.resumo);
+  const comAp = await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/communicate`, { comunicado_a: 'Dra. Ana Oncologista (presencial)' });
+  check('resultado comunicado ao médico', comAp.body?.situacao === 'comunicado' && comAp.body.comunicacao?.a === 'Dra. Ana Oncologista (presencial)', comAp.body);
+  check('comunicar de novo → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/communicate`, { comunicado_a: 'Dra. Ana' })).body?.erro?.codigo === 'JA_COMUNICADO');
+  check('benigno como diagnóstico inicial → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp2.body?.id}/result`,
+        { data_laudo: today(), diagnostico: 'Tecido mamário sem neoplasia', maligno: false, diagnostico_inicial: true })).body?.erro?.codigo === 'DIAGNOSTICO_INICIAL_SEM_MALIGNIDADE');
+  const resAp2 = await call('recepcao', 'POST', `/api/v1/pathology/${xp2.body?.id}/result`, { data_laudo: today(), diagnostico: 'Carcinoma residual 1,2 cm, margens livres', maligno: true, cid10: 'C50.2' });
+  check('peça cirúrgica maligna não reinicia o prazo de 60 dias', resAp2.body?.situacao === 'laudado' && !resAp2.body.resultado?.diagnostico_inicial && resAp2.body.prazo_tratamento === null, resAp2.body);
+  check('início de tratamento fora do prazo de 60 dias → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp2.body?.id}/treatment`,
+        { iniciado_em: today(), observacao: 'Teste de recusa' })).body?.erro?.codigo === 'SEM_PRAZO_DE_TRATAMENTO');
+  const apDb = await pool.connect();
+  await apDb.query('BEGIN'); await apDb.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await apDb.query(`UPDATE pathology_exams SET collected_at = collected_at - interval '85 days', fixation_at = fixation_at - interval '85 days',
+                           result_on = current_date - 50 WHERE id = $1`, [xp1.body?.id]);
+  await apDb.query('COMMIT'); apDb.release();
+  const risco = await call('recepcao', 'GET', `/api/v1/pathology/${xp1.body?.id}`);
+  check('50 dias sem tratamento: em risco; laudo saiu fora dos 30 dias', risco.body?.prazo_tratamento?.situacao === 'em_risco' && risco.body.prazo_tratamento.restam === 10
+        && risco.body.resultado?.dias_ate_laudo === 35 && risco.body.resultado.no_prazo === false, risco.body);
+  const pAp2 = (await call('recepcao', 'GET', '/api/v1/pathology')).body;
+  check('painel: caso em risco e laudos no prazo abaixo de 100%', pAp2?.resumo?.tratamento_em_risco === 1 && pAp2.resumo.laudos_no_prazo_pct < 100
+        && pAp2.prazo_60_dias[0]?.id === xp1.body?.id, pAp2?.resumo);
+  check('início antes do laudo → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/treatment`,
+        { iniciado_em: addD(today(), -60), observacao: 'Quimioterapia em outro serviço' })).body?.erro?.codigo === 'INICIO_ANTES_DO_LAUDO');
+  const trAp = await call('recepcao', 'POST', `/api/v1/pathology/${xp1.body?.id}/treatment`, { iniciado_em: addD(today(), -2), observacao: 'Quimioterapia neoadjuvante em outro serviço' });
+  check('início informado: tratamento em 48 dias, no prazo', trAp.body?.prazo_tratamento?.situacao === 'iniciado_no_prazo' && trAp.body.prazo_tratamento.dias === 48
+        && trAp.body.prazo_tratamento.origem_inicio === 'informado', trAp.body?.prazo_tratamento);
+  const ciDb = await pool.connect();   // a infusão realizada de teste está no futuro: traz para agora (tratamento só conta se já ocorreu)
+  await ciDb.query('BEGIN'); await ciDb.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await ciDb.query(`UPDATE appointments SET end_at = now() - interval '1 minute' + (end_at - start_at), start_at = now() - interval '1 minute' WHERE id = $1`, [ci.body?.id]);
+  await ciDb.query('COMMIT'); ciDb.release();
+  const xp3 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, atendimento: ci.body?.protocolo, topografia: 'Cólon sigmoide', lateralidade: 'nao_se_aplica',
+                                                                     coletado_em: agoraMenos(30) });
+  const resAp3 = await call('recepcao', 'POST', `/api/v1/pathology/${xp3.body?.id}/result`, { data_laudo: today(), diagnostico: 'Adenocarcinoma moderadamente diferenciado', maligno: true, cid10: 'C18.7' });
+  check('tratamento detectado pela infusão realizada do paciente', resAp3.body?.prazo_tratamento?.origem_inicio === 'atendimento'
+        && resAp3.body.prazo_tratamento.situacao === 'iniciado_no_prazo', resAp3.body?.prazo_tratamento);
+  const xp4 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, paciente_cpf: '17320508052', coletado_em: agoraMenos(10) });
+  check('CPF de paciente inexistente → 404', xp4.body?.erro?.codigo === 'PACIENTE_NAO_ENCONTRADO');
+  const xp5 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, atendimento: cA.body?.protocolo, exame: 'citologia', material: 'puncao', coletado_em: agoraMenos(10) });
+  check('cancelamento sem motivo → 400', (await call('recepcao', 'POST', `/api/v1/pathology/${xp5.body?.id}/cancel`, {})).status === 400);
+  check('amostra cancelada com motivo', (await call('recepcao', 'POST', `/api/v1/pathology/${xp5.body?.id}/cancel`, { motivo: 'Frasco chegou sem identificação' })).body?.situacao === 'cancelado');
+  check('exame laudado não é cancelado → 422', (await call('recepcao', 'POST', `/api/v1/pathology/${xp2.body?.id}/cancel`, { motivo: 'Teste de recusa' })).body?.erro?.codigo === 'EXAME_NAO_CANCELAVEL');
+  check('busca por código', (await call('recepcao', 'GET', `/api/v1/pathology?situacao=todos&busca=${xp5.body?.codigo}`)).body?.exames?.length === 1);
+  const audAp = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${xp1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do exame', audAp.join() === 'coleta,envio,laudo,comunicacao,inicio_tratamento', audAp);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
