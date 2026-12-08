@@ -129,6 +129,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Tesouraria: caixa da recepção com turnos, recebimento particular com troco, sangria, estorno, fechamento cego e conferência (migration 042) → [[ADR-042 Tesouraria, caixa da recepção com fechamento cego]]
 - [x] Migration 042 aplicada no Supabase (08/12/2026), antes do merge do PR da Tesouraria
 - [ ] Cadastrar os caixas (guichês) em produção (admin, aba Caixa)
+- [x] SAME: arquivo de prontuários físicos com volumes, pedidos com prazo, extravio e separação da agenda (migration 043) → [[ADR-043 SAME, arquivo de prontuários físicos]]
+- [ ] Aplicar a migration 043 no Supabase antes do merge do PR do SAME
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

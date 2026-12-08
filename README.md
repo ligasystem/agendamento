@@ -220,6 +220,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   dinheiro (com troco), PIX ou cartão — o pagamento pelo Financeiro também entra no turno aberto; sangria e suprimento; estorno
   com motivo; fechamento cego com justificativa da diferença e conferência por outra pessoa; painel do dia com os pagamentos
   fora do caixa. Ver ADR-042.
+- **SAME (arquivo de prontuários físicos):** volumes numerados por paciente com local no arquivo; pedido → entrega → devolução
+  com prazo em dias úteis pela finalidade (jurídico e pesquisa só com autorização do admin), um pedido aberto por volume;
+  atrasos por setor, extravio e localização; separação dos volumes da agenda do dia com pedido em lote. Ver ADR-043.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,102 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ SAME (arquivo de prontuários físicos)
+const SM_FIN = { assistencial: 'Assistencial (1 dia útil)', faturamento: 'Faturamento (3)', auditoria: 'Auditoria (3)', juridico: 'Jurídico (5, admin)', pesquisa: 'Pesquisa (5, admin)', outros: 'Outros (2)' };
+const SM_EV = { abertura: 'Abertura', solicitacao: 'Pedido', entrega: 'Entrega', devolucao: 'Devolução', cancelamento: 'Cancelamento', extravio: 'Extravio', localizado: 'Localizado', mudanca_local: 'Mudança de local' };
+const smData = (d) => d.split('-').reverse().join('/');
+let smPac = null;
+const loadSame = run(async () => {
+  if (!$('#smDia').value) $('#smDia').value = addDays(today(), 1);
+  const [p, l] = await Promise.all([api('GET', '/same'), api('GET', `/same/loans?situacao=${$('#smSituacao').value}`)]);
+  $('#smResumo').innerHTML = `<div><b>${p.volumes.arquivados}</b>volumes no arquivo</div><div><b>${p.volumes.emprestados}</b>emprestados</div>
+    <div class="${p.atrasados ? 'err' : ''}"><b>${p.atrasados}</b>em atraso</div><div><b>${p.a_separar}</b>pedidos a separar</div>
+    <div class="${p.volumes.extraviados ? 'err' : ''}"><b>${p.volumes.extraviados}</b>extraviados</div>
+    <div><b>${p.devolucao_no_prazo_pct ?? '—'}${p.devolucao_no_prazo_pct != null ? '%' : ''}</b>devolvidos no prazo (30 dias)</div>`;
+  $('#smPedidos').innerHTML = table([
+    ['Pedido', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${dataHora(x.solicitado.em)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · vol. ${x.volume.numero}</div>`],
+    ['Local no arquivo', (x) => esc(x.volume.local)],
+    ['Setor', (x) => `${esc(x.setor)}<div class="sub">${esc(x.solicitante)} · ${esc(x.finalidade)}${x.atendimento ? ` · ${esc(x.atendimento)}` : ''}</div>`],
+    ['Prazo', (x) => `${smData(x.prazo)}${x.atrasado ? `<div class="ps-alerta">${x.dias_atraso} dia(s) de atraso</div>` : ''}`],
+    ['Situação', (x) => `${badge(x.situacao)}${x.entrega ? `<div class="sub">com ${esc(x.entrega.a)}</div>` : ''}`],
+    ['', (x) => (x.situacao === 'solicitado' ? `<button class="sm primary" data-sm-ent="${x.id}">Entregar</button> <button class="sm" data-sm-can="${x.id}">Cancelar</button>`
+      : x.situacao === 'entregue' ? `<button class="sm primary" data-sm-dev="${x.id}">Devolução</button>${state.me.papel === 'admin' ? ` <button class="sm" data-sm-ext="${x.id}">Extravio</button>` : ''}` : '')],
+  ], l.pedidos);
+  const acao = (sel, fn) => document.querySelectorAll(`#tab-same [${sel}]`).forEach((b) => b.onclick = run(() => fn(b.dataset[sel.replace('data-', '').replace(/-(\w)/g, (_, c) => c.toUpperCase())])));
+  acao('data-sm-ent', async (id) => {
+    const f = await ask('Entregar volume', '', [{ name: 'entregue_a', label: 'Entregue a (nome de quem recebeu)', required: true }]);
+    if (!f) return; await api('POST', `/same/loans/${id}/deliver`, f); toast('Entrega registrada'); smAtualizar();
+  });
+  acao('data-sm-dev', async (id) => {
+    const f = await ask('Devolução ao arquivo', '<p class="muted small">Deixe o local em branco para guardar no mesmo lugar.</p>', [{ name: 'local', label: 'Novo local (opcional)' }]);
+    if (!f) return; await api('POST', `/same/loans/${id}/return`, f.local ? f : {}); toast('Volume devolvido ao arquivo'); smAtualizar();
+  });
+  acao('data-sm-can', async (id) => {
+    const f = await ask('Cancelar pedido', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return; await api('POST', `/same/loans/${id}/cancel`, f); toast('Pedido cancelado'); smAtualizar();
+  });
+  acao('data-sm-ext', async (id) => {
+    const f = await ask('Registrar extravio', '<p class="muted small">O volume fica como extraviado até ser localizado.</p>', [{ name: 'motivo', label: 'O que foi feito para localizar', required: true }]);
+    if (!f) return; await api('POST', `/same/loans/${id}/lost`, f); toast('Extravio registrado'); smAtualizar();
+  });
+  $('#smExtraviados').innerHTML = p.extraviados.length ? `<h3 class="mn-h">Extraviados</h3>${table([
+    ['Paciente', (x) => `${esc(x.paciente)}<div class="sub">${esc(x.prontuario)} · vol. ${x.numero}</div>`], ['Último pedido', (x) => esc(x.pedido ?? '—')],
+    ['', (x) => `<button class="sm" data-sm-loc="${x.volume_id}">Localizado</button>`]], p.extraviados)}` : '';
+  acao('data-sm-loc', async (id) => {
+    const f = await ask('Volume localizado', '', [{ name: 'local', label: 'Local no arquivo', required: true }, { name: 'nota', label: 'Onde foi encontrado', required: true }]);
+    if (!f) return; await api('POST', `/same/volumes/${id}/found`, f); toast('Volume de volta ao arquivo'); smAtualizar();
+  });
+  const sp = await api('GET', `/same/pull-list?data=${$('#smDia').value}`);
+  $('#smSeparacao').innerHTML = `<p class="small">${sp.itens.length} paciente(s) agendado(s) com prontuário físico · <b>${sp.a_separar}</b> a separar</p>` + table([
+    ['Horário', (i) => dataHora(i.inicio)], ['Paciente', (i) => `${esc(i.paciente)}<div class="sub">${esc(i.prontuario)} · ${esc(i.procedimento)}</div>`],
+    ['Volume', (i) => `${i.volume.numero} · ${esc(i.volume.local)}${i.volume.situacao !== 'arquivado' ? ` <span class="ps-alerta">${esc(i.volume.situacao)}</span>` : ''}`],
+    ['Pedido', (i) => (i.pedido ? `${esc(i.pedido.codigo)}<div class="sub">${esc(i.pedido.situacao)} · ${esc(i.pedido.setor)}</div>` : i.a_separar ? '<i>a separar</i>' : '—')],
+  ], sp.itens);
+  $('#smLote').disabled = !sp.a_separar;
+});
+const smBuscar = run(async () => {
+  const pr = $('#smProntuario').value.trim();
+  if (!pr) { smPac = null; $('#smPaciente').innerHTML = ''; return; }
+  const q = await api('GET', `/same/patient?prontuario=${encodeURIComponent(pr)}`);
+  smPac = q;
+  $('#smPaciente').innerHTML = `<div class="card"><p><b>${esc(q.paciente.nome)}</b> · ${esc(q.paciente.prontuario)} · ${q.volumes.length} volume(s) físico(s)</p>
+    <div class="toolbar"><button class="primary" id="smNovoVol">Abrir volume ${q.volumes.length + 1}</button></div>
+    ${table([['Volume', (v) => `<b>${v.numero}</b>`], ['Local', (v) => esc(v.local)], ['Situação', (v) => badge(v.situacao)],
+      ['Pedido aberto', (v) => (v.pedido_aberto ? `${esc(v.pedido_aberto.codigo)}<div class="sub">${esc(v.pedido_aberto.situacao)} · ${esc(v.pedido_aberto.setor)} · prazo ${smData(v.pedido_aberto.prazo)}</div>` : '—')],
+      ['Histórico', (v) => v.historico.slice(0, 3).map((e) => `<div class="sub">${dataHora(e.em)} · ${esc(SM_EV[e.tipo])}${e.nota ? `: ${esc(e.nota)}` : ''}</div>`).join('')],
+      ['', (v) => (v.situacao !== 'extraviado' && !v.pedido_aberto ? `<button class="sm primary" data-sm-ped="${v.id}">Pedir</button>` : '')
+        + (v.situacao === 'arquivado' ? ` <button class="sm" data-sm-mov="${v.id}">Mudar local</button>` : '')]], q.volumes)}</div>`;
+  $('#smNovoVol').onclick = run(async () => {
+    const f = await ask(`Abrir volume ${q.volumes.length + 1} · ${q.paciente.nome}`, '', [{ name: 'local', label: 'Local no arquivo (arquivo, estante, prateleira)', required: true }, { name: 'observacao', label: 'Observação' }]);
+    if (!f) return; const b = { prontuario: q.paciente.prontuario, local: f.local }; if (f.observacao) b.observacao = f.observacao;
+    await api('POST', '/same/volumes', b); toast('Volume aberto'); smAtualizar();
+  });
+  document.querySelectorAll('#smPaciente [data-sm-ped]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Pedir volume do arquivo', '', [{ name: 'setor', label: 'Setor', required: true }, { name: 'solicitante', label: 'Solicitante', required: true },
+      { name: 'finalidade', label: 'Finalidade (prazo em dias úteis)', options: Object.entries(SM_FIN) }, { name: 'atendimento', label: 'Protocolo do atendimento (opcional)' },
+      { name: 'prazo', label: 'Prazo de devolução (opcional)', type: 'date' }]);
+    if (!f) return; const body = { volume_id: b.dataset.smPed, setor: f.setor, solicitante: f.solicitante, finalidade: f.finalidade };
+    for (const k of ['atendimento', 'prazo']) if (f[k]) body[k] = f[k];
+    const r = await api('POST', '/same/loans', body); toast(`Pedido ${r.codigo} · devolver até ${smData(r.prazo)}`); smAtualizar();
+  }));
+  document.querySelectorAll('#smPaciente [data-sm-mov]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Mudar local', '', [{ name: 'local', label: 'Novo local', required: true }]);
+    if (!f) return; await api('POST', `/same/volumes/${b.dataset.smMov}/location`, f); toast('Local atualizado'); smAtualizar();
+  }));
+});
+const smAtualizar = () => { loadSame(); if (smPac) smBuscar(); };
+$('#smBuscar').onclick = () => smBuscar();
+$('#smProntuario').onkeydown = (e) => { if (e.key === 'Enter') smBuscar(); };
+$('#smRefresh').onclick = () => loadSame();
+$('#smSituacao').onchange = () => loadSame();
+$('#smDia').onchange = () => loadSame();
+$('#smLote').onclick = run(async () => {
+  const f = await ask(`Pedir os volumes da agenda de ${smData($('#smDia').value)}`, '', [{ name: 'setor', label: 'Setor', required: true, value: 'Ambulatório' }, { name: 'solicitante', label: 'Solicitante', required: true }]);
+  if (!f) return;
+  const r = await api('POST', '/same/pull-list', { data: $('#smDia').value, ...f }); toast(`${r.criados.length} pedido(s) criados`); loadSame();
+});
 
 // ------------------------------------------------------------------ Tesouraria (caixa da recepção)
 const CX_FORMA = { dinheiro: 'Dinheiro', pix: 'PIX', cartao: 'Cartão' };

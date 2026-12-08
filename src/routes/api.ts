@@ -77,6 +77,7 @@ import * as bco from '../services/banco.js';
 import * as vis from '../services/visitas.js';
 import * as ouv from '../services/ouvidoria.js';
 import * as tes from '../services/tesouraria.js';
+import * as same from '../services/same.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -836,6 +837,57 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// SAME: arquivo de prontuários físicos
+api.get('/same', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => same.painel(db, req.ctx))); }));
+api.get('/same/patient', allow(...STAFF), h(async (req, res) => {
+  const q = same.consultaSchema.parse(req.query);
+  res.json(await tx(req, (db) => same.consultar(db, req.ctx, q)));
+}));
+api.post('/same/volumes', allow(...STAFF), h(async (req, res) => {
+  const b = same.volumeSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => same.abrirVolume(db, req.ctx, b)));
+}));
+api.post('/same/volumes/:id/location', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = same.localSchema.parse(req.body);
+  res.json(await tx(req, (db) => same.mudarLocal(db, req.ctx, id, b)));
+}));
+api.post('/same/volumes/:id/found', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = same.localizadoSchema.parse(req.body);
+  res.json(await tx(req, (db) => same.localizado(db, req.ctx, id, b)));
+}));
+api.get('/same/loans', allow(...STAFF), h(async (req, res) => {
+  const q = same.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => same.listar(db, req.ctx, q)));
+}));
+api.post('/same/loans', allow(...STAFF), h(async (req, res) => {
+  const b = same.pedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => same.solicitar(db, req.ctx, b)));
+}));
+api.get('/same/pull-list', allow(...STAFF), h(async (req, res) => {
+  const q = same.separacaoSchema.parse(req.query);
+  res.json(await tx(req, (db) => same.separacao(db, req.ctx, q)));
+}));
+api.post('/same/pull-list', allow(...STAFF), h(async (req, res) => {
+  const b = same.loteSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => same.pedirLote(db, req.ctx, b)));
+}));
+api.post('/same/loans/:id/deliver', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = same.entregaSchema.parse(req.body);
+  res.json(await tx(req, (db) => same.entregar(db, req.ctx, id, b)));
+}));
+api.post('/same/loans/:id/return', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = same.devolucaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => same.devolver(db, req.ctx, id, b)));
+}));
+api.post('/same/loans/:id/cancel', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = same.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => same.cancelar(db, req.ctx, id, b)));
+}));
+api.post('/same/loans/:id/lost', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = same.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => same.extravio(db, req.ctx, id, b)));
 }));
 
 // Tesouraria: caixa da recepção (turnos, recebimentos, sangria, fechamento cego e conferência)
