@@ -75,6 +75,7 @@ db/migrations/013_manutencao.sql  manutenção de equipamentos: planos de preven
 db/migrations/014_laudos.sql      gestão de laudos: fila, prazo, achado crítico e entrega
 db/migrations/015_glosas.sql      glosas de convênio e recursos
 db/migrations/016_compras.sql     compras: fornecedores e pedidos com entrada no estoque
+db/migrations/017_contas_pagar.sql contas a pagar: títulos do pedido recebido e avulsos
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
 src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos, glosas, compras
@@ -127,6 +128,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Compras:** sugestão pelo estoque mínimo (repor até 2× o mínimo, descontando o já pedido), pedido da farmácia,
   aprovação do admin com fornecedor e preços, envio com previsão e recebimento parcial ou total com nota fiscal, lote e
   validade, que dá entrada no estoque pelo ledger. Cadastro de fornecedores com CNPJ validado. Ver ADR-015.
+- **Contas a pagar:** o financeiro (papel faturamento) lança o título do pedido de compra recebido, pelo valor
+  efetivamente recebido, à vista ou parcelado, e também contas avulsas (luz, serviços, impostos). Pagamento com data,
+  valor pago (juros/desconto), forma e comprovante; cancelamento só pelo admin. Painel com vencido, a vencer em 7 dias e
+  pago no mês. Ver ADR-016.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

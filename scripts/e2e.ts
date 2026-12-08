@@ -530,6 +530,44 @@ async function main() {
   const audPc = ((await call('farmacia', 'GET', `/api/v1/audit?entidade_id=${pcA.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do pedido (solicitação, aprovação, envio, 2 recebimentos)', audPc.join() === 'solicitacao,aprovacao,envio,recebimento,recebimento', audPc);
 
+  section('11j. Contas a pagar: título do pedido recebido, parcelas, pagamento e cancelamento');
+  check('recepção e farmácia não acessam contas a pagar', (await call('recepcao', 'GET', '/api/v1/payables')).status === 403
+        && (await call('farmacia', 'GET', '/api/v1/payables')).status === 403);
+  const cp0 = await call('faturamento', 'GET', '/api/v1/payables');
+  const pend = cp0.body?.pedidos_sem_titulo ?? [];
+  check('pedido recebido aparece sem título (R$ 75,20); cancelado sem recebimento não', pend.some((p: any) => p.id === pcA.body.id && p.valor_recebido === 75.2)
+        && !pend.some((p: any) => p.id === pcB.body.id), pend);
+  const luz = await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Energia elétrica', categoria: 'utilidades', valor: 1000.01, vencimento: '2030-01-31', parcelas: 3, documento: 'Fatura 01/27' });
+  const lt = luz.body?.titulos ?? [];
+  check('avulso em 3 parcelas: centavo na 1ª e vencimento no fim do mês', luz.status === 201 && lt.map((t: any) => t.valor).join() === '333.35,333.33,333.33'
+        && lt.map((t: any) => t.vencimento).join() === '2030-01-31,2030-02-28,2030-03-31' && lt[2].parcela === 3 && lt[2].parcelas === 3, lt);
+  check('parcelas demais para o valor → 422', (await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Tarifa', categoria: 'outros', valor: 0.1, vencimento: '2027-01-10', parcelas: 12 })).body?.erro?.codigo === 'PARCELA_ZERADA');
+  check('pedido cancelado sem recebimento → 422', (await call('faturamento', 'POST', `/api/v1/payables/from-order/${pcB.body.id}`, { primeiro_vencimento: addD(today(), 30) })).body?.erro?.codigo === 'PEDIDO_SEM_RECEBIMENTO');
+  const doPc = await call('faturamento', 'POST', `/api/v1/payables/from-order/${pcA.body.id}`, { parcelas: 2, primeiro_vencimento: addD(today(), 3), documento: 'NF 000123/000124' });
+  const dt = doPc.body?.titulos ?? [];
+  check('título do pedido: 2 × R$ 37,60, materiais, fornecedor e pedido vinculados', doPc.status === 201 && dt.length === 2 && dt.every((t: any) => t.valor === 37.6)
+        && dt[0].categoria === 'materiais' && dt[0].fornecedor?.id === FORN && dt[0].pedido?.codigo === pcA.body.codigo && dt[0].dias_para_vencer === 3, dt);
+  check('lançar o mesmo pedido de novo → 409', (await call('faturamento', 'POST', `/api/v1/payables/from-order/${pcA.body.id}`, { primeiro_vencimento: addD(today(), 3) })).body?.erro?.codigo === 'PEDIDO_JA_LANCADO');
+  const atr = await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Manutenção do ar-condicionado', categoria: 'servicos', valor: 450, vencimento: addD(today(), -5) });
+  const cp1 = (await call('faturamento', 'GET', '/api/v1/payables')).body;
+  check('resumo: em aberto, vencido e a vencer em 7 dias', cp1?.resumo?.em_aberto === 1525.21 && cp1.resumo.vencido === 450 && cp1.resumo.titulos_vencidos === 1
+        && cp1.resumo.vence_em_7_dias === 37.6 && !cp1.pedidos_sem_titulo.some((p: any) => p.id === pcA.body.id), cp1?.resumo);
+  const venc = (await call('faturamento', 'GET', '/api/v1/payables?situacao=vencidos')).body?.titulos ?? [];
+  check('filtro de vencidos', venc.length === 1 && venc[0].id === atr.body.titulos[0].id && venc[0].vencido === true && venc[0].dias_para_vencer === -5, venc);
+  check('pagamento com data futura → 422', (await call('faturamento', 'POST', `/api/v1/payables/${dt[0].id}/pay`, { data_pagamento: addD(today(), 1), forma: 'pix' })).body?.erro?.codigo === 'DATA_FUTURA');
+  const pgA = await call('faturamento', 'POST', `/api/v1/payables/${atr.body.titulos[0].id}/pay`, { data_pagamento: today(), valor_pago: 459.9, forma: 'boleto', comprovante: 'AUT-55821' });
+  check('pagamento com juros registra valor pago e forma', pgA.body?.situacao === 'pago' && pgA.body.pagamento?.valor === 459.9 && pgA.body.pagamento.forma === 'boleto' && pgA.body.vencido === false, pgA.body);
+  check('pagar de novo → 409', (await call('faturamento', 'POST', `/api/v1/payables/${atr.body.titulos[0].id}/pay`, { data_pagamento: today(), forma: 'pix' })).body?.erro?.codigo === 'TITULO_NAO_ABERTO');
+  const pgB = await call('faturamento', 'POST', `/api/v1/payables/${dt[0].id}/pay`, { data_pagamento: today(), forma: 'pix' });
+  check('valor pago padrão = valor do título', pgB.body?.pagamento?.valor === 37.6, pgB.body);
+  check('faturamento não cancela título → 403', (await call('faturamento', 'POST', `/api/v1/payables/${lt[2].id}/cancel`, { motivo: 'Fatura contestada' })).status === 403);
+  check('admin cancela título em aberto', (await call('admin', 'POST', `/api/v1/payables/${lt[2].id}/cancel`, { motivo: 'Fatura contestada' })).body?.situacao === 'cancelado');
+  check('não cancela título pago → 409', (await call('admin', 'POST', `/api/v1/payables/${dt[0].id}/cancel`, { motivo: 'engano' })).body?.erro?.codigo === 'TITULO_NAO_ABERTO');
+  const cp2 = (await call('faturamento', 'GET', '/api/v1/payables?situacao=pagos')).body;
+  check('pagos no mês somam o valor efetivamente pago (459,90 + 37,60)', cp2?.resumo?.pago_no_mes === 497.5 && cp2.titulos.length === 2 && cp2.resumo.em_aberto === 704.28, cp2?.resumo);
+  const audT = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${dt[0].id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do título (lançamento do pedido, pagamento)', audT.join() === 'lancamento_pedido,pagamento', audT);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

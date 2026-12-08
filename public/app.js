@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, glosas: loadDenials, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, glosas: loadDenials, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -852,6 +852,83 @@ $('#glNova').onclick = run(async () => {
   const g = await api('POST', '/denials', { atendimento: f.atendimento, valor: Number(f.valor.replace(',', '.')), categoria: f.categoria,
     codigo_tiss: f.codigo_tiss || undefined, motivo: f.motivo, data_demonstrativo: f.data_demonstrativo || undefined, prazo_recurso: f.prazo_recurso || undefined });
   toast(`Glosa registrada: recurso até ${diaBR(g.prazo_recurso)}`); $('#glSituacao').value = 'abertas'; loadDenials();
+});
+
+// ------------------------------------------------------------------ contas a pagar
+const CATEGORIA_CONTA = { materiais: 'Materiais', medicamentos: 'Medicamentos', servicos: 'Serviços', utilidades: 'Água, luz, telefone',
+                          impostos: 'Impostos e taxas', pessoal: 'Pessoal', outros: 'Outros' };
+const FORMA_PAG = [['pix', 'Pix'], ['boleto', 'Boleto'], ['transferencia', 'Transferência'], ['cartao', 'Cartão'], ['dinheiro', 'Dinheiro']];
+const reaisCampo = (v) => Number(String(v).replace(',', '.'));
+let cpCache = null;
+const loadPayables = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#cpSituacao').value });
+  if ($('#cpDe').value) qs.set('de', $('#cpDe').value);
+  if ($('#cpAte').value) qs.set('ate', $('#cpAte').value);
+  const r = cpCache = await api('GET', `/payables?${qs}`);
+  const s = r.resumo;
+  $('#cpResumo').innerHTML = `<div><b>${brl(s.em_aberto)}</b>em aberto</div>
+    <div class="${s.titulos_vencidos ? 'err' : ''}"><b>${brl(s.vencido)}</b>vencido (${s.titulos_vencidos})</div>
+    <div><b>${brl(s.vence_em_7_dias)}</b>vence em 7 dias</div><div><b>${brl(s.pago_no_mes)}</b>pago no mês</div>`;
+  $('#cpPendentes').innerHTML = r.pedidos_sem_titulo.length ? `<h3 class="mn-h">Pedidos recebidos sem título</h3>` + table([
+    ['Pedido', (p) => `<b>${esc(p.codigo)}</b>${p.situacao === 'cancelado' ? '<div class="sub">cancelado após receber parte</div>' : ''}`],
+    ['Fornecedor', (p) => esc(p.fornecedor)], ['Recebido', (p) => brl(p.valor_recebido)],
+    ['', (p) => `<button class="sm" data-cp-ped="${p.id}">Lançar título</button>`],
+  ], r.pedidos_sem_titulo) : '';
+  $('#cpList').innerHTML = `<h3 class="mn-h">Títulos</h3>` + table([
+    ['Vencimento', (t) => `${diaBR(t.vencimento)}${t.vencido ? `<div class="sub" style="color:var(--err)">⚠ vencido há ${-t.dias_para_vencer} dia(s)</div>`
+      : t.dias_para_vencer !== null && t.dias_para_vencer <= 7 ? `<div class="sub">${t.dias_para_vencer === 0 ? 'vence hoje' : `em ${t.dias_para_vencer} dia(s)`}</div>` : ''}`],
+    ['Conta', (t) => `${esc(t.descricao)}${t.parcelas > 1 ? ` <span class="muted">(${t.parcela}/${t.parcelas})</span>` : ''}
+      <div class="sub">${CATEGORIA_CONTA[t.categoria]}${t.fornecedor ? ` · ${esc(t.fornecedor.nome)}` : ''}${t.documento ? ` · ${esc(t.documento)}` : ''}</div>`],
+    ['Valor', (t) => `<b>${brl(t.valor)}</b>`],
+    ['Situação', (t) => `${badge(t.situacao)}${t.pagamento ? `<div class="sub">${brl(t.pagamento.valor)} em ${diaBR(t.pagamento.data)} · ${esc(FORMA_PAG.find((f) => f[0] === t.pagamento.forma)?.[1] ?? t.pagamento.forma)}${t.pagamento.comprovante ? ` · ${esc(t.pagamento.comprovante)}` : ''}</div>` : ''}
+      ${t.motivo_cancelamento ? `<div class="sub">${esc(t.motivo_cancelamento)}</div>` : ''}`],
+    ['', (t) => t.situacao === 'aberto' ? `<div class="actions"><button class="sm" data-cp-pag="${t.id}">Pagar</button>${state.me?.papel === 'admin'
+      ? `<button class="sm" data-cp-can="${t.id}">Cancelar</button>` : ''}</div>` : ''],
+  ], r.titulos);
+
+  const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadPayables(); }));
+  acao('data-cp-ped', async (id) => {
+    const p = cpCache.pedidos_sem_titulo.find((x) => x.id === id);
+    const f = await ask(`Título do ${p.codigo}`, `<p class="muted">${esc(p.fornecedor)} · ${brl(p.valor_recebido)} recebido (quantidade recebida × preço aprovado)</p>`, [
+      { name: 'parcelas', label: 'Parcelas (mensais)', type: 'number', value: '1', required: true },
+      { name: 'primeiro_vencimento', label: '1º vencimento', type: 'date', value: addDays(today(), 28), required: true },
+      { name: 'documento', label: 'Nota fiscal / boleto (opcional)' }]);
+    if (!f) return false;
+    const r = await api('POST', `/payables/from-order/${id}`, { parcelas: Number(f.parcelas) || 1, primeiro_vencimento: f.primeiro_vencimento, documento: f.documento || undefined });
+    toast(`${r.titulos.length} título(s) lançado(s)`); return true;
+  });
+  acao('data-cp-pag', async (id) => {
+    const t = cpCache.titulos.find((x) => x.id === id);
+    const f = await ask('Registrar pagamento', `<p class="muted">${esc(t.descricao)} · ${brl(t.valor)} · vence ${diaBR(t.vencimento)}</p>`, [
+      { name: 'data_pagamento', label: 'Data do pagamento', type: 'date', value: today(), required: true },
+      { name: 'valor_pago', label: 'Valor pago (R$), com juros ou desconto', type: 'number', step: '0.01', value: String(t.valor), required: true },
+      { name: 'forma', label: 'Forma', options: FORMA_PAG },
+      { name: 'comprovante', label: 'Comprovante / autenticação (opcional)' }]);
+    if (!f) return false;
+    await api('POST', `/payables/${id}/pay`, { data_pagamento: f.data_pagamento, valor_pago: reaisCampo(f.valor_pago), forma: f.forma, comprovante: f.comprovante || undefined });
+    toast('Pagamento registrado'); return true;
+  });
+  acao('data-cp-can', async (id) => {
+    const f = await ask('Cancelar título', '<p class="muted">O título sai do contas a pagar. Fica registrado na auditoria.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f?.motivo) return false;
+    await api('POST', `/payables/${id}/cancel`, f); toast('Título cancelado'); return true;
+  });
+});
+['#cpSituacao', '#cpDe', '#cpAte'].forEach((s) => $(s).onchange = loadPayables); $('#cpRefresh').onclick = loadPayables;
+
+$('#cpNova').onclick = run(async () => {
+  const f = await ask('Nova conta a pagar', '<p class="muted">Despesa avulsa (luz, serviço, imposto…). Parcelado: informe o valor total, as parcelas vencem todo mês.</p>', [
+    { name: 'descricao', label: 'Descrição', required: true },
+    { name: 'categoria', label: 'Categoria', options: Object.entries(CATEGORIA_CONTA).slice(2).concat(Object.entries(CATEGORIA_CONTA).slice(0, 2)) },
+    { name: 'fornecedor_id', label: 'Fornecedor (opcional)', options: [['', '—'], ...(cpCache?.fornecedores ?? []).map((x) => [x.id, x.nome])] },
+    { name: 'documento', label: 'Documento: NF, boleto, contrato (opcional)' },
+    { name: 'valor', label: 'Valor total (R$)', type: 'number', step: '0.01', required: true },
+    { name: 'vencimento', label: 'Vencimento (1ª parcela)', type: 'date', required: true },
+    { name: 'parcelas', label: 'Parcelas', type: 'number', value: '1' }]);
+  if (!f) return;
+  const r = await api('POST', '/payables', { descricao: f.descricao, categoria: f.categoria, fornecedor_id: f.fornecedor_id || undefined, documento: f.documento || undefined,
+    valor: reaisCampo(f.valor), vencimento: f.vencimento, parcelas: Number(f.parcelas) || 1 });
+  toast(`${r.titulos.length} título(s) lançado(s)`); loadPayables();
 });
 
 // ------------------------------------------------------------------ gestão de laudos

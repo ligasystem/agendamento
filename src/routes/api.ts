@@ -30,6 +30,10 @@ import {
   enviarSchema, fornecedorAtivoSchema, fornecedorSchema, listaPedidosSchema, listarFornecedores, listarPedidos, obterPedido, pedidoSchema,
   receberPedido, receberSchema, sugestaoCompra,
 } from '../services/compras.js';
+import {
+  cancelarTitulo, cancelarTituloSchema, doPedidoSchema, lancarDoPedido, lancarTitulo, listaTitulosSchema, listarTitulos, pagarSchema,
+  pagarTitulo, tituloSchema,
+} from '../services/contasPagar.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -591,6 +595,31 @@ acaoPedido('approve', ['admin'], aprovarSchema, aprovarPedido);
 acaoPedido('send', ['farmacia'], enviarSchema, enviarPedido);
 acaoPedido('receive', ['farmacia'], receberSchema, receberPedido);
 acaoPedido('cancel', ['farmacia'], cancelarPedidoSchema, cancelarPedido);
+
+// Contas a pagar (financeiro = papel faturamento): títulos do pedido de compra ou avulsos, pagamento; cancelar é do admin
+api.get('/payables', allow('faturamento'), h(async (req, res) => {
+  const q = listaTitulosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarTitulos(db, req.ctx, q)));
+}));
+api.post('/payables', allow('faturamento'), h(async (req, res) => {
+  const b = tituloSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lancarTitulo(db, req.ctx, b)));
+}));
+api.post('/payables/from-order/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = doPedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lancarDoPedido(db, req.ctx, id, b)));
+}));
+api.post('/payables/:id/pay', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pagarSchema.parse(req.body);
+  res.json(await tx(req, (db) => pagarTitulo(db, req.ctx, id, b)));
+}));
+api.post('/payables/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = cancelarTituloSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelarTitulo(db, req.ctx, id, b)));
+}));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {
   res.json(await tx(req, async (db) => ({ eventos: (await db.query(

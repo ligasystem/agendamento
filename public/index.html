@@ -55,6 +55,7 @@
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
+        <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
@@ -251,6 +252,23 @@
       </section>
 
       <!-- COMPRAS -->
+      <!-- CONTAS A PAGAR -->
+      <section id="tab-contas" class="tab" hidden>
+        <div class="toolbar">
+          <select id="cpSituacao">
+            <option value="abertos">Em aberto</option><option value="vencidos">Vencidos</option><option value="proximos">Vencem em 7 dias</option>
+            <option value="pagos">Pagos</option><option value="cancelados">Cancelados</option><option value="todos">Todos</option>
+          </select>
+          <label class="inline">De <input type="date" id="cpDe"></label>
+          <label class="inline">até <input type="date" id="cpAte"></label>
+          <button id="cpRefresh">Atualizar</button>
+          <button id="cpNova" class="primary">Nova conta</button>
+        </div>
+        <div id="cpResumo" class="ld-resumo"></div>
+        <div id="cpPendentes"></div>
+        <div id="cpList"></div>
+      </section>
+
       <section id="tab-compras" class="tab" hidden>
         <div class="toolbar">
           <select id="pcSituacao">
