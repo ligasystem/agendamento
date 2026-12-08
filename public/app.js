@@ -128,6 +128,9 @@ async function boot() {
   document.querySelectorAll('[data-role]').forEach((el) => { el.hidden = state.me.papel !== el.dataset.role; });
   document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
+  $('#ccDate').value = today(); $('#ltDate').value = today();
+  $('#kpiDe').value = addDays(today(), -30); $('#kpiAte').value = addDays(today(), 30);
+  $('#repDe').value = addDays(today(), -30); $('#repAte').value = today();
   fillNewForm(); loadAgenda();
   if (!hubPronto) { initHub($('#hubRoot'), { navigate: irPara, getRole: () => state.me?.papel }); hubPronto = true; }
 }
@@ -150,7 +153,8 @@ $('#brandHome').onclick = () => document.querySelector('#tabs button[data-tab="i
 document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
-  ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+  ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
+     cirurgico: loadCC, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -528,6 +532,119 @@ const loadAudit = run(async () => {
     ['Ator', (e) => esc(e.ator)], ['Motivo', (e) => esc(e.motivo ?? '')],
   ], eventos);
 });
+
+// ------------------------------------------------------------------ centro cirúrgico
+const PAPEL_EQUIPE = { cirurgiao: 'Cirurgião', auxiliar: 'Auxiliar', anestesista: 'Anestesista', instrumentador: 'Instrumentador', enfermeiro: 'Enfermagem' };
+const dataHora = (iso) => new Date(iso).toLocaleString('pt-BR', { timeZone: state.tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+const loadCC = run(async () => {
+  const { salas, total } = await api('GET', `/surgeries/map?data=${$('#ccDate').value}`);
+  const front = isFront();
+  $('#ccSummary').textContent = `${total} cirurgia(s) em ${salas.length} sala(s)`;
+  $('#ccList').innerHTML = salas.length ? salas.map(({ sala, cirurgias }) => `
+    <h3 class="group-title">${esc(sala)}</h3>
+    ${table([
+      ['Horário', (c) => `<b>${hhmm(c.start_at)}</b>–${hhmm(c.end_at)}<div class="sub">${esc(c.protocolo)} · sala ${c.minutos_sala} min</div>`],
+      ['Paciente', (c) => `${esc(c.paciente)}<div class="sub">${esc(c.prontuario)}</div>`],
+      ['Procedimento', (c) => `${esc(c.procedimento)}<div class="sub">${esc(c.codigo)}${c.lateralidade ? ' · ' + esc(c.lateralidade.replaceAll('_', ' ')) : ''}${c.anestesia ? ' · anestesia ' + esc(c.anestesia) : ''}${c.opme ? ' · <b>OPME</b>' : ''}</div>`],
+      ['Equipe', (c) => c.equipe.map((m) => `${esc(m.nome)} <span class="sub">${esc(PAPEL_EQUIPE[m.papel] ?? m.papel)}</span>`).join('<br>') || '—'],
+      ['RPA / leito', (c) => `${c.rpa_inicio ? `RPA ${hhmm(c.rpa_inicio)}${c.rpa_fim ? '–' + hhmm(c.rpa_fim) : ''}` : '—'}${c.leito ? `<div class="sub">${esc(c.leito.leito)} (${esc(c.leito.tipo)}) ${badge(c.leito.status)}</div>` : ''}`],
+      ['Status', (c) => `${badge(c.status_mapa)}<div class="sub">agenda: ${esc(c.status)}</div><div class="sub">${badge(c.status_financeiro)}</div>`],
+      ['', (c) => `<div class="actions">${actionsFor({ id: c.agendamento_id, status: c.status, validacao_farmaceutica: 'nao_aplicavel', status_financeiro: c.status_financeiro }, state.me.papel)}${
+        front && c.status_mapa === 'em_sala' ? `<button class="sm" data-rpa="${c.id}">Enviar à RPA</button>` : ''}</div>`],
+    ], cirurgias)}`).join('') : '<p class="muted">Nenhuma cirurgia neste dia.</p>';
+  document.querySelectorAll('#ccList [data-act]').forEach((b) => b.onclick = async () => { await doAction(b.dataset.act, b.dataset.id); loadCC(); });
+  document.querySelectorAll('#ccList [data-rpa]').forEach((b) => b.onclick = run(async () => {
+    await api('PATCH', `/surgeries/${b.dataset.rpa}/rpa`); toast('Paciente na recuperação pós-anestésica'); loadCC();
+  }));
+});
+$('#ccDate').onchange = loadCC; $('#ccRefresh').onclick = loadCC;
+
+// ------------------------------------------------------------------ gestão de leitos
+const TIPO_LEITO = { enfermaria: 'Enfermaria', apartamento: 'Apartamento', uti: 'UTI' };
+const loadBeds = run(async () => {
+  const { resumo, leitos } = await api('GET', `/beds/map?data=${$('#ltDate').value}`);
+  const front = isFront();
+  $('#ltSummary').textContent = `${resumo.total} leito(s): ${resumo.livres} livre(s), ${resumo.reservados} reservado(s), ${resumo.ocupados} ocupado(s)`;
+  const unidades = {};
+  leitos.forEach((b) => (unidades[b.unidade ?? 'Sem unidade'] ??= []).push(b));
+  $('#ltList').innerHTML = leitos.length ? Object.entries(unidades).map(([u, lista]) => `
+    <h3 class="group-title">${esc(u)}</h3>
+    <div class="beds">${lista.map((b) => `<div class="bed ${esc(b.situacao)}">
+      <h4>${esc(b.leito)} ${badge(b.situacao)}</h4><div class="sub">${esc(TIPO_LEITO[b.tipo] ?? b.tipo)}</div>
+      ${b.reservas.map((r) => `<div class="res"><b>${esc(r.paciente)}</b> <span class="sub">${esc(r.prontuario)}</span>
+        <div class="sub">${esc(r.procedimento)} · ${esc(r.protocolo)}</div>
+        <div class="sub">${dataHora(r.inicio)} → ${dataHora(r.fim)}</div>
+        ${front ? `<div class="actions">${r.status === 'reservado' ? `<button class="sm" data-bed="${r.id}" data-st="ocupado">Internar</button>` : ''}
+          <button class="sm" data-bed="${r.id}" data-st="liberado">${r.status === 'ocupado' ? 'Alta / liberar' : 'Liberar reserva'}</button></div>` : ''}
+      </div>`).join('')}</div>`).join('')}</div>`).join('') : '<p class="muted">Nenhum leito cadastrado.</p>';
+  document.querySelectorAll('#ltList [data-bed]').forEach((b) => b.onclick = run(async () => {
+    let motivo;
+    if (b.dataset.st === 'liberado') {
+      const r = await ask('Liberar leito', '<p class="muted">O leito volta a ficar livre para novas reservas.</p>', [{ name: 'motivo', label: 'Motivo (alta, transferência, cancelamento…)', required: true }]);
+      if (!r?.motivo) return; motivo = r.motivo;
+    }
+    await api('PATCH', `/bed-reservations/${b.dataset.bed}`, { status: b.dataset.st, motivo });
+    toast(b.dataset.st === 'ocupado' ? 'Paciente internado' : 'Leito liberado'); loadBeds();
+  }));
+});
+$('#ltDate').onchange = loadBeds; $('#ltRefresh').onclick = loadBeds;
+
+// ------------------------------------------------------------------ indicadores hospitalares
+const fmtPct = (v) => (v === null || v === undefined ? '—' : `${String(v).replace('.', ',')}%`);
+const ORIGEM = { whatsapp_ia: 'WhatsApp (IA)', recepcao: 'Recepção', sistema: 'Sistema' };
+const loadKpi = run(async () => {
+  const k = await api('GET', `/indicators?de=${$('#kpiDe').value}&ate=${$('#kpiAte').value}`);
+  const a = k.agendamentos, t = k.taxas;
+  const card = (valor, rotulo, cls = '') => `<div class="kpi ${cls}"><b>${valor}</b><span>${rotulo}</span></div>`;
+  const barra = (v) => `<div class="bar ${v > 85 ? 'high' : ''}"><i style="width:${Math.min(v ?? 0, 100)}%"></i></div>`;
+  $('#kpiBody').innerHTML = `
+    <div class="kpis">
+      ${card(a.total, 'agendamentos no período')}
+      ${card(a.realizados, 'realizados')}
+      ${card(fmtPct(t.absenteismo_pct), 'absenteísmo (faltas ÷ atendimentos fechados)', t.absenteismo_pct > 15 ? 'err' : t.absenteismo_pct > 8 ? 'warn' : '')}
+      ${card(fmtPct(t.cancelamento_pct), 'cancelamentos', t.cancelamento_pct > 15 ? 'warn' : '')}
+      ${card(fmtPct(t.reagendamento_pct), 'reagendamentos')}
+      ${card(fmtPct(t.confirmacao_pct), 'confirmados (entre os não cancelados)')}
+      ${card(a.antecedencia_media_dias === null ? '—' : String(a.antecedencia_media_dias).replace('.', ',') + ' d', 'antecedência média (lead time)')}
+      ${card(fmtPct(k.leitos.ocupacao_pct), `ocupação de leitos (${k.leitos.ativos} ativos)`)}
+    </div>
+    <div class="grid2">
+      <div class="card"><h3 class="group-title" style="margin-top:0">Ocupação da grade</h3>${table([
+        ['Agenda', (o) => esc(TYPE_LABEL[o.tipo] ?? o.tipo)], ['Agendamentos', (o) => o.agendamentos],
+        ['Horas ocupadas / grade', (o) => `${Math.round(o.minutos_ocupados / 60)} h / ${Math.round(o.minutos_grade / 60)} h`],
+        ['Ocupação', (o) => `${barra(o.ocupacao_pct)}<div class="sub">${fmtPct(o.ocupacao_pct)}</div>`]], k.ocupacao)}
+        <p class="muted small">Na central de infusão a grade conta uma vez por poltrona ou leito ativo. Encaixes podem passar de 100%.</p></div>
+      <div class="card"><h3 class="group-title" style="margin-top:0">Canal de origem</h3>${table([
+        ['Canal', (o) => esc(ORIGEM[o.origem] ?? o.origem)], ['Agendamentos', (o) => o.total],
+        ['Participação', (o) => `${barra(o.participacao_pct)}<div class="sub">${fmtPct(o.participacao_pct)}</div>`],
+        ['Faltas', (o) => o.faltas]], k.origem)}
+        <p class="muted small">${a.em_aberto} agendamento(s) ainda em aberto · ${a.encaixes} encaixe(s) · ${a.cancelados} cancelado(s) · ${a.faltas} falta(s).</p></div>
+    </div>`;
+});
+['#kpiDe', '#kpiAte'].forEach((s) => $(s).onchange = loadKpi); $('#kpiRefresh').onclick = loadKpi;
+
+// ------------------------------------------------------------------ relatórios (CSV)
+const RELATORIOS = [
+  ['agenda', 'Agenda completa', 'Todos os agendamentos do período, com paciente, recurso, convênio e status.'],
+  ['faltas', 'Faltas (absenteísmo)', 'Pacientes que não compareceram, para busca ativa e remarcação.'],
+  ['financeiro', 'Financeiro', 'Guias, senhas, valores previstos e coparticipação por atendimento.'],
+  ['estoque', 'Movimentações de estoque', 'Entradas, reservas, baixas e estornos, com responsável e agendamento.'],
+];
+function renderReports() {
+  $('#repList').innerHTML = RELATORIOS.map(([id, nome, desc]) => `<div class="card"><h3>${esc(nome)}</h3>
+    <p class="muted small">${esc(desc)}</p><button class="primary sm" data-rep="${id}">Baixar CSV</button></div>`).join('');
+  document.querySelectorAll('[data-rep]').forEach((b) => b.onclick = run(async () => {
+    const qs = new URLSearchParams({ de: $('#repDe').value, ate: $('#repAte').value });
+    const r = await fetch(`/api/v1/reports/${b.dataset.rep}?${qs}`, { headers: { authorization: `Bearer ${state.key}` } });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+    const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? `${b.dataset.rep}.csv`;
+    const url = URL.createObjectURL(await r.blob());
+    Object.assign(document.createElement('a'), { href: url, download: nome }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    toast(`${nome}: ${r.headers.get('x-total-linhas') ?? '?'} linha(s)`);
+  }));
+}
 
 // ------------------------------------------------------------------ usuários (admin)
 const PAPEIS = [['recepcao', 'Recepção'], ['farmacia', 'Farmácia'], ['faturamento', 'Faturamento'], ['admin', 'Administrador']];

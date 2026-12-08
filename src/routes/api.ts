@@ -15,6 +15,10 @@ import { audit } from '../services/audit.js';
 import { ligazap } from './ligazap.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
+  diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
+  relatorioSchema, reservaLeitoSchema,
+} from '../services/gestao.js';
+import {
   createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
 } from '../services/patientAdmin.js';
 import {
@@ -304,6 +308,43 @@ api.get('/audit', allow('recepcao', 'faturamento', 'farmacia'), h(async (req, re
     `SELECT id, created_at, entity AS entidade, entity_id AS entidade_id, action AS acao, old_status AS status_anterior,
             new_status AS status_novo, reason AS motivo, origin AS origem, actor_name AS ator, request_id, diff
        FROM audit_logs WHERE ($1::text IS NULL OR entity_id = $1) ORDER BY id DESC LIMIT $2`, [q.entidade_id ?? null, q.limite])).rows })));
+}));
+
+// Gestão (menu Liga System): indicadores, leitos, centro cirúrgico e relatórios
+api.get('/indicators', allow(...STAFF), h(async (req, res) => {
+  const q = periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => indicadores(db, req.ctx, q)));
+}));
+
+api.get('/beds/map', allow(...STAFF), h(async (req, res) => {
+  const q = diaSchema.parse(req.query);
+  res.json(await tx(req, (db) => mapaLeitos(db, req.ctx, q)));
+}));
+
+api.patch('/bed-reservations/:id', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = reservaLeitoSchema.parse(req.body);
+  res.json(await tx(req, (db) => mudarReservaLeito(db, req.ctx, id, b)));
+}));
+
+api.get('/surgeries/map', allow(...STAFF), h(async (req, res) => {
+  const q = diaSchema.parse(req.query);
+  res.json(await tx(req, (db) => mapaCirurgico(db, req.ctx, q)));
+}));
+
+api.patch('/surgeries/:id/rpa', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => enviarRpa(db, req.ctx, id)));
+}));
+
+api.get('/reports/:tipo', allow(...STAFF), h(async (req, res) => {
+  const q = relatorioSchema.parse(req.query);
+  const out = await tx(req, (db) => relatorioCsv(db, req.ctx, String(req.params.tipo), q));
+  res.set('content-type', 'text/csv; charset=utf-8')
+     .set('content-disposition', `attachment; filename="${out.nome}"`)
+     .set('cache-control', 'no-store')
+     .set('x-total-linhas', String(out.linhas))
+     .send(out.csv);
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

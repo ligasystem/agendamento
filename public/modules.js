@@ -15,7 +15,7 @@ export const MODULOS = [
     descricao: 'Cuidado direto ao paciente: atendimento médico, enfermagem, internação crítica e prontuário.',
     subs: [
       { nome: 'Enfermagem', desc: 'Sinais vitais, evolução, checagem de medicação e escalas.', status: 'em_breve' },
-      { nome: 'Centro Cirúrgico', desc: 'Mapa cirúrgico com sala, equipe e equipamentos.', status: 'integrado', ir: { tab: 'agenda', agType: 'cirurgia' } },
+      { nome: 'Centro Cirúrgico', desc: 'Mapa cirúrgico do dia por sala: equipe, OPME, RPA e leito pós-operatório.', status: 'integrado', ir: { tab: 'cirurgico' } },
       { nome: 'Check-up', desc: 'Pacotes de exames e consultas em um só fluxo.', status: 'em_breve' },
       { nome: 'Consultório Médico', desc: 'Agenda de consultas por profissional e especialidade.', status: 'integrado', ir: { tab: 'agenda', agType: 'consulta' } },
       { nome: 'Home Care', desc: 'Atendimento domiciliar: visitas, equipe e insumos.', status: 'em_breve' },
@@ -48,7 +48,7 @@ export const MODULOS = [
       { nome: 'Higienização', desc: 'Limpeza concorrente e terminal com liberação de leitos.', status: 'em_breve' },
       { nome: 'Nutrição', desc: 'Avaliação nutricional e prescrição dietética.', status: 'em_breve' },
       { nome: 'Rouparia', desc: 'Enxoval, lavanderia e distribuição por setor.', status: 'em_breve' },
-      { nome: 'Gestão de Leitos / Camas', desc: 'Mapa de leitos, reservas e altas previstas.', status: 'em_breve' },
+      { nome: 'Gestão de Leitos / Camas', desc: 'Mapa de leitos do dia: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos' } },
       { nome: 'Conforto e Dietas', desc: 'Cardápios, dietas especiais e acompanhantes.', status: 'em_breve' },
     ],
   },
@@ -124,8 +124,8 @@ export const MODULOS = [
       { nome: 'BSC - Balanced Scorecard', desc: 'Objetivos, metas e indicadores por perspectiva.', status: 'em_breve' },
       { nome: 'EIS', desc: 'Painel executivo com os números do hospital.', status: 'em_breve' },
       { nome: 'Planejamento Estratégico', desc: 'Planos de ação e acompanhamento.', status: 'em_breve' },
-      { nome: 'Relatórios', desc: 'Relatórios operacionais e gerenciais.', status: 'em_breve' },
-      { nome: 'Indicadores Hospitalares', desc: 'Taxa de ocupação, giro de leitos e tempo médio de permanência.', status: 'em_breve' },
+      { nome: 'Relatórios', desc: 'Agenda, faltas, financeiro e estoque por período, em CSV.', status: 'integrado', ir: { tab: 'relatorios' } },
+      { nome: 'Indicadores Hospitalares', desc: 'Ocupação da grade e dos leitos, absenteísmo, cancelamentos e canal de origem.', status: 'integrado', ir: { tab: 'indicadores' } },
     ],
   },
   {

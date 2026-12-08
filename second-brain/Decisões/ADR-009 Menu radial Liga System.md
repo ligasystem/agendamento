@@ -23,3 +23,11 @@ O custo precisa continuar zero ([[ADR-006 Infraestrutura 100% gratuita]]).
 ## Consequências
 - Ligar um submódulo novo = criar a tela e trocar `status`/`ir` em `modules.js`.
 - A agenda deixou de ser a primeira tela; continua a um clique (aba ou submódulo Atendimento → Agenda).
+
+## Atualização (dez/2026): quatro submódulos ligados
+Centro Cirúrgico, Gestão de Leitos, Indicadores Hospitalares e Relatórios ganharam telas próprias (abas `cirurgico`,
+`leitos`, `indicadores` e `relatorios`), com serviço em `src/services/gestao.ts`. 20 dos 71 submódulos estão integrados.
+- Só leitura, exceto duas transições auditadas da recepção: cirurgia `em_sala → rpa` e reserva de leito
+  `reservado → ocupado → liberado`. Nenhuma tabela nova nem migration.
+- Indicadores calculados na hora, sobre o período pedido (até 366 dias): não há tabela de agregados para manter.
+- Relatórios em CSV gerado pela API (sem biblioteca), com proteção contra fórmulas e registro de cada exportação na auditoria.
