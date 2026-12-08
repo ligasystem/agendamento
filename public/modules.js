@@ -63,7 +63,7 @@ export const MODULOS = [
       { nome: 'Qualidade / Acreditação', desc: 'Trilha de auditoria de todas as ações do sistema.', status: 'integrado', ir: { tab: 'auditoria' } },
       { nome: 'SAME', desc: 'Arquivo médico e estatística.', status: 'em_breve' },
       { nome: 'SOS / Emergência Interna', desc: 'Códigos de emergência e times de resposta rápida.', status: 'em_breve' },
-      { nome: 'Segurança do Paciente', desc: 'Notificação de eventos adversos e protocolos.', status: 'em_breve' },
+      { nome: 'Segurança do Paciente', desc: 'Notificação de incidentes e eventos adversos, análise de causa, plano de ação e prazo da ANVISA (Notivisa).', status: 'integrado', ir: { tab: 'seguranca' } },
       { nome: 'Usuários e Acessos', desc: 'Logins, papéis e redefinição de senha.', status: 'integrado', ir: { tab: 'usuarios' }, role: 'admin' },
     ],
   },

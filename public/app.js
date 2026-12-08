@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1861,3 +1861,130 @@ const loadAccountAudits = run(async () => {
 });
 $('#acRefresh').onclick = () => loadAccountAudits();
 $('#acSituacao').onchange = () => loadAccountAudits();
+
+// ------------------------------------------------------------------ segurança do paciente
+const SP_CAT = { medicacao: 'Medicação', quimioterapia: 'Quimioterapia', extravasamento: 'Extravasamento', queda: 'Queda', lesao_pressao: 'Lesão por pressão',
+  identificacao: 'Identificação do paciente', cirurgia: 'Cirurgia', infeccao: 'Infecção', transfusao: 'Transfusão', equipamento: 'Equipamento',
+  dieta: 'Dieta', comunicacao: 'Comunicação', outro: 'Outro' };
+const SP_TIPO = { quase_erro: 'Quase erro (não chegou ao paciente)', incidente_sem_dano: 'Incidente sem dano', evento_adverso: 'Evento adverso (com dano)' };
+const SP_DANO = { leve: 'Leve', moderado: 'Moderado', grave: 'Grave', obito: 'Óbito' };
+const SP_FATOR = { comunicacao: 'Comunicação', procedimento: 'Procedimento/protocolo', equipe: 'Equipe', paciente: 'Paciente', ambiente: 'Ambiente',
+  equipamento: 'Equipamento', medicamento: 'Medicamento', organizacao: 'Organização' };
+let spAberto = null;
+const loadSafety = run(async () => {
+  if ($('#spCategoria').options.length === 1) $('#spCategoria').insertAdjacentHTML('beforeend', Object.entries(SP_CAT).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''));
+  const qs = new URLSearchParams({ situacao: $('#spSituacao').value });
+  if ($('#spCategoria').value) qs.set('categoria', $('#spCategoria').value);
+  const r = await api('GET', `/safety-events?${qs}`);
+  const s = r.resumo;
+  $('#spResumo').innerHTML = `<div><b>${s.abertos}</b>abertos</div><div class="${s.aguardando_analise ? 'err' : ''}"><b>${s.aguardando_analise}</b>aguardando análise</div>
+    <div class="${s.notivisa_atrasada ? 'err' : ''}"><b>${s.notivisa_atrasada}</b>Notivisa atrasada</div><div class="${s.notivisa_vence_3_dias ? 'err' : ''}"><b>${s.notivisa_vence_3_dias}</b>Notivisa vence em 3 dias</div>
+    <div class="${s.acoes_atrasadas ? 'err' : ''}"><b>${s.acoes_atrasadas}</b>ações atrasadas</div><div><b>${s.no_ano}</b>notificações no ano (${s.quase_erros_no_ano} quase erros)</div>
+    <div><b>${s.dias_sem_evento_grave ?? '—'}</b>dias sem evento grave</div>`;
+  $('#spCat').innerHTML = r.por_categoria.length ? `No ano: ${r.por_categoria.map((c) => `${esc(SP_CAT[c.categoria] ?? c.categoria)} ${c.total}`).join(' · ')}` : '';
+  $('#spList').innerHTML = table([
+    ['Evento', (e) => `<b>${esc(e.codigo)}</b><div class="sub">${dataHoraBR(e.ocorrido_em)} · ${esc(e.local)}</div>`],
+    ['Categoria', (e) => `${esc(SP_CAT[e.categoria] ?? e.categoria)}<div>${badge(e.tipo)} ${e.dano ? badge(e.dano) : ''}</div>`],
+    ['Paciente', (e) => e.paciente ? `${esc(e.paciente.nome)}${e.atendimento ? `<div class="sub">${esc(e.atendimento)}</div>` : ''}` : '<span class="muted">—</span>'],
+    ['Notivisa', (e) => e.notivisa ? `${badge(e.notivisa.situacao)}<div class="sub">${e.notivisa.protocolo ? esc(e.notivisa.protocolo) : `até ${diaBR(e.notivisa.prazo)}`}</div>` : '<span class="muted">não se aplica</span>'],
+    ['Plano de ação', (e) => e.acoes ? `${e.acoes} ação(ões)${e.acoes_pendentes ? `<div class="sub">${e.acoes_pendentes} pendente(s)</div>` : ''}` : '<span class="muted">—</span>'],
+    ['Situação', (e) => badge(e.situacao)],
+    ['', (e) => `<button class="sm" data-sp-ver="${e.id}">Detalhes</button>`],
+  ], r.eventos);
+  document.querySelectorAll('#spList [data-sp-ver]').forEach((b) => b.onclick = () => abrirEvento(b.dataset.spVer));
+  if (spAberto) abrirEvento(spAberto); else $('#spDet').hidden = true;
+});
+const abrirEvento = run(async (id) => {
+  spAberto = id;
+  const e = await api('GET', `/safety-events/${id}`);
+  const admin = state.me.papel === 'admin', ativo = ['notificado', 'em_analise'].includes(e.situacao);
+  const linha = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
+  $('#spDet').hidden = false;
+  $('#spDet').innerHTML = `<h3>${esc(e.codigo)} · ${esc(SP_CAT[e.categoria])} ${badge(e.situacao)}</h3>
+    <dl>${linha('Ocorrido em', `${dataHoraBR(e.ocorrido_em)} · ${esc(e.local)}`)}${linha('Classificação', `${esc(SP_TIPO[e.tipo])}${e.dano ? ` · dano ${esc(SP_DANO[e.dano])}` : ''}`)}
+      ${linha('Paciente', e.paciente ? `${esc(e.paciente.nome)}${e.atendimento ? ` · ${esc(e.atendimento)}` : ''}` : '')}
+      ${linha('Descrição', esc(e.descricao))}${linha('Ação imediata', esc(e.acao_imediata ?? ''))}
+      ${linha('Notificado', `${dataHoraBR(e.notificado_em)}${e.notificado_por ? ` por ${esc(e.notificado_por)}` : ''}`)}
+      ${linha('Causa raiz', esc(e.analise.causa_raiz ?? ''))}${linha('Fatores', (e.analise.fatores ?? []).map((f) => SP_FATOR[f] ?? f).join(', '))}
+      ${linha('Paciente comunicado', e.analise.paciente_informado == null ? '' : e.analise.paciente_informado ? 'Sim' : 'Não')}
+      ${linha('Notivisa', e.notivisa ? (e.notivisa.protocolo ? `${esc(e.notivisa.protocolo)} (${dataHoraBR(e.notivisa.em)})` : `prazo ${diaBR(e.notivisa.prazo)} ${badge(e.notivisa.situacao)}`) : '')}
+      ${linha('Encerramento', e.encerramento ? `${dataHoraBR(e.encerramento.em)} · ${esc(e.encerramento.por)}${e.encerramento.motivo ? ` · ${esc(e.encerramento.motivo)}` : ''}` : '')}</dl>
+    <h4>Plano de ação</h4>
+    ${table([['Ação', (a) => `${esc(a.descricao)}${a.resultado ? `<div class="sub">${esc(a.resultado)}</div>` : ''}`], ['Responsável', (a) => esc(a.responsavel)],
+      ['Prazo', (a) => `${diaBR(a.prazo)}${a.atrasada ? ` ${badge('atrasada')}` : ''}`], ['Situação', (a) => badge(a.status)],
+      ['', (a) => admin && a.status === 'pendente' ? `<button class="sm" data-sp-acao="${a.id}">Encerrar</button>` : '']], e.plano_de_acao)}
+    ${admin && ativo ? `<div class="actions" style="margin-top:.6rem"><button class="sm" id="spAnalise">Análise</button><button class="sm" id="spAcao">Nova ação</button>
+      ${e.tipo === 'evento_adverso' && !e.notivisa?.protocolo ? '<button class="sm" id="spNotivisa">Registrar Notivisa</button>' : ''}
+      <button class="sm primary" id="spConcluir">Concluir</button><button class="sm" id="spDescartar">Descartar</button></div>` : ''}`;
+  const recarregar = () => loadSafety();
+  document.querySelectorAll('#spDet [data-sp-acao]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Encerrar ação', '', [{ name: 'status', label: 'Resultado', options: [['concluida', 'Concluída'], ['cancelada', 'Cancelada']] },
+      { name: 'resultado', label: 'O que foi feito', required: true }]);
+    if (!f) return;
+    await api('POST', `/safety-actions/${b.dataset.spAcao}/finish`, f); toast('Ação encerrada'); recarregar();
+  }));
+  if (!admin || !ativo) return;
+  $('#spAnalise').onclick = run(async () => {
+    const fat = e.analise.fatores ?? [];
+    const html = `<p class="muted small">Fatores contribuintes</p><div class="sp-fatores">${Object.entries(SP_FATOR).map(([k, v]) =>
+      `<label><input type="checkbox" name="fator" value="${k}" ${fat.includes(k) ? 'checked' : ''}>${v}</label>`).join('')}</div>`;
+    const p = ask(`Análise — ${e.codigo}`, html, [
+      { name: 'causa_raiz', label: 'Causa raiz', value: e.analise.causa_raiz ?? '' },
+      { name: 'informado', label: 'Paciente/família comunicado?', options: [['', '(não registrado)'], ['sim', 'Sim'], ['nao', 'Não']] },
+      { name: 'tipo', label: 'Classificação', options: Object.entries(SP_TIPO) },
+      { name: 'dano', label: 'Dano (só evento adverso)', options: [['', '—'], ...Object.entries(SP_DANO)] }]);
+    $('#modalBody [name=tipo]').value = e.tipo; $('#modalBody [name=dano]').value = e.dano ?? '';
+    $('#modalBody [name=informado]').value = e.analise.paciente_informado == null ? '' : e.analise.paciente_informado ? 'sim' : 'nao';
+    const fatores = () => [...document.querySelectorAll('#modalBody [name=fator]:checked')].map((x) => x.value);
+    let marcados = fat; document.querySelectorAll('#modalBody [name=fator]').forEach((x) => x.onchange = () => { marcados = fatores(); });
+    const f = await p;
+    if (!f) return;
+    const body = { fatores: marcados };
+    if (f.causa_raiz && f.causa_raiz !== e.analise.causa_raiz) body.causa_raiz = f.causa_raiz;
+    if (f.informado) body.paciente_informado = f.informado === 'sim';
+    if (f.tipo !== e.tipo || (f.dano || null) !== e.dano) { body.tipo = f.tipo; body.dano = f.tipo === 'evento_adverso' ? f.dano || undefined : undefined; }
+    await api('POST', `/safety-events/${id}/analysis`, body); toast('Análise registrada'); recarregar();
+  });
+  $('#spAcao').onclick = run(async () => {
+    const f = await ask('Nova ação do plano', '', [{ name: 'descricao', label: 'Ação', required: true }, { name: 'responsavel', label: 'Responsável', required: true },
+      { name: 'prazo', label: 'Prazo', type: 'date', required: true, value: addDays(today(), 30) }]);
+    if (!f) return;
+    await api('POST', `/safety-events/${id}/actions`, f); toast('Ação incluída'); recarregar();
+  });
+  if ($('#spNotivisa')) $('#spNotivisa').onclick = run(async () => {
+    const f = await ask('Notificação à ANVISA (Notivisa)', `<p class="muted small">Prazo: ${diaBR(e.notivisa.prazo)}</p>`, [{ name: 'protocolo', label: 'Protocolo do Notivisa', required: true }]);
+    if (!f) return;
+    await api('POST', `/safety-events/${id}/notivisa`, f); toast('Notivisa registrado'); recarregar();
+  });
+  $('#spConcluir').onclick = run(async () => { await api('POST', `/safety-events/${id}/close`, {}); toast('Evento concluído'); recarregar(); });
+  $('#spDescartar').onclick = run(async () => {
+    const f = await ask(`Descartar ${e.codigo}`, '<p class="muted small">Use só quando não é um incidente de segurança do paciente.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/safety-events/${id}/discard`, f); toast('Evento descartado'); recarregar();
+  });
+});
+$('#spRefresh').onclick = () => loadSafety();
+$('#spSituacao').onchange = () => { spAberto = null; loadSafety(); };
+$('#spCategoria').onchange = () => loadSafety();
+$('#spNovo').onclick = run(async () => {
+  const agora = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const p = ask('Notificar evento', '<p class="muted small">Descreva o fato, sem julgamento. O paciente é opcional (atendimento ou CPF).</p>', [
+    { name: 'ocorrido', label: 'Quando ocorreu', type: 'datetime-local', required: true, value: agora },
+    { name: 'local', label: 'Local / setor', required: true },
+    { name: 'categoria', label: 'Categoria', options: Object.entries(SP_CAT) },
+    { name: 'tipo', label: 'O que aconteceu', options: Object.entries(SP_TIPO) },
+    { name: 'dano', label: 'Dano ao paciente (só evento adverso)', options: [['', '—'], ...Object.entries(SP_DANO)] },
+    { name: 'descricao', label: 'Descrição', required: true },
+    { name: 'acao_imediata', label: 'Ação imediata tomada' },
+    { name: 'atendimento', label: 'Protocolo do atendimento (opcional)' },
+    { name: 'cpf', label: 'CPF do paciente (opcional)' }]);
+  const f = await p;
+  if (!f) return;
+  const body = { ocorrido_em: new Date(f.ocorrido).toISOString(), local: f.local, categoria: f.categoria, tipo: f.tipo, descricao: f.descricao };
+  if (f.tipo === 'evento_adverso') body.dano = f.dano || undefined;
+  if (f.acao_imediata) body.acao_imediata = f.acao_imediata;
+  if (f.atendimento) body.atendimento = f.atendimento;
+  if (f.cpf) body.paciente_cpf = f.cpf.replace(/\D/g, '');
+  const e = await api('POST', '/safety-events', body);
+  toast(`Evento ${e.codigo} notificado. Obrigado por notificar.`); spAberto = e.id; loadSafety();
+});

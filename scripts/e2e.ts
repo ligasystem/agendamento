@@ -802,6 +802,69 @@ async function main() {
   const audCB = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${contaB?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria registra decisões e correções', audCB.join() === 'auditoria_conta,correcao_guia,correcao_guia,auditoria_conta', audCB);
 
+  section('11p. Segurança do paciente: notificação, análise, plano de ação, Notivisa e conclusão');
+  const ontem = `${addD(today(), -1)}T15:30:00-03:00`;
+  check('notificação sem dano no evento adverso → 400', (await call('farmacia', 'POST', '/api/v1/safety-events', { ocorrido_em: ontem, local: 'Central de quimioterapia',
+    categoria: 'extravasamento', tipo: 'evento_adverso', descricao: 'Extravasamento de antraciclina no acesso periférico' })).status === 400);
+  check('evento no futuro → 422', (await call('farmacia', 'POST', '/api/v1/safety-events', { ocorrido_em: `${addD(today(), 2)}T10:00:00-03:00`, local: 'Infusão',
+    categoria: 'queda', tipo: 'quase_erro', descricao: 'Paciente quase caiu ao levantar da poltrona' })).body?.erro?.codigo === 'DATA_FUTURA');
+  check('CPF de outro paciente que não o do atendimento → 422', (await call('recepcao', 'POST', '/api/v1/safety-events', { ocorrido_em: ontem, local: 'Recepção',
+    categoria: 'identificacao', tipo: 'quase_erro', descricao: 'Pulseira com nome trocado percebida antes do exame', atendimento: cA.body?.protocolo,
+    paciente_cpf: '27182818205' })).body?.erro?.codigo === 'PACIENTE_DIVERGENTE');
+  const ev1 = await call('farmacia', 'POST', '/api/v1/safety-events', { ocorrido_em: ontem, local: 'Central de quimioterapia', categoria: 'extravasamento',
+    tipo: 'evento_adverso', dano: 'moderado', descricao: 'Extravasamento de antraciclina no acesso periférico', acao_imediata: 'Infusão suspensa, compressa fria',
+    atendimento: cA.body?.protocolo });
+  const fim = new Date(Date.parse(`${today()}T12:00:00Z`)); const ultimoDia = new Date(Date.UTC(fim.getUTCFullYear(), fim.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+  const ev1Dia = addD(today(), -1), ultimoDoMesEv = new Date(Date.UTC(+ev1Dia.slice(0, 4), +ev1Dia.slice(5, 7), 0)).toISOString().slice(0, 10);
+  check('evento adverso: código EV, paciente do atendimento, prazo Notivisa no 15º dia útil do mês seguinte', ev1.status === 201 && /^EV-\d{4}-\d{6}$/.test(ev1.body.codigo)
+        && ev1.body.paciente?.nome === 'Elisa Auditoria Teste' && ev1.body.notivisa?.prazo === somaDiasUteis(ultimoDoMesEv, 15) && ev1.body.notivisa.situacao === 'pendente'
+        && ev1.body.notificado_por === undefined, { body: ev1.body, ultimoDia });
+  const ev2 = await call('recepcao', 'POST', '/api/v1/safety-events', { ocorrido_em: ontem, local: 'Recepção', categoria: 'identificacao', tipo: 'quase_erro',
+    descricao: 'Pulseira com nome trocado percebida antes do exame', paciente_cpf: '14142135651' });
+  check('quase erro não tem prazo Notivisa', ev2.status === 201 && ev2.body.notivisa === null && ev2.body.tipo === 'quase_erro', ev2.body);
+  const lsR = (await call('recepcao', 'GET', '/api/v1/safety-events')).body;
+  check('equipe vê a lista sem o nome de quem notificou', lsR?.eventos?.length >= 2 && lsR.eventos.every((e: any) => e.notificado_por === undefined)
+        && lsR.resumo.abertos >= 2 && lsR.resumo.aguardando_analise >= 2, lsR?.resumo);
+  const audEv = (await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${ev1.body?.id}`)).body?.eventos ?? [];
+  check('nem no log de auditoria a equipe vê quem notificou', audEv.length === 1 && audEv[0].ator === null, audEv);
+  check('admin vê quem notificou', (await call('admin', 'GET', `/api/v1/safety-events/${ev1.body?.id}`)).body?.notificado_por?.includes('farmacia'));
+  check('só o admin analisa', (await call('farmacia', 'POST', `/api/v1/safety-events/${ev1.body?.id}/analysis`, { causa_raiz: 'Acesso periférico em veia frágil' })).status === 403);
+  check('concluir sem causa raiz → 422', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/close`, {})).body?.erro?.codigo === 'SEM_CAUSA_RAIZ');
+  const an = await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/analysis`, { causa_raiz: 'Vesicante infundido em acesso periférico de veia frágil, sem cateter central',
+    fatores: ['procedimento', 'paciente'], dano: 'grave' });
+  check('análise reclassifica o dano para grave e o evento fica em análise', an.body?.situacao === 'em_analise' && an.body.dano === 'grave'
+        && an.body.analise.fatores.join() === 'procedimento,paciente', an.body);
+  const evOb = await call('admin', 'POST', `/api/v1/safety-events/${ev2.body?.id}/analysis`, { tipo: 'evento_adverso', dano: 'obito' });
+  check('reclassificar para óbito: prazo Notivisa em 72 horas', evOb.body?.notivisa?.prazo === addD(ev1Dia, 3) && evOb.body.notivisa.situacao === 'pendente', evOb.body?.notivisa);
+  check('reclassificação inválida (quase erro com dano) → 422', (await call('admin', 'POST', `/api/v1/safety-events/${ev2.body?.id}/analysis`, { tipo: 'quase_erro', dano: 'leve' })).status >= 400);
+  check('ação com prazo passado → 422', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/actions`, { descricao: 'Revisar protocolo de vesicantes',
+    responsavel: 'Enf. Joana', prazo: addD(today(), -1) })).body?.erro?.codigo === 'PRAZO_PASSADO');
+  const acao1 = await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/actions`, { descricao: 'Revisar protocolo de vesicantes: cateter central obrigatório',
+    responsavel: 'Enf. Joana', prazo: addD(today(), 15) });
+  check('plano de ação com 1 ação pendente', acao1.status === 201 && acao1.body.plano_de_acao.length === 1 && acao1.body.acoes_pendentes === 1, acao1.body?.plano_de_acao);
+  check('concluir com ação pendente → 422', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/close`, {})).body?.erro?.codigo === 'ACOES_PENDENTES');
+  const fa = await call('admin', 'POST', `/api/v1/safety-actions/${acao1.body?.plano_de_acao?.[0]?.id}/finish`, { status: 'concluida', resultado: 'Protocolo revisado e equipe treinada' });
+  check('ação concluída', fa.body?.plano_de_acao?.[0]?.status === 'concluida' && fa.body.acoes_pendentes === 0, fa.body?.plano_de_acao);
+  check('concluir sem Notivisa → 422', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/close`, {})).body?.erro?.codigo === 'NOTIVISA_PENDENTE');
+  await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/notivisa`, { protocolo: 'NOTIVISA-2026-123' });
+  check('Notivisa duplicado → 409', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/notivisa`, { protocolo: 'X-1' })).body?.erro?.codigo === 'NOTIVISA_JA_REGISTRADO');
+  check('concluir sem dizer se o paciente foi comunicado → 422', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/close`, {})).body?.erro?.codigo === 'COMUNICACAO_PENDENTE');
+  await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/analysis`, { paciente_informado: true });
+  const cl = await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/close`, {});
+  check('evento concluído', cl.body?.situacao === 'concluido' && cl.body.notivisa.situacao === 'notificado' && cl.body.encerramento?.por?.includes('admin'), cl.body);
+  check('evento concluído não recebe nova ação → 409', (await call('admin', 'POST', `/api/v1/safety-events/${ev1.body?.id}/actions`, { descricao: 'Outra ação qualquer',
+    responsavel: 'Enf. Joana', prazo: addD(today(), 5) })).body?.erro?.codigo === 'EVENTO_ENCERRADO');
+  const ev3 = await call('recepcao', 'POST', '/api/v1/safety-events', { ocorrido_em: ontem, local: 'Estacionamento', categoria: 'outro', tipo: 'incidente_sem_dano',
+    descricao: 'Visitante escorregou na rampa, sem relação com assistência' });
+  const ds = await call('admin', 'POST', `/api/v1/safety-events/${ev3.body?.id}/discard`, { motivo: 'Não envolve paciente nem assistência' });
+  check('descarte com motivo', ds.body?.situacao === 'descartado' && ds.body.encerramento?.motivo === 'Não envolve paciente nem assistência', ds.body);
+  const lsA = (await call('admin', 'GET', '/api/v1/safety-events?situacao=todos')).body;
+  check('indicadores: Notivisa vencendo em 72h, dias sem evento grave, por categoria; descartado fora da contagem',
+        lsA?.resumo?.notivisa_vence_3_dias >= 1 && lsA.resumo.dias_sem_evento_grave === 1 && lsA.por_categoria.some((c: any) => c.categoria === 'extravasamento')
+        && !lsA.por_categoria.some((c: any) => c.categoria === 'outro'), lsA?.resumo);
+  const audE = ((await call('admin', 'GET', `/api/v1/audit?entidade_id=${ev1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do evento', audE.join() === 'notificacao,reclassificacao,acao_criada,acao_concluida,notivisa,analise,conclusao', audE);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
