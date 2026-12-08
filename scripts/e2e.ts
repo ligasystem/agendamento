@@ -755,6 +755,53 @@ async function main() {
   check('prazo de pagamento por convênio (histórico ou padrão de 30 dias)', fc1?.prazos_convenio?.length >= 2 && fc1.prazos_convenio.every((p: any) => p.prazo_dias >= 0)
         && fc1.prazos_convenio.some((p: any) => /pagamento/.test(p.base)), fc1?.prazos_convenio);
 
+  section('11o. Auditoria de contas: verificações automáticas, pendência, correção de guia e aprovação');
+  const DA = weekday(11);
+  const pAud = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(904), cpf: '14142135651', nome: 'Elisa Auditoria Teste', convenio_id: BRAD,
+                                                                   carteirinha: '0012345678', carteirinha_validade: '2031-12-31' });
+  const cA = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: '10101012-ONC1', inicio: `${DA}T09:00:00-03:00`,
+    sala_id: '40000000-0000-4000-8000-000000000001', profissional_id: DRA_ANA, paciente: { cpf: pAud.body?.cpf }, convenio_id: BRAD });
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${cA.body?.id}/status`, { status: 'realizado' });
+  const cNR = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: '10101012-ONC1', inicio: `${DA}T10:00:00-03:00`,
+    sala_id: '40000000-0000-4000-8000-000000000001', profissional_id: DRA_ANA, paciente: { cpf: pAud.body?.cpf }, convenio_id: BRAD });
+  const rmS = (await avail('recepcao', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: DA, data_fim: DA, limite: 1 })).body?.resultados?.[0];
+  const cB = await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: rmS?.slots?.[0]?.slot_token, paciente: { cpf: pAud.body?.cpf }, convenio_id: BRAD });
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${cB.body?.id}/status`, { status: 'em_atendimento' });
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${cB.body?.id}/status`, { status: 'realizado' });
+  check('recepção não audita contas', (await call('recepcao', 'GET', '/api/v1/account-audits')).status === 403);
+  const audUrl = `/api/v1/account-audits?de=${DA}&ate=${DA}&convenio_id=${BRAD}&situacao=todas`;
+  const au0 = (await call('faturamento', 'GET', audUrl)).body;
+  const ct = (r: any, ag: any) => r?.contas?.find((c: any) => c.agendamento_id === ag?.id);
+  const achC = (c: any, nivel?: string) => (c?.achados ?? []).filter((a: any) => !nivel || a.nivel === nivel).map((a: any) => a.codigo);
+  const contaA = ct(au0, cA.body), contaB = ct(au0, cB.body);
+  check('só contas de convênio realizadas entram na auditoria', au0?.contas?.length === 2 && contaA && contaB && !ct(au0, cNR.body), au0?.contas?.map((c: any) => c.protocolo));
+  check('consulta faturada sem guia → erro SEM_GUIA', contaA?.status_financeiro === 'faturado' && achC(contaA, 'erro').join() === 'SEM_GUIA' && contaA.situacao === 'nao_auditada', contaA?.achados);
+  check('RM realizada sem autorização → SEM_AUTORIZACAO e SEM_GUIA; sem laudo → aviso', contaB?.status_financeiro === 'pendente_autorizacao'
+        && ['SEM_AUTORIZACAO', 'SEM_GUIA'].every((x) => achC(contaB, 'erro').includes(x)) && achC(contaB, 'aviso').includes('SEM_LAUDO'), contaB?.achados ?? cB.body);
+  const finNR = ((await call('faturamento', 'GET', '/api/v1/financial')).body?.registros ?? []).find((r: any) => r.agendamento_id === cNR.body?.id);
+  check('conta não realizada → 422', (await call('faturamento', 'POST', `/api/v1/account-audits/${finNR?.id}`, { decisao: 'aprovada' })).body?.erro?.codigo === 'CONTA_NAO_AUDITAVEL');
+  check('aprovar conta com erro sem ressalva → 422', (await call('faturamento', 'POST', `/api/v1/account-audits/${contaA?.id}`, { decisao: 'aprovada' })).body?.erro?.codigo === 'CONTA_COM_ERROS');
+  const pB = await call('faturamento', 'POST', `/api/v1/account-audits/${contaB?.id}`, { decisao: 'com_pendencia', pendencias: [{ descricao: 'Anexar o pedido médico' }] });
+  check('pendência: os erros automáticos entram junto com o apontado', pB.body?.situacao === 'com_pendencia'
+        && pB.body.auditoria.pendencias.map((p: any) => p.codigo).sort().join() === 'MANUAL,SEM_AUTORIZACAO,SEM_GUIA', pB.body?.auditoria ?? pB.body);
+  const gA = await call('faturamento', 'PATCH', `/api/v1/account-audits/${contaA?.id}/guide`, { guia: 'G-778899', motivo: 'Guia emitida na recepção' });
+  check('guia corrigida → conta sem erro', gA.body?.guia === 'G-778899' && gA.body.erros === 0, gA.body?.achados ?? gA.body);
+  const okA = await call('faturamento', 'POST', `/api/v1/account-audits/${contaA?.id}`, { decisao: 'aprovada' });
+  check('conta aprovada', okA.body?.situacao === 'aprovada' && okA.body.auditoria?.por?.includes('faturamento'), okA.body);
+  const gB = await call('faturamento', 'PATCH', `/api/v1/account-audits/${contaB?.id}/guide`, { guia: 'G-112233', senha: 'SENHA-9', validade: addD(DA, -1), motivo: 'Autorização obtida depois do exame' });
+  check('senha informada depois fatura a conta; validade antes do atendimento → AUTORIZACAO_VENCIDA; conta auditada fica a revisar',
+        gB.body?.status_financeiro === 'faturado' && achC(gB.body, 'erro').join() === 'AUTORIZACAO_VENCIDA' && gB.body.situacao === 'a_revisar', gB.body?.achados ?? gB.body);
+  check('aprovar com ressalva curta → 422', (await call('faturamento', 'POST', `/api/v1/account-audits/${contaB?.id}`, { decisao: 'aprovada', observacao: 'ok' })).body?.erro?.codigo === 'CONTA_COM_ERROS');
+  await call('faturamento', 'PATCH', `/api/v1/account-audits/${contaB?.id}/guide`, { validade: addD(DA, 30), motivo: 'Validade conferida na operadora' });
+  const okB = await call('faturamento', 'POST', `/api/v1/account-audits/${contaB?.id}`, { decisao: 'aprovada', observacao: 'Laudo em andamento' });
+  check('validade corrigida, aprovada com aviso de laudo', okB.body?.situacao === 'aprovada' && okB.body.erros === 0 && achC(okB.body).includes('SEM_LAUDO'), okB.body);
+  const au1 = (await call('faturamento', 'GET', audUrl)).body;
+  check('resumo e efetividade: 2 aprovadas, nenhuma pendente', au1?.resumo?.aprovadas === 2 && au1.resumo.nao_auditadas === 0 && au1.resumo.com_pendencia === 0
+        && au1.efetividade.aprovadas.contas === 2 && au1.efetividade.aprovadas.faturado > 0, au1?.resumo);
+  check('RM entra no saldo a receber depois da senha', ((await call('faturamento', 'GET', `/api/v1/receivables?convenio_id=${BRAD}`)).body?.atendimentos ?? []).some((x: any) => x.protocolo === contaB?.protocolo));
+  const audCB = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${contaB?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria registra decisões e correções', audCB.join() === 'auditoria_conta,correcao_guia,correcao_guia,auditoria_conta', audCB);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

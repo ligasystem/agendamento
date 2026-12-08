@@ -79,6 +79,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Cadastro de convênios pelo painel: convênio/SUS, planos e cobertura por procedimento (migration 020) → [[ADR-019 Cadastro de convênios e cobertura pelo painel]]
 - [x] Migration 020 aplicada no Supabase (08/12/2026), antes do merge do PR do Cadastro de convênios
 - [x] Fluxo de caixa: realizado, previsto e atrasado, com saldo acumulado (sem migration) → [[ADR-020 Fluxo de caixa a partir do que já está registrado]]
+- [x] Auditoria de contas: verificações automáticas, aprovação/pendência e correção de guia (migration 021) → [[ADR-021 Auditoria de contas antes do envio]]
+- [ ] Aplicar a migration 021 no Supabase antes do merge do PR da Auditoria de contas
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
 - [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente

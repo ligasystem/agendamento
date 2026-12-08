@@ -60,6 +60,7 @@
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
+        <button data-tab="contasaud" data-apac-fat>Auditoria de contas</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
@@ -308,6 +309,24 @@
           </div>
           <div id="cvTabela"></div>
         </div>
+      </section>
+
+      <!-- AUDITORIA DE CONTAS -->
+      <section id="tab-contasaud" class="tab" hidden>
+        <div class="toolbar">
+          <select id="acSituacao">
+            <option value="nao_auditadas">Não auditadas</option><option value="com_pendencia">Com pendência</option>
+            <option value="a_revisar">Alteradas após a auditoria</option><option value="aprovadas">Aprovadas</option><option value="todas">Todas</option>
+          </select>
+          <select id="acConvenio"><option value="">Todos os convênios</option></select>
+          <label class="inline">Atendidas de <input type="date" id="acDe"></label>
+          <label class="inline">até <input type="date" id="acAte"></label>
+          <button id="acRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Contas de convênio com o atendimento realizado. As verificações automáticas apontam o que costuma virar glosa; erro impede aprovar sem ressalva.</p>
+        <div id="acResumo" class="ld-resumo"></div>
+        <div id="acCodigos" class="small muted"></div>
+        <div id="acList"></div>
       </section>
 
       <!-- FLUXO DE CAIXA -->

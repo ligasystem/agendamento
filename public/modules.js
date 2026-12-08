@@ -84,7 +84,7 @@ export const MODULOS = [
     descricao: 'Da autorização à cobrança: convênios, particular, SUS e glosas.',
     subs: [
       { nome: 'Administração de Contratos', desc: 'Convênios, planos e tabela de cobertura: o que cada um cobre, por quanto e com que autorização.', status: 'integrado', ir: { tab: 'convenios' } },
-      { nome: 'Auditoria (Médica e de Contas)', desc: 'Revisão de contas antes do envio.', status: 'em_breve' },
+      { nome: 'Auditoria (Médica e de Contas)', desc: 'Conferência das contas de convênio antes do envio: guia, autorização, carteirinha, laudo e valor.', status: 'integrado', ir: { tab: 'contasaud' } },
       { nome: 'Convênio e Particular', desc: 'Situação financeira de cada agendamento.', status: 'integrado', ir: { tab: 'financeiro' } },
       { nome: 'Gestão de Autorizações / Guias', desc: 'Agendamentos aguardando autorização do convênio.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'pendente_autorizacao' } },
       { nome: 'SUS AIH', desc: 'Autorização de internação hospitalar.', status: 'em_breve' },

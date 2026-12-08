@@ -137,3 +137,10 @@ label.inline > input { margin-top: 0; width: auto; }
 .fx-grafico .fx-tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: .8rem; padding: .35rem .55rem; border-radius: 6px; white-space: nowrap; }
 .fx-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
 .fx-neg { color: var(--err); font-weight: 600; }
+
+/* auditoria de contas */
+.ac-achados { margin: .2rem 0 0; padding-left: 1rem; font-size: .82rem; }
+.ac-achados li.erro { color: var(--err); } .ac-achados li.aviso { color: var(--warn); }
+.b-aprovada { background: var(--ok-bg); color: var(--ok); }
+.b-nao_auditada, .b-a_revisar { background: var(--warn-bg); color: var(--warn); }
+.b-com_pendencia { background: var(--err-bg); color: var(--err); }

@@ -147,6 +147,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Fluxo de caixa:** entradas e saídas realizadas (crédito de convênio, particular pago, contas pagas) e previstas
   (contas em aberto pelo vencimento, convênio pelo prazo médio que ele leva para pagar), saldo acumulado dia a dia a partir
   de um saldo inicial informado e o que está atrasado à parte. Só leitura, sem migration. Ver ADR-020.
+- **Auditoria de contas:** conferência das contas de convênio realizadas antes do envio. Verificações automáticas
+  (autorização, guia, validade, carteirinha, profissional, validação farmacêutica, laudo, cobertura e valor), aprovação
+  (com ressalva se houver erro) ou pendência, correção de guia/senha na tela (senha tardia fatura a conta), conta alterada
+  volta a revisar e taxa de glosa das aprovadas × não auditadas. Ver ADR-021.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
