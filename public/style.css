@@ -95,7 +95,9 @@ label.inline { display: inline-flex; align-items: center; gap: .35rem; margin: 0
 .b-reservado, .b-previsto { background: var(--warn-bg); color: var(--warn); }
 .b-ocupado, .b-suspenso { background: var(--err-bg); color: var(--err); }
 .b-em_sala, .b-rpa { background: #efe6fb; color: #5b2a9e; }
-.b-liberado { background: var(--info-bg); color: var(--info); }
+.b-liberado, .b-aprovado, .b-enviado { background: var(--info-bg); color: var(--info); }
+.b-solicitado, .b-recebido_parcial { background: var(--warn-bg); color: var(--warn); }
+.b-recebido { background: var(--ok-bg); color: var(--ok); }
 .b-recorrida { background: var(--info-bg); color: var(--info); }
 .b-revertida { background: var(--ok-bg); color: var(--ok); }
 .b-parcial { background: var(--warn-bg); color: var(--warn); }

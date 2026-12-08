@@ -311,3 +311,9 @@ INSERT INTO maintenance_plans (id, tenant_id, equipment_id, name, kind, interval
  ('43000000-0000-4000-8000-000000000001', :A, '41000000-0000-4000-8000-000000000007', 'Controle de qualidade mensal (dosimetria)', 'calibracao', 30, current_date - 35, 'seed'),
  ('43000000-0000-4000-8000-000000000002', :A, '41000000-0000-4000-8000-000000000001', 'Preventiva trimestral do fabricante',       'preventiva', 90, current_date - 80, 'seed'),
  ('43000000-0000-4000-8000-000000000003', :A, '41000000-0000-4000-8000-000000000002', 'Preventiva semestral',                      'preventiva', 180, current_date - 20, 'seed');
+
+-- Compras: fornecedor de demonstração e um insumo abaixo do mínimo (aparece na sugestão de compra)
+INSERT INTO suppliers (id, tenant_id, name, cnpj, email, phone) VALUES
+ ('44000000-0000-4000-8000-000000000001', :A, 'Distribuidora Hospitalar Demo', '11222333000181', 'pedidos@distribuidora.example', '+551130000001');
+INSERT INTO inventory_items (id, tenant_id, code, name, category, unit, quantity_on_hand, min_stock, lot, expires_at) VALUES
+ ('80000000-0000-4000-8000-000000000030', :A, 'INS-SF100', 'Soro fisiológico 0,9% 100 mL', 'insumo', 'fr', 8, 20, 'SF-2601', '2027-10-31');

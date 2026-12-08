@@ -55,6 +55,7 @@
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
+        <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="laudos">Laudos</button>
@@ -247,6 +248,24 @@
         </div>
         <div class="rep-grid" id="repList"></div>
         <p class="muted small">Arquivos CSV com ";" (abrem direto no Excel e no LibreOffice). Cada exportação fica registrada na auditoria.</p>
+      </section>
+
+      <!-- COMPRAS -->
+      <section id="tab-compras" class="tab" hidden>
+        <div class="toolbar">
+          <select id="pcSituacao">
+            <option value="abertos">Pedidos abertos</option><option value="recebidos">Recebidos</option>
+            <option value="cancelados">Cancelados</option><option value="todos">Todos</option>
+          </select>
+          <button id="pcRefresh">Atualizar</button>
+          <button id="pcNovo" class="primary">Novo pedido</button>
+          <button id="pcForn">Fornecedores</button>
+        </div>
+        <h3 class="mn-h">Sugestão de compra</h3>
+        <p class="muted small" id="pcCriterio"></p>
+        <div id="pcSug"></div>
+        <h3 class="mn-h">Pedidos de compra</h3>
+        <div id="pcList"></div>
       </section>
 
       <!-- GLOSAS E RECURSOS -->
