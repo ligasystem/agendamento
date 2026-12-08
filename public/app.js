@@ -130,6 +130,7 @@ async function boot() {
   document.querySelectorAll('[data-apac-sol]').forEach((el) => { el.hidden = !['recepcao', 'faturamento', 'admin'].includes(state.me.papel); });
   document.querySelectorAll('[data-apac-fat]').forEach((el) => { el.hidden = !isFat(); });
   document.querySelectorAll('[data-admin]').forEach((el) => { el.hidden = state.me.papel !== 'admin'; });
+  document.querySelectorAll('[data-compras]').forEach((el) => { el.hidden = !['farmacia', 'admin'].includes(state.me.papel); });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   $('#ccDate').value = today(); $('#ltDate').value = today();
   $('#apComp').value = today().slice(0, 7);
@@ -163,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, glosas: loadDenials, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, glosas: loadDenials, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -656,6 +657,119 @@ $('#apExport').onclick = run(async () => {
   Object.assign(document.createElement('a'), { href: url, download: `ligasystem-apac-${comp}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
   toast(`Competência ${fmtComp(comp)}: ${r.headers.get('x-total-linhas') ?? '?'} APAC(s)`);
+});
+
+// ------------------------------------------------------------------ compras
+let pcCache = { sug: null, pedidos: [] };
+const fmtQtd = (q) => Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+const loadPurchases = run(async () => {
+  const [sug, lst] = await Promise.all([api('GET', '/purchase-orders/suggestion'), api('GET', `/purchase-orders?situacao=${$('#pcSituacao').value}`)]);
+  pcCache = { sug, pedidos: lst.pedidos };
+  const admin = state.me.papel === 'admin';
+  $('#pcCriterio').textContent = `Critério: ${sug.criterio}.`;
+  $('#pcSug').innerHTML = table([
+    ['Item', (i) => `${esc(i.nome)}<div class="sub">${esc(i.codigo)} · ${esc(i.categoria)}</div>`],
+    ['Disponível / mínimo', (i) => `<b>${fmtQtd(i.disponivel)}</b> / ${fmtQtd(i.minimo)} ${esc(i.unidade)}`],
+    ['Já pedido', (i) => (i.a_receber ? `${fmtQtd(i.a_receber)} ${esc(i.unidade)}` : '—')],
+    ['Sugerido', (i) => (i.sugerido ? `<b>${fmtQtd(i.sugerido)} ${esc(i.unidade)}</b>` : '<span class="muted">já coberto</span>')],
+  ], sug.itens) + (sug.itens.some((i) => i.sugerido) ? '<div class="toolbar" style="margin-top:.5rem"><button id="pcPedirSug" class="primary">Pedir os sugeridos</button></div>' : '');
+  if ($('#pcPedirSug')) $('#pcPedirSug').onclick = run(async () => {
+    const itens = sug.itens.filter((i) => i.sugerido).map((i) => ({ item_id: i.item_id, quantidade: i.sugerido }));
+    const f = await ask('Pedir os itens sugeridos', `<p>${itens.length} item(ns). O admin escolhe o fornecedor e os preços na aprovação.</p>`,
+      [{ name: 'urgente', label: 'Urgente?', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'observacao', label: 'Observação (opcional)' }]);
+    if (!f) return;
+    const p = await api('POST', '/purchase-orders', { itens, urgente: f.urgente === 'sim', observacao: f.observacao || undefined });
+    toast(`${p.codigo} solicitado`); loadPurchases();
+  });
+  $('#pcList').innerHTML = table([
+    ['Pedido', (p) => `<b>${esc(p.codigo)}</b>${p.urgente ? ` ${badge('urgente')}` : ''}<div class="sub">${esc(p.solicitado_em)} · ${esc(p.solicitado_por)}</div>`],
+    ['Fornecedor', (p) => (p.fornecedor ? esc(p.fornecedor.nome) : '<span class="muted">a definir</span>')],
+    ['Itens', (p) => p.itens.map((i) => `<div class="sub">${esc(i.nome)}: ${fmtQtd(i.quantidade)} ${esc(i.unidade)}${i.recebido ? ` (recebido ${fmtQtd(i.recebido)})` : ''}${
+      i.preco_unitario !== null ? ` × ${brl(i.preco_unitario)}` : ''}</div>`).join('')],
+    ['Total', (p) => (p.total === null ? '—' : brl(p.total))],
+    ['Situação', (p) => `${badge(p.situacao)}${p.atrasado ? ` ${badge('atrasado')}` : ''}${p.previsao_entrega ? `<div class="sub">previsão ${diaBR(p.previsao_entrega)}</div>` : ''}
+      ${p.motivo_cancelamento ? `<div class="sub">${esc(p.motivo_cancelamento)}</div>` : ''}`],
+    ['', (p) => `<div class="actions">${admin && p.situacao === 'solicitado' ? `<button class="sm" data-pc-apr="${p.id}">Aprovar</button>` : ''}${
+      p.situacao === 'aprovado' ? `<button class="sm" data-pc-env="${p.id}">Enviado</button>` : ''}${
+      ['enviado', 'recebido_parcial'].includes(p.situacao) ? `<button class="sm" data-pc-rec="${p.id}">Receber</button>` : ''}${
+      (p.situacao === 'solicitado' || (admin && ['aprovado', 'enviado', 'recebido_parcial'].includes(p.situacao))) ? `<button class="sm" data-pc-can="${p.id}">Cancelar</button>` : ''}</div>`],
+  ], lst.pedidos);
+
+  const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => {
+    if (await fn(pcCache.pedidos.find((x) => x.id === b.getAttribute(attr)))) loadPurchases(); }));
+  acao('data-pc-apr', async (p) => {
+    const { fornecedores } = await api('GET', '/suppliers');
+    const ativos = fornecedores.filter((x) => x.ativo);
+    if (!ativos.length) { toast('Cadastre um fornecedor antes de aprovar', true); return false; }
+    const f = await ask(`Aprovar ${p.codigo}`, '<p class="muted">Fornecedor e preço unitário da cotação de cada item.</p>', [
+      { name: 'fornecedor_id', label: 'Fornecedor', options: [...(p.fornecedor ? [[p.fornecedor.id, p.fornecedor.nome]] : []), ...ativos.filter((x) => x.id !== p.fornecedor?.id).map((x) => [x.id, x.nome])] },
+      ...p.itens.map((i) => ({ name: `preco_${i.item_id}`, label: `${i.nome} (${fmtQtd(i.quantidade)} ${i.unidade}): preço unitário R$`, type: 'number', step: '0.0001', required: true,
+                               value: i.preco_unitario ?? '' }))]);
+    if (!f) return false;
+    const r = await api('POST', `/purchase-orders/${p.id}/approve`, { fornecedor_id: f.fornecedor_id,
+      precos: p.itens.map((i) => ({ item_id: i.item_id, preco_unitario: Number(f[`preco_${i.item_id}`].replace(',', '.')) })) });
+    toast(`${r.codigo} aprovado: ${brl(r.total)}`); return true;
+  });
+  acao('data-pc-env', async (p) => {
+    const f = await ask(`${p.codigo} enviado ao fornecedor`, '', [{ name: 'previsao_entrega', label: 'Previsão de entrega', type: 'date', value: addDays(today(), 3) }]);
+    if (!f) return false;
+    await api('POST', `/purchase-orders/${p.id}/send`, { previsao_entrega: f.previsao_entrega || undefined }); toast('Pedido enviado'); return true;
+  });
+  acao('data-pc-rec', async (p) => {
+    const faltam = p.itens.filter((i) => i.recebido < i.quantidade);
+    const f = await ask(`Receber ${p.codigo}`, '<p class="muted">Informe o que chegou; o resto continua pendente. A entrada no estoque é imediata.</p>', [
+      { name: 'nota_fiscal', label: 'Nota fiscal', required: true },
+      ...faltam.flatMap((i) => [
+        { name: `q_${i.item_id}`, label: `${i.nome}: quantidade recebida (faltam ${fmtQtd(i.quantidade - i.recebido)} ${i.unidade})`, type: 'number', step: '0.001', value: String(i.quantidade - i.recebido) },
+        { name: `l_${i.item_id}`, label: `${i.nome}: lote` }, { name: `v_${i.item_id}`, label: `${i.nome}: validade`, type: 'date' }])]);
+    if (!f) return false;
+    const itens = faltam.map((i) => ({ item_id: i.item_id, quantidade: Number(String(f[`q_${i.item_id}`]).replace(',', '.')),
+      lote: f[`l_${i.item_id}`] || undefined, validade: f[`v_${i.item_id}`] || undefined })).filter((i) => i.quantidade > 0);
+    if (!itens.length) { toast('Nenhuma quantidade informada', true); return false; }
+    const r = await api('POST', `/purchase-orders/${p.id}/receive`, { nota_fiscal: f.nota_fiscal, itens });
+    toast(r.situacao === 'recebido' ? `${r.codigo} recebido e lançado no estoque` : 'Recebimento parcial lançado no estoque'); return true;
+  });
+  acao('data-pc-can', async (p) => {
+    const f = await ask(`Cancelar ${p.codigo}`, p.situacao === 'recebido_parcial' ? '<p class="muted">O que já chegou continua no estoque.</p>' : '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f?.motivo) return false;
+    await api('POST', `/purchase-orders/${p.id}/cancel`, f); toast('Pedido cancelado'); return true;
+  });
+});
+$('#pcSituacao').onchange = loadPurchases; $('#pcRefresh').onclick = loadPurchases;
+
+$('#pcNovo').onclick = run(async () => {
+  const { itens } = await api('GET', '/inventory');
+  const f = await ask('Novo pedido de compra', '<p class="muted">Um item por vez aqui; para vários, use "Pedir os sugeridos".</p>', [
+    { name: 'item_id', label: 'Item', options: itens.map((i) => [i.id, `${i.nome} (${i.codigo}) · disponível ${fmtQtd(i.disponivel)} ${i.unidade}`]) },
+    { name: 'quantidade', label: 'Quantidade', type: 'number', step: '0.001', required: true },
+    { name: 'urgente', label: 'Urgente?', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  const p = await api('POST', '/purchase-orders', { itens: [{ item_id: f.item_id, quantidade: Number(f.quantidade.replace(',', '.')) }],
+    urgente: f.urgente === 'sim', observacao: f.observacao || undefined });
+  toast(`${p.codigo} solicitado`); $('#pcSituacao').value = 'abertos'; loadPurchases();
+});
+
+$('#pcForn').onclick = run(async () => {
+  const { fornecedores } = await api('GET', '/suppliers');
+  const admin = state.me.papel === 'admin';
+  $('#modalBody').innerHTML = `<h2>Fornecedores</h2>${table([
+    ['Nome', (s) => `${esc(s.nome)}${s.ativo ? '' : ` ${badge('inativo')}`}`],
+    ['CNPJ', (s) => (s.cnpj ? s.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : '—')],
+    ['Contato', (s) => esc([s.email, s.telefone].filter(Boolean).join(' · ') || '—')],
+    ['Pedidos abertos', (s) => s.pedidos_abertos],
+    ['', (s) => (admin ? `<button class="sm" data-forn-at="${s.id}" data-ativo="${s.ativo ? '0' : '1'}">${s.ativo ? 'Desativar' : 'Reativar'}</button>` : '')],
+  ], fornecedores)}<div class="toolbar" style="margin-top:.6rem"><button id="fornNovo" class="primary">Cadastrar fornecedor</button></div>`;
+  $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+  document.querySelectorAll('[data-forn-at]').forEach((b) => b.onclick = run(async () => {
+    await api('PATCH', `/suppliers/${b.dataset.fornAt}`, { ativo: b.dataset.ativo === '1' }); $('#modal').close(); toast('Fornecedor atualizado'); }));
+  $('#fornNovo').onclick = run(async () => {
+    $('#modal').close();
+    const f = await ask('Cadastrar fornecedor', '', [{ name: 'nome', label: 'Razão social / nome', required: true }, { name: 'cnpj', label: 'CNPJ' },
+      { name: 'email', label: 'E-mail', type: 'email' }, { name: 'telefone', label: 'Telefone' }]);
+    if (!f) return;
+    await api('POST', '/suppliers', { nome: f.nome, cnpj: f.cnpj || undefined, email: f.email || undefined, telefone: f.telefone || undefined });
+    toast('Fornecedor cadastrado');
+  });
 });
 
 // ------------------------------------------------------------------ glosas e recursos

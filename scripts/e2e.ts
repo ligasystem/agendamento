@@ -494,6 +494,42 @@ async function main() {
   const audG = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${g1.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da glosa (registro, recurso, decisão)', audG.join() === 'registro,recurso,decisao_recurso', audG);
 
+  section('11i. Compras: sugestão, pedido, aprovação, envio e recebimento no estoque');
+  const SF = '80000000-0000-4000-8000-000000000030', GADO = '80000000-0000-4000-8000-000000000003', FORN = '44000000-0000-4000-8000-000000000001';
+  const saldoItem = async (id: string) => Number((await call('farmacia', 'GET', '/api/v1/inventory')).body?.itens?.find((i: any) => i.id === id)?.saldo);
+  check('recepção não acessa compras', (await call('recepcao', 'GET', '/api/v1/purchase-orders')).status === 403);
+  check('fornecedor com CNPJ inválido → 400', (await call('farmacia', 'POST', '/api/v1/suppliers', { nome: 'X', cnpj: '11.222.333/0001-80' })).status === 400);
+  check('CNPJ já cadastrado → 409', (await call('farmacia', 'POST', '/api/v1/suppliers', { nome: 'Outra', cnpj: '11.222.333/0001-81' })).body?.erro?.codigo === 'CNPJ_DUPLICADO');
+  const f2 = await call('farmacia', 'POST', '/api/v1/suppliers', { nome: 'Oncofarma Demo', cnpj: '44.555.666/0001-81', email: 'vendas@oncofarma.example' });
+  check('fornecedor cadastrado (CNPJ só com dígitos)', f2.status === 201 && f2.body.cnpj === '44555666000181', f2.body);
+  const sug = await call('farmacia', 'GET', '/api/v1/purchase-orders/suggestion');
+  const sSF = sug.body?.itens?.find((i: any) => i.item_id === SF);
+  check('sugestão: soro abaixo do mínimo, repor até 2× o mínimo (32)', sSF?.disponivel === 8 && sSF.minimo === 20 && sSF.sugerido === 32, sSF);
+  check('item repetido no pedido → 400', (await call('farmacia', 'POST', '/api/v1/purchase-orders', { itens: [{ item_id: SF, quantidade: 1 }, { item_id: SF, quantidade: 2 }] })).status === 400);
+  const pcA = await call('farmacia', 'POST', '/api/v1/purchase-orders', { itens: [{ item_id: SF, quantidade: 32 }], urgente: true });
+  check('pedido solicitado sem preço (total em aberto)', pcA.status === 201 && /^PC-\d{4}-\d{6}$/.test(pcA.body.codigo) && pcA.body.situacao === 'solicitado' && pcA.body.total === null, pcA.body);
+  check('sugestão desconta o que já foi pedido', (await call('farmacia', 'GET', '/api/v1/purchase-orders/suggestion')).body?.itens?.find((i: any) => i.item_id === SF)?.sugerido === 0);
+  check('farmácia não aprova → 403', (await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/approve`, {})).status === 403);
+  check('aprovar sem fornecedor → 422', (await call('admin', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/approve`, {})).body?.erro?.codigo === 'SEM_FORNECEDOR');
+  check('aprovar sem preço → 422', (await call('admin', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/approve`, { fornecedor_id: FORN })).body?.erro?.codigo === 'ITEM_SEM_PRECO');
+  const apv = await call('admin', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/approve`, { fornecedor_id: FORN, precos: [{ item_id: SF, preco_unitario: 2.35 }] });
+  check('admin aprova com fornecedor e preço (total R$ 75,20)', apv.body?.situacao === 'aprovado' && apv.body.total === 75.2 && apv.body.fornecedor?.id === FORN, apv.body);
+  check('receber antes de enviar → 409', (await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/receive`, { nota_fiscal: '1', itens: [{ item_id: SF, quantidade: 1 }] })).body?.erro?.codigo === 'PEDIDO_NAO_ENVIADO');
+  check('pedido enviado ao fornecedor', (await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/send`, { previsao_entrega: addD(today(), 3) })).body?.situacao === 'enviado');
+  const rc1 = await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/receive`, { nota_fiscal: '000123', itens: [{ item_id: SF, quantidade: 20, lote: 'SF-2612', validade: '2028-06-30' }] });
+  check('recebimento parcial dá entrada no estoque (8 + 20)', rc1.body?.situacao === 'recebido_parcial' && rc1.body.itens[0].recebido === 20 && (await saldoItem(SF)) === 28, rc1.body);
+  check('receber mais do que falta → 422', (await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/receive`, { nota_fiscal: '000124', itens: [{ item_id: SF, quantidade: 20 }] })).body?.erro?.codigo === 'QUANTIDADE_ACIMA_DO_PEDIDO');
+  const rc2 = await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcA.body.id}/receive`, { nota_fiscal: '000124', itens: [{ item_id: SF, quantidade: 12 }] });
+  check('recebimento completo fecha o pedido (estoque 40)', rc2.body?.situacao === 'recebido' && !!rc2.body.encerrado_em && (await saldoItem(SF)) === 40, rc2.body);
+  check('soro sai da sugestão de compra', !(await call('farmacia', 'GET', '/api/v1/purchase-orders/suggestion')).body?.itens?.some((i: any) => i.item_id === SF));
+  const pcB = await call('farmacia', 'POST', '/api/v1/purchase-orders', { itens: [{ item_id: GADO, quantidade: 10, preco_unitario: 180 }], fornecedor_id: f2.body.id });
+  await call('admin', 'POST', `/api/v1/purchase-orders/${pcB.body.id}/approve`, {});
+  check('farmácia não cancela pedido já aprovado → 403', (await call('farmacia', 'POST', `/api/v1/purchase-orders/${pcB.body.id}/cancel`, { motivo: 'Mudou o fornecedor' })).body?.erro?.codigo === 'SEM_PERMISSAO');
+  check('admin cancela', (await call('admin', 'POST', `/api/v1/purchase-orders/${pcB.body.id}/cancel`, { motivo: 'Fornecedor sem estoque' })).body?.situacao === 'cancelado');
+  check('cancelar de novo → 409', (await call('admin', 'POST', `/api/v1/purchase-orders/${pcB.body.id}/cancel`, { motivo: 'de novo' })).status === 409);
+  const audPc = ((await call('farmacia', 'GET', `/api/v1/audit?entidade_id=${pcA.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do pedido (solicitação, aprovação, envio, 2 recebimentos)', audPc.join() === 'solicitacao,aprovacao,envio,recebimento,recebimento', audPc);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

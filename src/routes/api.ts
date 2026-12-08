@@ -25,6 +25,11 @@ import {
   aceitarGlosa, aceiteSchema, decidirRecurso, decisaoSchema, glosaSchema, listaGlosasSchema, listarGlosas, obterGlosa, recorrerGlosa,
   recursoSchema, registrarGlosa,
 } from '../services/glosas.js';
+import {
+  aprovarPedido, aprovarSchema, ativarFornecedor, cancelarPedido, cancelarPedidoSchema, criarFornecedor, criarPedido, enviarPedido,
+  enviarSchema, fornecedorAtivoSchema, fornecedorSchema, listaPedidosSchema, listarFornecedores, listarPedidos, obterPedido, pedidoSchema,
+  receberPedido, receberSchema, sugestaoCompra,
+} from '../services/compras.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -550,6 +555,42 @@ const acaoGlosa = <S extends z.ZodTypeAny>(rota: string, schema: S, fn: (db: any
 acaoGlosa('appeal', recursoSchema, recorrerGlosa);
 acaoGlosa('accept', aceiteSchema, aceitarGlosa);
 acaoGlosa('decision', decisaoSchema, decidirRecurso);
+
+// Compras (farmácia/almoxarifado): solicitação → aprovação do admin → envio → recebimento com entrada no estoque
+api.get('/suppliers', allow('farmacia'), h(async (req, res) => { res.json(await tx(req, (db) => listarFornecedores(db))); }));
+api.post('/suppliers', allow('farmacia'), h(async (req, res) => {
+  const b = fornecedorSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarFornecedor(db, req.ctx, b)));
+}));
+api.patch('/suppliers/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = fornecedorAtivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => ativarFornecedor(db, req.ctx, id, b)));
+}));
+api.get('/purchase-orders', allow('farmacia'), h(async (req, res) => {
+  const q = listaPedidosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarPedidos(db, req.ctx, q)));
+}));
+api.get('/purchase-orders/suggestion', allow('farmacia'), h(async (req, res) => { res.json(await tx(req, (db) => sugestaoCompra(db))); }));
+api.get('/purchase-orders/:id', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterPedido(db, req.ctx, id)));
+}));
+api.post('/purchase-orders', allow('farmacia'), h(async (req, res) => {
+  const b = pedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarPedido(db, req.ctx, b)));
+}));
+const acaoPedido = <S extends z.ZodTypeAny>(rota: string, papeis: Parameters<typeof allow>, schema: S,
+                                            fn: (db: any, ctx: any, id: string, b: z.infer<S>) => Promise<unknown>) =>
+  api.post(`/purchase-orders/:id/${rota}`, allow(...papeis), h(async (req, res) => {
+    const id = uuidParam(req);
+    const b = schema.parse(req.body ?? {});
+    res.json(await tx(req, (db) => fn(db, req.ctx, id, b)));
+  }));
+acaoPedido('approve', ['admin'], aprovarSchema, aprovarPedido);
+acaoPedido('send', ['farmacia'], enviarSchema, enviarPedido);
+acaoPedido('receive', ['farmacia'], receberSchema, receberPedido);
+acaoPedido('cancel', ['farmacia'], cancelarPedidoSchema, cancelarPedido);
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {
   res.json(await tx(req, async (db) => ({ eventos: (await db.query(

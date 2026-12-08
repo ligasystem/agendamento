@@ -72,7 +72,7 @@ export const MODULOS = [
     descricao: 'Abastecimento do hospital: estoque, farmácia, compras e OPME.',
     subs: [
       { nome: 'Almoxarifado', desc: 'Saldo de materiais por item e lote.', status: 'integrado', ir: { tab: 'estoque' } },
-      { nome: 'Compras', desc: 'Solicitações, cotações e pedidos de compra.', status: 'em_breve' },
+      { nome: 'Compras', desc: 'Sugestão pelo estoque mínimo, pedido, aprovação, envio e recebimento com entrada no estoque.', status: 'integrado', ir: { tab: 'compras' } },
       { nome: 'Estoque', desc: 'Saldo, reservas por agendamento e alertas de mínimo e validade.', status: 'integrado', ir: { tab: 'estoque' } },
       { nome: 'Farmácia (Central e Satélite)', desc: 'Validação farmacêutica das infusões agendadas.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
       { nome: 'Licitações', desc: 'Processos licitatórios e contratos com fornecedores.', status: 'em_breve' },

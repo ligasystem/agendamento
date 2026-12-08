@@ -68,6 +68,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 014 aplicada no Supabase (08/12/2026), antes do merge do PR de Laudos
 - [x] Glosas e recursos: glosa do demonstrativo, prazo, recurso e decisão (migration 015) → [[ADR-014 Glosas e recursos]]
 - [x] Migration 015 aplicada no Supabase (08/12/2026), antes do merge do PR de Glosas
+- [x] Compras: sugestão, pedido, aprovação, envio e recebimento no estoque (migration 016) → [[ADR-015 Compras com entrada pelo ledger do estoque]]
+- [ ] Aplicar a migration 016 no Supabase antes do merge do PR de Compras
+- [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente
 - [ ] Em produção, cadastrar os planos de preventiva dos equipamentos reais (aba Manutenção, perfil admin)
 - [ ] Em produção, marcar os feriados de 2026 e 2027 na aba Bloqueios (e os municipais com "Novo bloqueio")
