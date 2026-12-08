@@ -2018,6 +2018,78 @@ async function main() {
   await ov_cl.query('COMMIT'); ov_cl.release();
   check('auditoria da reabertura e da pesquisa', ov_au?.reab === 1 && ov_au.pesq === 1, ov_au);
 
+  section('11zk. Tesouraria: turno de caixa, recebimento particular com troco, sangria, estorno, fechamento cego e conferência');
+  const cx_r2 = (v: number) => Math.round(v * 100) / 100;
+  check('recepção não cadastra caixa → 403', (await call('recepcao', 'POST', '/api/v1/cash/registers', { nome: 'Guichê 1' })).status === 403);
+  const cx_c = await call('admin', 'POST', '/api/v1/cash/registers', { nome: 'Guichê 1' });
+  await call('admin', 'POST', '/api/v1/cash/registers', { nome: 'Guichê 2' });
+  const cx_g1 = cx_c.body?.caixas?.find((c: any) => c.nome === 'Guichê 1');
+  const cx_g2 = (await call('recepcao', 'GET', '/api/v1/cash/registers')).body?.caixas?.find((c: any) => c.nome === 'Guichê 2');
+  check('caixas cadastrados; nome repetido → 409', cx_c.status === 201 && !!cx_g1 && !!cx_g2
+        && (await call('admin', 'POST', '/api/v1/cash/registers', { nome: 'Guichê 1' })).body?.erro?.codigo === 'CAIXA_JA_EXISTE');
+  check('sem turno aberto', (await call('recepcao', 'GET', '/api/v1/cash/mine')).body?.turno === null);
+  const cx_ab = await call('recepcao', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g1?.id, troco: 100 });
+  const cx_t = cx_ab.body;
+  check('turno aberto com troco de R$ 100', cx_ab.status === 201 && /^CX-\d{4}-\d{6}$/.test(cx_t?.codigo) && cx_t.troco_inicial === 100 && cx_t.meu_turno, cx_t);
+  check('mesmo operador abre outro turno → 409; outro operador no mesmo caixa → 409',
+        (await call('recepcao', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g2?.id, troco: 0 })).body?.erro?.codigo === 'OPERADOR_COM_TURNO_ABERTO'
+        && (await call('faturamento', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g1?.id, troco: 0 })).body?.erro?.codigo === 'CAIXA_EM_USO');
+  const cx_pend = (await call('recepcao', 'GET', '/api/v1/cash/receivables')).body?.pendentes ?? [];
+  check('atendimentos particulares a receber', cx_pend.length >= 3, cx_pend.length);
+  const [cx_f1, cx_f2, cx_f3] = cx_pend;
+  const cx_rec = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => call(role, 'POST', `/api/v1/cash/sessions/${cx_t?.id}/receive`, b);
+  check('dinheiro entregue menor que o devido → 422', (await cx_rec({ registro_id: cx_f1?.id, forma: 'dinheiro', valor_entregue: cx_r2(cx_f1?.valor - 1) })).body?.erro?.codigo === 'VALOR_INSUFICIENTE');
+  const cx_ent = Math.ceil((cx_f1?.valor + 1) / 50) * 50;
+  const cx_p1 = await cx_rec({ registro_id: cx_f1?.id, forma: 'dinheiro', valor_entregue: cx_ent });
+  check('recebimento em dinheiro com troco', cx_p1.body?.recebimento?.status === 'particular_pago' && cx_p1.body.recebimento.troco === cx_r2(cx_ent - cx_f1.valor)
+        && cx_p1.body.turno.movimentos.length === 1, cx_p1.body?.recebimento);
+  check('outro operador não movimenta o turno → 403', (await cx_rec({ registro_id: cx_f2?.id, forma: 'pix' }, 'faturamento')).body?.erro?.codigo === 'TURNO_DE_OUTRO_OPERADOR');
+  const cx_p2 = await cx_rec({ registro_id: cx_f2?.id, forma: 'pix' });
+  check('PIX recebido; receber de novo → 409', cx_p2.body?.recebimento?.valor === cx_f2.valor
+        && (await cx_rec({ registro_id: cx_f2?.id, forma: 'pix' })).body?.erro?.codigo === 'TRANSICAO_INVALIDA');
+  const cx_p3 = await call('recepcao', 'PATCH', `/api/v1/financial/${cx_f3?.id}/payment`, { forma: 'cartao' });
+  check('pagamento pela tela do Financeiro entra no turno aberto', cx_p3.body?.status === 'particular_pago' && cx_p3.body.caixa === cx_t?.codigo, cx_p3.body);
+  const cx_gav = cx_r2(100 + cx_f1.valor);
+  const cx_sg = (valor: number) => call('recepcao', 'POST', `/api/v1/cash/sessions/${cx_t?.id}/withdrawal`, { valor, destino: 'Cofre da tesouraria' });
+  check('sangria maior que a gaveta → 422', (await cx_sg(cx_r2(cx_gav + 0.01))).body?.erro?.codigo === 'SANGRIA_MAIOR_QUE_SALDO');
+  const cx_s1 = await cx_sg(50);
+  const cx_su = await call('recepcao', 'POST', `/api/v1/cash/sessions/${cx_t?.id}/deposit`, { valor: 20, origem: 'Troco vindo do cofre' });
+  check('sangria e suprimento lançados', cx_s1.body?.movimentos?.some((m: any) => m.tipo === 'sangria' && m.valor === 50) && cx_su.body?.movimentos?.length === 5);
+  const cx_mv = cx_su.body?.movimentos ?? [];
+  const cx_m2 = cx_mv.find((m: any) => m.tipo === 'recebimento' && m.forma === 'pix');
+  check('estorno sem motivo → 400; sangria não se estorna → 422',
+        (await call('recepcao', 'POST', `/api/v1/cash/movements/${cx_m2?.id}/reverse`, {})).status === 400
+        && (await call('recepcao', 'POST', `/api/v1/cash/movements/${cx_mv.find((m: any) => m.tipo === 'sangria')?.id}/reverse`, { motivo: 'Lançada por engano' })).body?.erro?.codigo === 'SO_RECEBIMENTO');
+  const cx_es = await call('recepcao', 'POST', `/api/v1/cash/movements/${cx_m2?.id}/reverse`, { motivo: 'PIX caiu em duplicidade, devolvido ao paciente' });
+  const cx_pend2 = (await call('recepcao', 'GET', '/api/v1/cash/receivables')).body?.pendentes ?? [];
+  check('estorno devolve o atendimento para a pendência; de novo → 409', cx_es.body?.movimentos?.find((m: any) => m.id === cx_m2?.id)?.estornado === true
+        && cx_pend2.some((p: any) => p.id === cx_f2.id)
+        && (await call('recepcao', 'POST', `/api/v1/cash/movements/${cx_m2?.id}/reverse`, { motivo: 'PIX caiu em duplicidade de novo' })).body?.erro?.codigo === 'JA_ESTORNADO');
+  check('fechamento cego: o turno aberto não mostra o esperado', cx_es.body?.fechamento === null && !('esperado' in (cx_es.body ?? {})));
+  const cx_din = cx_r2(100 + cx_f1.valor + 20 - 50);
+  const cx_fc = (b: Record<string, unknown>) => call('recepcao', 'POST', `/api/v1/cash/sessions/${cx_t?.id}/close`, { pix: 0, cartao: cx_f3.valor, ...b });
+  check('contado diferente sem justificativa → 422', (await cx_fc({ dinheiro: cx_r2(cx_din - 5) })).body?.erro?.codigo === 'JUSTIFIQUE_A_DIFERENCA');
+  const cx_fe = await cx_fc({ dinheiro: cx_r2(cx_din - 5), justificativa: 'Troco dado a mais para um paciente' });
+  check('turno fechado com a diferença de R$ -5 em dinheiro', cx_fe.body?.situacao === 'fechado' && cx_fe.body.fechamento?.diferenca?.dinheiro === -5
+        && cx_fe.body.fechamento.diferenca.cartao === 0 && cx_fe.body.fechamento.esperado.dinheiro === cx_din, cx_fe.body?.fechamento);
+  check('turno fechado não recebe → 409', (await cx_rec({ registro_id: cx_f2?.id, forma: 'pix' })).body?.erro?.codigo === 'TURNO_FECHADO');
+  check('recepção não confere → 403; com diferença, conferência sem observação → 422',
+        (await call('recepcao', 'POST', `/api/v1/cash/sessions/${cx_t?.id}/review`, { observacao: 'ok' })).status === 403
+        && (await call('faturamento', 'POST', `/api/v1/cash/sessions/${cx_t?.id}/review`, {})).body?.erro?.codigo === 'OBSERVACAO_OBRIGATORIA');
+  const cx_cf = await call('faturamento', 'POST', `/api/v1/cash/sessions/${cx_t?.id}/review`, { observacao: 'Diferença descontada conforme política do caixa' });
+  check('turno conferido pelo faturamento', cx_cf.body?.situacao === 'conferido' && /faturamento/.test(cx_cf.body.conferencia?.por), cx_cf.body?.conferencia);
+  const cx_t2 = (await call('faturamento', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g2?.id, troco: 0 })).body;
+  await call('faturamento', 'POST', `/api/v1/cash/sessions/${cx_t2?.id}/close`, { dinheiro: 0, pix: 0, cartao: 0 });
+  check('o operador não confere o próprio turno; o admin confere', (await call('faturamento', 'POST', `/api/v1/cash/sessions/${cx_t2?.id}/review`, {})).body?.erro?.codigo === 'CONFERENCIA_PELO_OPERADOR'
+        && (await call('admin', 'POST', `/api/v1/cash/sessions/${cx_t2?.id}/review`, {})).body?.situacao === 'conferido');
+  const cx_pn = (await call('faturamento', 'GET', '/api/v1/cash')).body;
+  check('painel do dia: totais por forma, sangria, diferença e pagamento fora do caixa', cx_pn?.totais?.dinheiro === cx_f1.valor && cx_pn.totais.pix === 0
+        && cx_pn.totais.cartao === cx_f3.valor && cx_pn.totais.sangrias === 50 && cx_pn.totais.diferenca === -5 && cx_pn.totais.a_conferir === 0
+        && cx_pn.turnos.length === 2 && !cx_pn.fora_do_caixa.some((f: any) => [cx_f1.id, cx_f3.id].includes(f.id))
+        && (!pend0 || cx_pn.fora_do_caixa.some((f: any) => f.id === pend0.id && f.forma === 'dinheiro')), cx_pn?.totais);
+  check('desativar caixa; abrir em caixa inativo → 422', (await call('admin', 'POST', `/api/v1/cash/registers/${cx_g1?.id}/deactivate`, {})).body?.caixas?.find((c: any) => c.id === cx_g1?.id)?.ativo === false
+        && (await call('recepcao', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g1?.id, troco: 0 })).body?.erro?.codigo === 'CAIXA_INATIVO');
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
