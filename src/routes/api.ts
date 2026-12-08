@@ -60,6 +60,10 @@ import { bolsaSchema, cancelamentoStSchema, cancelarSolicitacao, descartarBolsa,
   reservarBolsas, solicitacaoSchema, solicitarTransfusao } from '../services/agenciaTransfusional.js';
 import { chamadaSchema, chamarPaciente, chegadaSchema, colocarEmObservacao, desfechoSchema, evasaoSchema, listaPaSchema, obterPassagem,
   painelPa, registrarAntibiotico, registrarChegada, registrarDesfecho, registrarEvasao, triagemSchema, triar } from '../services/prontoAtendimento.js';
+import { atualizarDroga, calcular, calculoSchema, devolucaoPqSchema, devolverPrescricao, drogaSchema, drogaUpdateSchema, incluirDroga, listarProtocolos,
+  obterPrescricao, painelQtSchema, painelQuimio, prescricaoPendente, prescricaoSchema, prescrever, suspenderPrescricao, suspensaoSchema, validarPrescricao } from '../services/prescricaoQuimio.js';
+import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdministracao, interromperAdministracao, interrupcaoSchema,
+  painelEnfSchema, painelEnfermagem, reacaoSchema, registrarReacao, registrarSinais, sinaisSchema } from '../services/enfermagem.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -293,7 +297,11 @@ api.patch('/appointments/:id/status', allow('recepcao'), h(async (req, res) => {
 api.patch('/appointments/:id/pharma-validation', allow('farmacia'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = pharmaSchema.parse(req.body);
-  res.json(await tx(req, (db) => pharmaValidate(db, req.ctx, id, b)));
+  res.json(await tx(req, async (db) => {
+    const pend = b.status === 'validado' ? await prescricaoPendente(db, id) : undefined;
+    if (pend) throw new AppError(422, 'PRESCRICAO_PENDENTE', `Há a prescrição de quimioterapia ${pend} pendente: valide-a na aba Prescrição de QT (dupla checagem das doses)`);
+    return pharmaValidate(db, req.ctx, id, b);
+  }));
 }));
 
 api.patch('/appointments/:id/authorization', allow('faturamento', 'recepcao'), h(async (req, res) => {
@@ -784,6 +792,73 @@ api.post('/cme/loads/:id/result', allow(...STAFF), h(async (req, res) => {
 api.post('/cme/loads/:id/biological', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = biologicoSchema.parse(req.body);
   res.json(await tx(req, (db) => registrarBiologico(db, req.ctx, id, b)));
+}));
+
+// Prescrição de quimioterapia: dose por SC/peso/AUC, teto e cumulativa; validação da farmácia = validação farmacêutica do agendamento
+api.get('/chemo', allow(...STAFF), h(async (req, res) => {
+  const q = painelQtSchema.parse(req.query);
+  res.json(await tx(req, (db) => painelQuimio(db, req.ctx, q)));
+}));
+api.get('/chemo/protocols', allow(...STAFF), h(async (req, res) => { res.json({ protocolos: await tx(req, (db) => listarProtocolos(db)) }); }));
+api.post('/chemo/protocols/:id/drugs', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req); const b = drogaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => incluirDroga(db, req.ctx, id, b)));
+}));
+api.patch('/chemo/protocol-drugs/:id', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req); const b = drogaUpdateSchema.parse(req.body);
+  res.json(await tx(req, (db) => atualizarDroga(db, req.ctx, id, b)));
+}));
+api.post('/chemo/calculate', allow(...STAFF), h(async (req, res) => {
+  const b = calculoSchema.parse(req.body);
+  res.json(await tx(req, (db) => calcular(db, req.ctx, b)));
+}));
+api.post('/chemo/prescriptions', allow(...STAFF), h(async (req, res) => {
+  const b = prescricaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => prescrever(db, req.ctx, b)));
+}));
+api.get('/chemo/prescriptions/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterPrescricao(db, req.ctx, id)));
+}));
+api.post('/chemo/prescriptions/:id/validate', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => validarPrescricao(db, req.ctx, id)));
+}));
+api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req); const b = devolucaoPqSchema.parse(req.body);
+  res.json(await tx(req, (db) => devolverPrescricao(db, req.ctx, id, b)));
+}));
+api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Enfermagem na central de infusão: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento
+api.get('/nursing', allow(...STAFF), h(async (req, res) => {
+  const q = painelEnfSchema.parse(req.query);
+  res.json(await tx(req, (db) => painelEnfermagem(db, req.ctx, q)));
+}));
+api.post('/nursing/vital-signs', allow(...STAFF), h(async (req, res) => {
+  const b = sinaisSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarSinais(db, req.ctx, b)));
+}));
+api.post('/nursing/administrations', allow(...STAFF), h(async (req, res) => {
+  const b = administracaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => iniciarAdministracao(db, req.ctx, b)));
+}));
+api.post('/nursing/administrations/:id/finish', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = fimAdmSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => concluirAdministracao(db, req.ctx, id, b)));
+}));
+api.post('/nursing/administrations/:id/interrupt', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = interrupcaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => interromperAdministracao(db, req.ctx, id, b)));
+}));
+api.post('/nursing/reactions', allow(...STAFF), h(async (req, res) => {
+  const b = reacaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarReacao(db, req.ctx, b)));
 }));
 
 // Pronto-atendimento oncológico: chegada, classificação de risco, alerta de neutropenia febril/sepse, atendimento e desfecho

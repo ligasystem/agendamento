@@ -1157,6 +1157,133 @@ async function main() {
   const audPa = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${paM.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da passagem', audPa.join() === 'chegada,triagem,atendimento,antibiotico,observacao,retriagem,desfecho', audPa);
 
+  section('11w. Prescrição de quimioterapia: SC, AUC, teto, cumulativa e dupla checagem da farmácia');
+  const qtSlot = async (protocolo: string, tel: string, de: string, ate: string, idem: string) => {
+    const r = (await avail('bot', { tipo: 'medicacao', protocolo, telefone: tel, data_inicio: de, data_fim: ate, limite: 3 })).body?.resultados?.[0];
+    return call('bot', 'POST', '/api/v1/appointments', { slot_token: r?.slots?.[0]?.slot_token, paciente: { telefone: tel }, ciclo: 1 }, { 'idempotency-key': idem });
+  };
+  const acA = await qtSlot('AC', MARIA, weekday(12), weekday(16), 'maria-ac-1');
+  const acB = await qtSlot('AC', MARIA, weekday(26), weekday(30), 'maria-ac-2');
+  const qtPc = await qtSlot('PACLI_SEM', MARIA, weekday(19), weekday(23), 'maria-pacli-1');
+  check('infusões agendadas para prescrever', acA.status === 201 && acB.status === 201 && qtPc.status === 201, [acA.body?.erro, acB.body?.erro, qtPc.body?.erro]);
+  const prots = (await call('recepcao', 'GET', '/api/v1/chemo/protocols')).body?.protocolos ?? [];
+  const pAC = prots.find((p: any) => p.codigo === 'AC'), pPac = prots.find((p: any) => p.codigo === 'PACLI_SEM');
+  const doxo = pAC?.drogas?.find((d: any) => d.droga === 'Doxorrubicina'), ciclo = pAC?.drogas?.find((d: any) => d.droga === 'Ciclofosfamida');
+  const pacli = pPac?.drogas?.find((d: any) => d.droga === 'Paclitaxel');
+  check('protocolos com drogas e limites (doxorrubicina 450 mg/m²)', doxo?.limite_cumulativo_mg_m2 === 450 && pacli?.dose === 80, pAC);
+  check('recepção não cadastra droga de protocolo → 403', (await call('recepcao', 'POST', `/api/v1/chemo/protocols/${pPac?.id}/drugs`, { droga: 'Carboplatina', dose: 2, unidade: 'AUC' })).status === 403);
+  const carbo = await call('farmacia', 'POST', `/api/v1/chemo/protocols/${pPac?.id}/drugs`, { posicao: 2, droga: 'Carboplatina', dose: 2, unidade: 'AUC', infusao: 'SG 5% 250 mL em 30 min' });
+  check('farmácia inclui carboplatina AUC 2 no protocolo', carbo.status === 201 && carbo.body.unidade === 'AUC', carbo.body);
+  const presAC = { atendimento: acA.body?.protocolo, profissional_id: DRA_ANA, peso: 70, altura: 170, sexo: 'F', idade: 52 };
+  check('prescritor que não é médico ativo → 422', (await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', { ...presAC, profissional_id: '30000000-0000-4000-8000-0000000000ff' })).body?.erro?.codigo === 'PRESCRITOR_INVALIDO');
+  check('atendimento que não é infusão → 422', (await call('recepcao', 'POST', '/api/v1/chemo/calculate', { ...presAC, atendimento: cA.body?.protocolo })).body?.erro?.codigo === 'ATENDIMENTO_SEM_PROTOCOLO');
+  const q1 = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presAC);
+  const q1d = q1.body?.itens?.find((i: any) => i.droga === 'Doxorrubicina'), q1c = q1.body?.itens?.find((i: any) => i.droga === 'Ciclofosfamida');
+  check('AC: SC de Mosteller 1,82 m²; doxorrubicina 109,2 mg; ciclofosfamida 1092 mg; cumulativa 60 mg/m²', q1.status === 201 && /^PQ-\d{4}-\d{6}$/.test(q1.body.codigo)
+        && q1.body.sc === 1.82 && q1d?.final === 109.2 && q1c?.final === 1092 && q1d?.cumulativa_mg_m2 === 60 && q1.body.situacao === 'prescrita', q1.body);
+  check('segunda prescrição no mesmo atendimento → 409', (await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presAC)).status === 409);
+  check('validação farmacêutica direta com prescrição pendente → 422', (await call('farmacia', 'PATCH', `/api/v1/appointments/${acA.body?.id}/pharma-validation`, { status: 'validado' })).body?.erro?.codigo === 'PRESCRICAO_PENDENTE');
+  check('recepção não valida prescrição → 403', (await call('recepcao', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/validate`, {})).status === 403);
+  const v1 = await call('farmacia', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/validate`, {});
+  const ag1 = await call('recepcao', 'GET', `/api/v1/appointments/${acA.body?.id}`);
+  check('farmácia valida: prescrição validada e validação farmacêutica do agendamento feita', v1.body?.situacao === 'validada' && ag1.body?.validacao_farmaceutica === 'validado', [v1.body, ag1.body?.validacao_farmaceutica]);
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${doxo?.id}`, { limite_cumulativo_mg_m2: 100 });
+  const presB = { ...presAC, atendimento: acB.body?.protocolo, peso: 62, reducoes: { [ciclo?.id]: 25 } };
+  const q2x = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presB);
+  check('dose cumulativa acima do limite sem ciência do médico → 422', q2x.body?.erro?.codigo === 'DOSE_CUMULATIVA_EXCEDIDA', q2x.body);
+  const q2 = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', { ...presB, ciencia_cumulativa: 'Ciente; ecocardiograma com FEVE 62% em 01/12' });
+  const q2c = q2.body?.itens?.find((i: any) => i.droga === 'Ciclofosfamida');
+  check('com ciência: alertas de cumulativa, peso (>10%) e redução de 25% aplicada', q2.status === 201 && q2.body.alertas.some((a: string) => /cumulativa/.test(a))
+        && q2.body.alertas.some((a: string) => /Peso variou/.test(a)) && q2c?.reducao_pct === 25 && q2c.final === Math.round(q2c.calculada * 0.75 * 10) / 10
+        && !!q2.body.ciencia_cumulativa, q2.body);
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${doxo?.id}`, { limite_cumulativo_mg_m2: 450 });
+  const presP = { atendimento: qtPc.body?.protocolo, profissional_id: DRA_ANA, peso: 60, altura: 160, sexo: 'F', idade: 60 };
+  check('AUC sem creatinina → 422', (await call('farmacia', 'POST', '/api/v1/chemo/calculate', presP)).body?.erro?.codigo === 'CREATININA_OBRIGATORIA');
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${pacli?.id}`, { dose_maxima_mg: 100 });
+  const q3 = await call('farmacia', 'POST', '/api/v1/chemo/prescriptions', { ...presP, creatinina: 1.0 });
+  const q3c = q3.body?.itens?.find((i: any) => i.droga === 'Carboplatina'), q3p = q3.body?.itens?.find((i: any) => i.droga === 'Paclitaxel');
+  check('Calvert com Cockcroft-Gault (ClCr 56,7): carboplatina 163,4 mg; paclitaxel limitado a 100 mg', q3.body?.clcr === 56.7 && q3c?.final === 163.4
+        && q3p?.calculada === 130.4 && q3p.final === 100 && q3p.limitada, q3.body);
+  await call('farmacia', 'PATCH', `/api/v1/chemo/protocol-drugs/${pacli?.id}`, { dose_maxima_mg: null });
+  check('quem registrou não valida (dupla checagem) → 422', (await call('farmacia', 'POST', `/api/v1/chemo/prescriptions/${q3.body?.id}/validate`, {})).body?.erro?.codigo === 'MESMO_RESPONSAVEL');
+  const qtDv = await call('admin', 'POST', `/api/v1/chemo/prescriptions/${q3.body?.id}/return`, { motivo: 'Confirmar creatinina do dia' });
+  const ag3 = await call('recepcao', 'GET', `/api/v1/appointments/${qtPc.body?.id}`);
+  check('devolvida: validação farmacêutica do agendamento reprovada', qtDv.body?.situacao === 'devolvida' && ag3.body?.validacao_farmaceutica === 'reprovado', [qtDv.body?.devolucao, ag3.body?.validacao_farmaceutica]);
+  const q3b = await call('farmacia', 'POST', '/api/v1/chemo/prescriptions', { ...presP, creatinina: 0.8 });
+  check('depois da devolução, nova prescrição no mesmo atendimento', q3b.status === 201 && q3b.body.clcr === 70.8, q3b.body);
+  const big = await call('recepcao', 'POST', '/api/v1/chemo/calculate', { ...presP, creatinina: 1.0, peso: 120, altura: 190, limitar_sc: true });
+  check('SC limitada a 2,00 m² (real 2,52) com alerta', big.body?.sc === 2 && big.body.sc_real === 2.52 && big.body.alertas.some((a: string) => /limitada a 2,00/.test(a)), big.body);
+  const qtSus = await call('recepcao', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/suspend`, { motivo: 'Neutropenia: adiar o ciclo' });
+  const ag1b = await call('recepcao', 'GET', `/api/v1/appointments/${acA.body?.id}`);
+  check('suspensa: agendamento volta a aguardar a farmácia', qtSus.body?.situacao === 'suspensa' && ag1b.body?.validacao_farmaceutica === 'pendente', [qtSus.body?.suspensao, ag1b.body?.validacao_farmaceutica]);
+  check('suspender de novo → 422', (await call('recepcao', 'POST', `/api/v1/chemo/prescriptions/${q1.body?.id}/suspend`, { motivo: 'Teste de recusa' })).body?.erro?.codigo === 'PRESCRICAO_NAO_ATIVA');
+  const pQt = (await call('farmacia', 'GET', '/api/v1/chemo?dias=30')).body;
+  check('painel: aguardando validação (com alerta) e infusão sem prescrição', pQt?.resumo?.aguardando_validacao === 2 && pQt.resumo.com_alerta >= 1
+        && pQt.sem_prescricao.some((a: any) => a.id === acA.body?.id) && pQt.resumo.devolvidas_30_dias === 1, pQt?.resumo);
+  const audQ = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${q1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da prescrição', audQ.join() === 'prescricao,validacao,suspensao', audQ);
+
+  section('11x. Enfermagem: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento');
+  const en_ENF = '30000000-0000-4000-8000-000000000006', en_FARM = '30000000-0000-4000-8000-000000000007';
+  const en_qn = await call('recepcao', 'POST', '/api/v1/chemo/prescriptions', presAC);
+  await call('farmacia', 'POST', `/api/v1/chemo/prescriptions/${en_qn.body?.id}/validate`, {});
+  const en_nDoxo = en_qn.body?.itens?.find((i: any) => i.droga === 'Doxorrubicina'), en_nCiclo = en_qn.body?.itens?.find((i: any) => i.droga === 'Ciclofosfamida');
+  const en_chk = { paciente: true, droga: true, dose: true, via: true, tempo_infusao: true, validade: true, acesso_venoso: true };
+  const en_adm = (item: any, extra: Record<string, unknown> = {}) => call('recepcao', 'POST', '/api/v1/nursing/administrations',
+    { item_id: item?.id, profissional_id: en_ENF, conferente_id: en_FARM, dose_mg: item?.final, lote: 'MAN-2026-0042', checagem: en_chk, ...extra });
+  check('prescrição validada com o id de cada droga', en_qn.status === 201 && !!en_nDoxo?.id && !!en_nCiclo?.id, en_qn.body?.erro);
+  check('administrar antes do check-in na poltrona → 422', (await en_adm(en_nDoxo)).body?.erro?.codigo === 'ATENDIMENTO_NAO_INICIADO');
+  check('sinais "durante" antes do check-in → 422', (await call('recepcao', 'POST', '/api/v1/nursing/vital-signs',
+    { atendimento: acA.body?.protocolo, profissional_id: en_ENF, fase: 'durante', fc: 80 })).body?.erro?.codigo === 'FASE_INVALIDA');
+  const en_ckin = await call('recepcao', 'PATCH', `/api/v1/appointments/${acA.body?.id}/status`, { status: 'em_atendimento' });
+  check('check-in na poltrona (validação farmacêutica feita pela prescrição)', en_ckin.status === 200 && en_ckin.body?.status === 'em_atendimento', en_ckin.body);
+  check('sem sinais pré-infusão → 422', (await en_adm(en_nDoxo)).body?.erro?.codigo === 'SINAIS_PRE_OBRIGATORIOS');
+  check('aferição por quem não é enfermeiro → 422', (await call('recepcao', 'POST', '/api/v1/nursing/vital-signs',
+    { atendimento: acA.body?.protocolo, profissional_id: en_FARM, fase: 'pre', fc: 80 })).body?.erro?.codigo === 'PROFISSIONAL_INVALIDO');
+  const en_sv = await call('recepcao', 'POST', '/api/v1/nursing/vital-signs',
+    { atendimento: acA.body?.protocolo, profissional_id: en_ENF, fase: 'pre', temperatura: 38.0, fc: 92, pas: 118, pad: 76, spo2: 97, dor: 1, peso: 75 });
+  check('sinais pré com alertas de febre e de peso diferente do da prescrição (> 5%)', en_sv.status === 201 && en_sv.body.alertas.some((a: string) => /Febre 38/.test(a))
+        && en_sv.body.alertas.some((a: string) => /difere mais de 5%/.test(a)), en_sv.body);
+  const en_inc = await en_adm(en_nDoxo, { checagem: { ...en_chk, acesso_venoso: false } });
+  check('checagem incompleta → 422 com o item que falta', en_inc.body?.erro?.codigo === 'CHECAGEM_INCOMPLETA' && /acesso venoso/.test(en_inc.body.erro.mensagem), en_inc.body);
+  check('mesmo profissional administra e confere → 422', (await en_adm(en_nDoxo, { conferente_id: en_ENF })).body?.erro?.codigo === 'MESMO_RESPONSAVEL');
+  check('dose do rótulo diferente da prescrita → 422', (await en_adm(en_nDoxo, { dose_mg: 100 })).body?.erro?.codigo === 'DOSE_DIVERGENTE');
+  const en_a1 = await en_adm(en_nDoxo);
+  check('doxorrubicina iniciada com dupla checagem (enfermeira + farmacêutico)', en_a1.status === 201 && en_a1.body.situacao === 'em_andamento'
+        && en_a1.body.conferente === 'Farm. Gustavo Nunes' && en_a1.body.dose_mg === 109.2, en_a1.body);
+  check('outra droga com uma em infusão → 409', (await en_adm(en_nCiclo)).body?.erro?.codigo === 'OUTRA_EM_ANDAMENTO');
+  check('alta com droga em infusão → 422', (await call('recepcao', 'PATCH', `/api/v1/appointments/${acA.body?.id}/status`, { status: 'realizado' })).body?.erro?.codigo === 'ADMINISTRACAO_EM_ANDAMENTO');
+  const en_ext = await call('recepcao', 'POST', '/api/v1/nursing/reactions', { atendimento: acA.body?.protocolo, profissional_id: en_ENF, tipo: 'extravasamento', grau: 2,
+    descricao: 'Edema e dor no sítio de punção do antebraço', conduta: 'Infusão suspensa, aspiração, compressa fria, dexrazoxano avaliado com o médico', interromper: true });
+  check('extravasamento: infusão interrompida e notificação de segurança do paciente gerada', en_ext.status === 201 && en_ext.body.infusao_interrompida
+        && /^EV-\d{4}-\d{6}$/.test(en_ext.body.notificacao?.codigo ?? ''), en_ext.body);
+  const en_ev = (await call('admin', 'GET', `/api/v1/safety-events/${en_ext.body?.notificacao?.id}`)).body;
+  check('notificação com categoria extravasamento, evento adverso leve, ligada ao atendimento', en_ev?.categoria === 'extravasamento' && en_ev.tipo === 'evento_adverso'
+        && en_ev.dano === 'leve', en_ev);
+  const en_a2 = await en_adm(en_nDoxo, { observacao: 'Novo acesso venoso no membro contralateral' });
+  check('droga interrompida pode recomeçar (novo acesso)', en_a2.status === 201, en_a2.body);
+  const en_f2 = await call('recepcao', 'POST', `/api/v1/nursing/administrations/${en_a2.body?.id}/finish`, {});
+  check('doxorrubicina concluída', en_f2.body?.situacao === 'concluida' && en_f2.body.duracao_min !== null, en_f2.body);
+  check('administrar de novo a mesma droga → 409', (await en_adm(en_nDoxo)).body?.erro?.codigo === 'JA_ADMINISTRADA');
+  check('concluir de novo → 422', (await call('recepcao', 'POST', `/api/v1/nursing/administrations/${en_a2.body?.id}/finish`, {})).body?.erro?.codigo === 'ADMINISTRACAO_ENCERRADA');
+  const en_a3 = await en_adm(en_nCiclo);
+  await call('recepcao', 'POST', `/api/v1/nursing/administrations/${en_a3.body?.id}/finish`, { observacao: 'Sem intercorrências' });
+  const en_nau = await call('recepcao', 'POST', '/api/v1/nursing/reactions', { atendimento: acA.body?.protocolo, profissional_id: en_ENF, tipo: 'nausea_vomito', grau: 1,
+    descricao: 'Náusea leve ao fim da infusão', conduta: 'Ondansetrona conforme prescrição' });
+  check('náusea grau 1: registrada sem notificação', en_nau.status === 201 && en_nau.body.notificacao === null && !en_nau.body.infusao_interrompida, en_nau.body);
+  const en_diaA = new Date(en_ckin.body?.inicio ?? acA.body?.inicio).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const en_pe = (await call('recepcao', 'GET', `/api/v1/nursing?data=${en_diaA}`)).body;
+  const en_inf = en_pe?.infusoes?.find((i: any) => i.id === acA.body?.id);
+  check('painel da enfermagem: 2/2 drogas, sinais pré, reações e administrações (com a interrompida)', en_inf?.drogas_concluidas === 2 && en_inf.drogas_total === 2
+        && en_inf.sinais_pre && en_inf.reacoes.length === 2 && en_inf.administracoes.length === 3 && en_inf.em_infusao === null
+        && en_inf.prescricao.itens.every((i: any) => i.administracao?.situacao === 'concluida') && en_pe.resumo.extravasamentos_30_dias >= 1, [en_pe?.resumo, en_inf]);
+  const en_pos = await call('recepcao', 'POST', '/api/v1/nursing/vital-signs', { atendimento: acA.body?.protocolo, profissional_id: en_ENF, fase: 'pos', pas: 84, fc: 104 });
+  check('sinais pós com alerta de hipotensão', en_pos.status === 201 && en_pos.body.alertas.some((a: string) => /Hipotensão/.test(a)), en_pos.body);
+  const en_alta = await call('recepcao', 'PATCH', `/api/v1/appointments/${acA.body?.id}/status`, { status: 'realizado' });
+  check('alta depois de concluir as drogas', en_alta.status === 200 && en_alta.body?.status === 'realizado', en_alta.body);
+  const en_audA = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${en_a1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da administração', en_audA.join() === 'inicio,interrupcao', en_audA);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

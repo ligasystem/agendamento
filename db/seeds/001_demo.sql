@@ -351,3 +351,19 @@ INSERT INTO blood_units (id, tenant_id, bag_number, component, abo, rh, volume_m
  ('45000000-0000-4000-8000-000000000005', :A, 'HC-26-200001', 'plaquetas', 'A', 'pos', 250, true,  true,  now() + interval '3 days',  'Hemocentro Regional', 'seed'),
  ('45000000-0000-4000-8000-000000000006', :A, 'HC-26-200002', 'plaquetas', 'O', 'pos', 240, true,  true,  now() + interval '30 hours', 'Hemocentro Regional', 'seed'),
  ('45000000-0000-4000-8000-000000000007', :A, 'HC-26-300001', 'plasma', 'AB', 'pos', 200, false, false, now() + interval '300 days', 'Hemocentro Regional', 'seed');
+
+-- Prescrição de quimioterapia: drogas e doses de referência dos protocolos de demonstração
+INSERT INTO protocol_drugs (tenant_id, protocol_id, position, drug, inventory_item_id, dose, dose_unit, route, days, infusion, max_dose_mg, cumulative_limit_mg_m2) VALUES
+ (:A, '71000000-0000-4000-8000-000000000001', 1, 'Oxaliplatina',             '80000000-0000-4000-8000-000000000006', 85,   'mg/m2', 'IV', 'D1', 'SG 5% 500 mL em 2 h', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000001', 2, 'Leucovorina cálcica',      '80000000-0000-4000-8000-000000000007', 400,  'mg/m2', 'IV', 'D1', 'SG 5% 250 mL em 2 h', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000001', 3, 'Fluorouracil (bolus)',     '80000000-0000-4000-8000-000000000008', 400,  'mg/m2', 'IV', 'D1', 'bolus', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000001', 4, 'Fluorouracil (infusor)',   '80000000-0000-4000-8000-000000000008', 2400, 'mg/m2', 'IV', 'D1-D2', 'infusor 46 h', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000002', 1, 'Doxorrubicina',            '80000000-0000-4000-8000-000000000009', 60,   'mg/m2', 'IV', 'D1', 'SF 0,9% 100 mL em 15 min', NULL, 450),
+ (:A, '71000000-0000-4000-8000-000000000002', 2, 'Ciclofosfamida',           '80000000-0000-4000-8000-000000000010', 600,  'mg/m2', 'IV', 'D1', 'SF 0,9% 250 mL em 1 h', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000003', 1, 'Paclitaxel',               '80000000-0000-4000-8000-000000000011', 80,   'mg/m2', 'IV', 'D1', 'SF 0,9% 250 mL em 1 h', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000004', 1, 'Rituximabe',               '80000000-0000-4000-8000-000000000012', 375,  'mg/m2', 'IV', 'D1', 'SF 0,9% 500 mL, infusão escalonada', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000004', 2, 'Ciclofosfamida',           '80000000-0000-4000-8000-000000000010', 750,  'mg/m2', 'IV', 'D1', 'SF 0,9% 250 mL em 1 h', NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000004', 3, 'Doxorrubicina',            '80000000-0000-4000-8000-000000000009', 50,   'mg/m2', 'IV', 'D1', 'SF 0,9% 100 mL em 15 min', NULL, 450),
+ (:A, '71000000-0000-4000-8000-000000000004', 4, 'Vincristina',              NULL,                                    1.4,  'mg/m2', 'IV', 'D1', 'SF 0,9% 50 mL em 10 min', 2, NULL),
+ (:A, '71000000-0000-4000-8000-000000000004', 5, 'Prednisona',               NULL,                                    100,  'mg',    'VO', 'D1-D5', NULL, NULL, NULL),
+ (:A, '71000000-0000-4000-8000-000000000005', 1, 'Pembrolizumabe',           '80000000-0000-4000-8000-000000000013', 200,  'mg',    'IV', 'D1', 'SF 0,9% 100 mL em 30 min', NULL, NULL);

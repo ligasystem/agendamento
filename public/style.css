@@ -193,3 +193,17 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-aguardando_triagem, .b-aguardando_atendimento { background: var(--warn-bg); color: var(--warn); }
 .b-em_atendimento, .b-em_observacao { background: var(--info-bg); color: var(--info); }
 .b-finalizado { background: var(--ok-bg); color: var(--ok); } .b-evadido { background: var(--err-bg); color: var(--err); }
+
+/* Prescrição de quimioterapia */
+.b-prescrita { background: var(--warn-bg); color: var(--warn); } .b-validada { background: var(--ok-bg); color: var(--ok); }
+.b-devolvida, .b-suspensa { background: var(--err-bg); color: var(--err); }
+.qt-alertas { margin: .4rem 0; padding: .4rem .7rem; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; }
+.qt-alertas li { margin: .15rem 0; }
+.qt-dose { font-weight: 600; font-size: 15px; }
+
+/* Enfermagem */
+.en-check { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem .8rem; margin: .5rem 0; font-size: 13px; }
+.en-check label { display: flex; gap: .4rem; align-items: center; margin: 0; }
+.en-check input { width: auto; }
+.en-drogas { margin: .2rem 0 0; padding: 0; list-style: none; font-size: 13px; }
+.en-drogas li { margin: .1rem 0; }
