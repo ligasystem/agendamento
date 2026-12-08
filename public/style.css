@@ -213,3 +213,7 @@ label.inline > input { margin-top: 0; width: auto; }
 .lb-f-baixo, .lb-f-alto { background: var(--warn-bg); color: var(--warn); }
 .lb-f-critico_baixo, .lb-f-critico_alto { background: var(--err-bg); color: var(--err); }
 .lb-val { font-weight: 600; }
+
+/* CCIH */
+.b-investigacao { background: var(--warn-bg); color: var(--warn); }
+.ih-prec { display: inline-block; margin: 2px 4px 0 0; padding: 1px 7px; border-radius: 6px; font-size: 12px; font-weight: 600; background: #fde68a; color: #78350f; }

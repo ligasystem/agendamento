@@ -65,6 +65,7 @@ import { atualizarDroga, calcular, calculoSchema, devolucaoPqSchema, devolverPre
 import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdministracao, interromperAdministracao, interrupcaoSchema,
   painelEnfSchema, painelEnfermagem, reacaoSchema, registrarReacao, registrarSinais, sinaisSchema } from '../services/enfermagem.js';
 import * as lab from '../services/laboratorio.js';
+import * as ccih from '../services/ccih.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -832,6 +833,46 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// CCIH: liberação de antimicrobiano com revisão no 3º dia, vigilância de IRAS e precauções de isolamento
+api.get('/ccih', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => ccih.painelCcih(db, req.ctx))); }));
+api.post('/ccih/antimicrobials', allow(...STAFF), h(async (req, res) => {
+  const b = ccih.atbSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ccih.solicitarAtb(db, req.ctx, b)));
+}));
+api.post('/ccih/antimicrobials/:id/decide', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ccih.decisaoAtbSchema.parse(req.body);
+  res.json(await tx(req, (db) => ccih.decidirAtb(db, req.ctx, id, b)));
+}));
+api.post('/ccih/antimicrobials/:id/review', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ccih.revisaoAtbSchema.parse(req.body);
+  res.json(await tx(req, (db) => ccih.revisarAtb(db, req.ctx, id, b)));
+}));
+api.post('/ccih/antimicrobials/:id/end', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ccih.fimAtbSchema.parse(req.body);
+  res.json(await tx(req, (db) => ccih.encerrarAtb(db, req.ctx, id, b)));
+}));
+api.post('/ccih/infections', allow(...STAFF), h(async (req, res) => {
+  const b = ccih.irasSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ccih.notificarIras(db, req.ctx, b)));
+}));
+api.post('/ccih/infections/:id/close', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ccih.fechamentoIrasSchema.parse(req.body);
+  res.json(await tx(req, (db) => ccih.fecharIras(db, req.ctx, id, b)));
+}));
+api.post('/ccih/precautions', allow(...STAFF), h(async (req, res) => {
+  const b = ccih.precaucaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ccih.iniciarPrecaucao(db, req.ctx, b)));
+}));
+api.post('/ccih/precautions/:id/end', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ccih.fimPrecaucaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => ccih.encerrarPrecaucao(db, req.ctx, id, b)));
 }));
 
 // Laboratório: catálogo de analitos, pedido, coleta, resultados, valor crítico comunicado e liberação por outra pessoa

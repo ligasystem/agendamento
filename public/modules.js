@@ -58,7 +58,7 @@ export const MODULOS = [
     subs: [
       { nome: 'CME (Material e Esterilização)', desc: 'Cargas com indicador químico e biológico, validade, kit rastreado até o paciente e recolhimento.', status: 'integrado', ir: { tab: 'cme' } },
       { nome: 'Comunicação', desc: 'Integrações com outros sistemas por webhooks (ex.: LigaZap).', status: 'integrado', ir: { tab: 'webhooks' }, role: 'admin' },
-      { nome: 'Controle de Infecção (CCIH)', desc: 'Vigilância de infecções e uso de antimicrobianos.', status: 'em_breve' },
+      { nome: 'Controle de Infecção (CCIH)', desc: 'Liberação de antimicrobiano com revisão no 3º dia, vigilância de IRAS e germe multirresistente, precauções de isolamento.', status: 'integrado', ir: { tab: 'ccih' } },
       { nome: 'Manutenção', desc: 'Ordens de serviço e planos de preventiva; equipamento parado sai da agenda.', status: 'integrado', ir: { tab: 'manutencao' } },
       { nome: 'Qualidade / Acreditação', desc: 'Trilha de auditoria de todas as ações do sistema.', status: 'integrado', ir: { tab: 'auditoria' } },
       { nome: 'SAME', desc: 'Arquivo médico e estatística.', status: 'em_breve' },

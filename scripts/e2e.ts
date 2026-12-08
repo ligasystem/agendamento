@@ -1337,6 +1337,65 @@ async function main() {
   const lb_aud = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${lb_id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do pedido', lb_aud.join() === 'solicitacao,coleta,resultado,resultado,comunicacao_critico,liberacao', lb_aud);
 
+  section('11z. CCIH: antimicrobiano com revisão no 3º dia, IRAS com germe multirresistente e precauções de isolamento');
+  const ih_d = (n: number) => { const x = new Date(`${today()}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const ih_atb = { prontuario: 'PR-000101', prescritor_id: DRA_ANA, droga: 'Meropeném', dose: '1 g de 8/8 h', indicacao: 'empirica', sitio: 'neutropenia_febril',
+                   cultura_coletada: false, inicio: ih_d(-3), dias_previstos: 7, justificativa: 'Neutropenia febril com instabilidade, foco não definido' };
+  check('prescritor que não é médico → 422', (await call('recepcao', 'POST', '/api/v1/ccih/antimicrobials',
+    { ...ih_atb, prescritor_id: '30000000-0000-4000-8000-000000000006' })).body?.erro?.codigo === 'PRESCRITOR_INVALIDO');
+  check('início fora da janela → 422', (await call('recepcao', 'POST', '/api/v1/ccih/antimicrobials', { ...ih_atb, inicio: ih_d(-20) })).body?.erro?.codigo === 'INICIO_INVALIDO');
+  const ih_m = await call('recepcao', 'POST', '/api/v1/ccih/antimicrobials', ih_atb);
+  check('pedido AM aguardando a CCIH, revisão prevista no 3º dia e alerta de cultura', ih_m.status === 201 && /^AM-\d{4}-\d{6}$/.test(ih_m.body.codigo)
+        && ih_m.body.situacao === 'aguardando' && ih_m.body.revisao_prevista === ih_d(-1) && ih_m.body.alertas.some((x: string) => /Sem cultura/.test(x)), ih_m.body);
+  check('mesmo antimicrobiano ativo → 409', (await call('recepcao', 'POST', '/api/v1/ccih/antimicrobials', ih_atb)).status === 409);
+  check('recepção não decide → 403', (await call('recepcao', 'POST', `/api/v1/ccih/antimicrobials/${ih_m.body?.id}/decide`, { decisao: 'aprovada' })).status === 403);
+  const ih_v = await call('admin', 'POST', '/api/v1/ccih/antimicrobials', { ...ih_atb, droga: 'Vancomicina', dose: '1 g de 12/12 h', cultura_coletada: true });
+  check('quem registrou não decide → 422', (await call('admin', 'POST', `/api/v1/ccih/antimicrobials/${ih_v.body?.id}/decide`, { decisao: 'aprovada' })).body?.erro?.codigo === 'MESMO_RESPONSAVEL');
+  check('reprovar sem explicar → 400', (await call('admin', 'POST', `/api/v1/ccih/antimicrobials/${ih_m.body?.id}/decide`, { decisao: 'reprovada' })).status === 400);
+  const ih_ap = await call('admin', 'POST', `/api/v1/ccih/antimicrobials/${ih_m.body?.id}/decide`, { decisao: 'aprovada', observacao: 'Coletar hemoculturas hoje' });
+  check('aprovado no 4º dia com revisão do 3º dia pendente', ih_ap.body?.situacao === 'aprovada' && ih_ap.body.dia_atual === 4
+        && ih_ap.body.alertas.some((x: string) => /Revisão do 3º dia pendente/.test(x)), ih_ap.body);
+  const ih_p = await call('recepcao', 'POST', '/api/v1/ccih/antimicrobials', { ...ih_atb, droga: 'Cefazolina', dose: '2 g', indicacao: 'profilatica', sitio: 'sitio_cirurgico',
+    inicio: today(), dias_previstos: 3, justificativa: 'Profilaxia de implante de cateter' });
+  check('profilaxia por mais de 24 h alerta', ih_p.body?.alertas?.some((x: string) => /Profilaxia por 3 dias/.test(x)), ih_p.body);
+  const ih_pn = (await call('admin', 'GET', '/api/v1/ccih')).body;
+  check('painel: aguardando e revisão do 3º dia pendente', ih_pn?.resumo?.atb_aguardando === 2 && ih_pn.resumo.revisao_3_dia_pendente === 1 && ih_pn.resumo.atb_em_uso === 1, ih_pn?.resumo);
+  const ih_rv = await call('recepcao', 'POST', `/api/v1/ccih/antimicrobials/${ih_m.body?.id}/review`, { conduta: 'descalonar', observacao: 'Hemocultura negativa: trocar por cefepime' });
+  check('revisão registrada tira o alerta', ih_rv.body?.revisao?.conduta === 'descalonar' && ih_rv.body.situacao === 'aprovada'
+        && !ih_rv.body.alertas.some((x: string) => /Revisão/.test(x)), ih_rv.body);
+  const ih_fim = await call('recepcao', 'POST', `/api/v1/ccih/antimicrobials/${ih_m.body?.id}/end`, { motivo: 'Descalonado para cefepime' });
+  check('antimicrobiano encerrado', ih_fim.body?.situacao === 'encerrada' && !!ih_fim.body.encerramento, ih_fim.body);
+  check('encerrar de novo → 422', (await call('recepcao', 'POST', `/api/v1/ccih/antimicrobials/${ih_m.body?.id}/end`, { motivo: 'Outra vez' })).body?.erro?.codigo === 'SITUACAO_INVALIDA');
+  const ih_ir = { atendimento: acA.body?.protocolo, sitio: 'corrente_sanguinea', dispositivo: 'cateter_implantado', inicio: ih_d(-1), resistencia: 'kpc',
+                  descricao: 'Febre e calafrios na infusão do cateter; hemocultura do cateter e periférica positivas' };
+  check('germe resistente sem o microrganismo → 400', (await call('recepcao', 'POST', '/api/v1/ccih/infections', ih_ir)).status === 400);
+  check('início no futuro → 422', (await call('recepcao', 'POST', '/api/v1/ccih/infections', { ...ih_ir, microrganismo: 'Klebsiella pneumoniae', inicio: ih_d(2) })).body?.erro?.codigo === 'DATA_FUTURA');
+  const ih_c = await call('recepcao', 'POST', '/api/v1/ccih/infections', { ...ih_ir, microrganismo: 'Klebsiella pneumoniae' });
+  check('IRAS: infecção de corrente sanguínea por cateter, KPC abre precaução de contato', ih_c.status === 201 && /^IR-\d{4}-\d{6}$/.test(ih_c.body.codigo)
+        && ih_c.body.associada_a_cateter && ih_c.body.precaucao_contato?.aberta_agora === true, ih_c.body);
+  const ih_c2 = await call('recepcao', 'POST', '/api/v1/ccih/infections', { ...ih_ir, sitio: 'urinaria', dispositivo: 'nenhum', microrganismo: 'E. coli', resistencia: 'esbl',
+    descricao: 'Urocultura com E. coli ESBL' });
+  check('segundo germe MR não duplica a precaução', ih_c2.body?.precaucao_contato?.aberta_agora === false, ih_c2.body);
+  const ih_enf = (await call('recepcao', 'GET', `/api/v1/nursing?data=${en_diaA}`)).body?.infusoes?.find((i: any) => i.id === acA.body?.id);
+  check('central de infusão mostra a precaução de contato', ih_enf?.paciente?.precaucoes?.some((x: any) => x.tipo === 'contato' && /KPC/.test(x.motivo)), ih_enf?.paciente);
+  check('precaução do mesmo tipo já ativa → 409', (await call('recepcao', 'POST', '/api/v1/ccih/precautions',
+    { prontuario: 'PR-000101', tipo: 'contato', motivo: 'Teste de duplicidade' })).body?.erro?.codigo === 'PRECAUCAO_JA_ATIVA');
+  const ih_g = await call('recepcao', 'POST', '/api/v1/ccih/precautions', { prontuario: 'PR-000102', tipo: 'goticulas', motivo: 'Suspeita de influenza' });
+  check('precaução por gotículas iniciada', ih_g.status === 201 && ih_g.body?.tipo === 'goticulas', ih_g.body);
+  check('recepção não confirma IRAS → 403', (await call('recepcao', 'POST', `/api/v1/ccih/infections/${ih_c.body?.id}/close`, { situacao: 'confirmada', criterio: 'Critério ANVISA' })).status === 403);
+  const ih_cf = await call('admin', 'POST', `/api/v1/ccih/infections/${ih_c.body?.id}/close`, { situacao: 'confirmada', criterio: 'IPCSL: hemoculturas pareadas positivas, tempo diferencial > 2 h' });
+  check('IRAS confirmada com critério', ih_cf.body?.situacao === 'confirmada' && !!ih_cf.body.fechamento?.criterio, ih_cf.body);
+  check('fechar de novo → 422', (await call('admin', 'POST', `/api/v1/ccih/infections/${ih_c.body?.id}/close`, { situacao: 'descartada', criterio: 'Outra vez' })).body?.erro?.codigo === 'SITUACAO_INVALIDA');
+  const ih_pn2 = (await call('admin', 'GET', '/api/v1/ccih')).body;
+  check('painel: infecção por cateter confirmada, germes MR e precauções ativas', ih_pn2?.resumo?.ics_cateter_30_dias === 1 && ih_pn2.resumo.germes_mr_30_dias === 2
+        && ih_pn2.resumo.precaucoes_ativas === 2 && ih_pn2.resumo.iras_em_investigacao === 1, ih_pn2?.resumo);
+  check('recepção não encerra precaução → 403', (await call('recepcao', 'POST', `/api/v1/ccih/precautions/${ih_g.body?.id}/end`, { motivo: 'Painel viral negativo' })).status === 403);
+  const ih_eg = await call('admin', 'POST', `/api/v1/ccih/precautions/${ih_g.body?.id}/end`, { motivo: 'Painel viral negativo' });
+  check('CCIH encerra a precaução', ih_eg.body?.encerrada === true, ih_eg.body);
+  check('encerrar de novo → 422', (await call('admin', 'POST', `/api/v1/ccih/precautions/${ih_g.body?.id}/end`, { motivo: 'Outra vez' })).body?.erro?.codigo === 'PRECAUCAO_ENCERRADA');
+  const ih_aud = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${ih_m.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do antimicrobiano', ih_aud.join() === 'solicitacao,aprovacao,revisao,encerramento', ih_aud);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

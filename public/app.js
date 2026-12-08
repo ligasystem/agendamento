@@ -5,7 +5,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
   iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido', disponivel: 'disponível',
   concluida: 'concluída', emergencia: 'emergência', aguardando_triagem: 'aguardando triagem',
-  aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu', em_analise: 'em análise' };
+  aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu', em_analise: 'em análise', investigacao: 'em investigação' };
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2200,6 +2200,115 @@ $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
 
+// ------------------------------------------------------------------ CCIH
+const IH_PREC = { contato: 'Precaução de contato', goticulas: 'Precaução por gotículas', aerossois: 'Precaução por aerossóis', protetora: 'Isolamento protetor' };
+const ihPrec = (l) => (l ?? []).map((x) => ` <span class="ih-prec">${esc(IH_PREC[x.tipo] ?? x.tipo)}</span>`).join('');
+const IH_SITIO = { neutropenia_febril: 'Neutropenia febril', corrente_sanguinea: 'Corrente sanguínea', pulmonar: 'Pulmonar', urinaria: 'Urinária',
+  pele_partes_moles: 'Pele e partes moles', abdominal: 'Abdominal', sitio_cirurgico: 'Sítio cirúrgico', outro: 'Outro' };
+const IH_IND = { empirica: 'empírica', terapeutica: 'terapêutica', profilatica: 'profilática' };
+const IH_DISP = { nenhum: 'sem dispositivo', cateter_central: 'cateter venoso central', cateter_implantado: 'cateter totalmente implantado', picc: 'PICC',
+  sonda_vesical: 'sonda vesical', ventilacao: 'ventilação mecânica' };
+const IH_RES = { nenhuma: 'sem resistência', mrsa: 'MRSA', vre: 'VRE', esbl: 'ESBL', kpc: 'KPC', carbapenem_resistente: 'resistente a carbapenêmico', outra_mr: 'outra multirresistência' };
+const ihData = (d) => d.split('-').reverse().join('/');
+const ihPacRef = (f) => { const r = f.paciente.trim().toUpperCase(); return r.startsWith('PR-') ? { prontuario: r } : { atendimento: r }; };
+let ihCache = null;
+const loadCcih = run(async () => {
+  const r = ihCache = await api('GET', '/ccih');
+  const s = r.resumo, admin = state.me?.papel === 'admin';
+  $('#ihResumo').innerHTML = `<div class="${s.atb_aguardando ? 'err' : ''}"><b>${s.atb_aguardando}</b>antimicrobianos aguardando</div><div><b>${s.atb_em_uso}</b>em uso</div>
+    <div class="${s.revisao_3_dia_pendente ? 'err' : ''}"><b>${s.revisao_3_dia_pendente}</b>revisão do 3º dia pendente</div><div class="${s.passou_da_duracao ? 'err' : ''}"><b>${s.passou_da_duracao}</b>passaram da duração</div>
+    <div><b>${s.iras_em_investigacao}</b>IRAS em investigação</div><div><b>${s.ics_cateter_30_dias}</b>infecção de cateter (30 d)</div>
+    <div><b>${s.germes_mr_30_dias}</b>germes multirresistentes (30 d)</div><div><b>${s.precaucoes_ativas}</b>precauções ativas</div>`;
+  $('#ihAtbLista').innerHTML = table([
+    ['Pedido', (a) => `<b>${esc(a.codigo)}</b><div class="sub">${dataHora(a.solicitado.em)} · ${esc(a.prescritor)}</div>`],
+    ['Paciente', (a) => `${esc(a.paciente.nome)}<div class="sub">${esc(a.paciente.prontuario ?? '')}</div>`],
+    ['Antimicrobiano', (a) => `<b>${esc(a.droga)}</b> ${esc(a.dose)} ${esc(a.via)}<div class="sub">${IH_IND[a.indicacao]} · ${esc(IH_SITIO[a.sitio])} · ${a.dias_previstos} dias desde ${ihData(a.inicio)}${a.dia_atual ? ` · D${a.dia_atual}` : ''}</div>${a.alertas.length ? `<div class="sub ps-alerta">${esc(a.alertas.join('; '))}</div>` : ''}`],
+    ['Situação', (a) => `${badge(a.situacao)}${a.revisao ? `<div class="sub">revisão: ${esc(a.revisao.conduta)}</div>` : ''}`],
+    ['', (a) => `<div class="actions">${a.situacao === 'aguardando' && admin ? `<button class="sm primary" data-ih-dec="${a.id}">Decidir</button>` : ''}${
+      a.situacao === 'aprovada' ? `<button class="sm${!a.revisao ? ' primary' : ''}" data-ih-rev="${a.id}">Revisar</button><button class="sm" data-ih-fim="${a.id}">Encerrar</button>` : ''}</div>`],
+  ], r.antimicrobianos);
+  $('#ihCasos').innerHTML = table([
+    ['Caso', (c) => `<b>${esc(c.codigo)}</b><div class="sub">início ${ihData(c.inicio)}</div>`],
+    ['Paciente', (c) => `${esc(c.paciente.nome)}<div class="sub">${esc(c.paciente.prontuario ?? '')}${c.atendimento ? ` · ${esc(c.atendimento)}` : ''}</div>`],
+    ['Infecção', (c) => `<b>${esc(IH_SITIO[c.sitio])}</b> · ${esc(IH_DISP[c.dispositivo])}${c.microrganismo ? `<div class="sub">${esc(c.microrganismo)} · ${esc(IH_RES[c.resistencia])}</div>` : ''}`],
+    ['Situação', (c) => `${badge(c.situacao)}${c.fechamento ? `<div class="sub">${esc(c.fechamento.criterio)}</div>` : ''}`],
+    ['', (c) => (c.situacao === 'investigacao' && admin ? `<button class="sm" data-ih-fec="${c.id}">Confirmar ou descartar</button>` : '')],
+  ], r.casos);
+  $('#ihPrecLista').innerHTML = table([
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario ?? '')}</div>`],
+    ['Precaução', (x) => `${ihPrec([x])}<div class="sub">${esc(x.motivo)}</div>`],
+    ['Desde', (x) => `${dataHora(x.inicio.em)}<div class="sub">${esc(x.inicio.por)}</div>`],
+    ['', (x) => (admin ? `<button class="sm" data-ih-pfim="${x.id}">Encerrar</button>` : '')],
+  ], r.precaucoes);
+  const q = (sel, fn) => document.querySelectorAll(`#tab-ccih ${sel}`).forEach((b) => b.onclick = run(() => fn(b)));
+  q('[data-ih-dec]', async (b) => {
+    const a = r.antimicrobianos.find((x) => x.id === b.dataset.ihDec);
+    const f = await ask(`Decidir ${a.codigo}`, `<p class="small"><b>${esc(a.droga)}</b> ${esc(a.dose)} · ${IH_IND[a.indicacao]} · ${esc(IH_SITIO[a.sitio])} · ${a.dias_previstos} dias
+      · cultura ${a.cultura_coletada ? 'coletada' : 'não coletada'}<br>${esc(a.justificativa)}</p>${a.alertas.length ? `<p class="small ps-alerta">${esc(a.alertas.join('; '))}</p>` : ''}`, [
+      { name: 'decisao', label: 'Decisão', options: [['aprovada', 'Aprovar'], ['reprovada', 'Reprovar']] }, { name: 'observacao', label: 'Recomendação da CCIH' }]);
+    if (!f) return;
+    await api('POST', `/ccih/antimicrobials/${a.id}/decide`, { decisao: f.decisao, observacao: f.observacao || undefined });
+    toast(f.decisao === 'aprovada' ? 'Antimicrobiano aprovado' : 'Antimicrobiano reprovado', f.decisao !== 'aprovada'); loadCcih();
+  });
+  q('[data-ih-rev]', async (b) => {
+    const f = await ask('Revisão do antimicrobiano', '<p class="muted small">Com o resultado das culturas: manter, descalonar, trocar ou suspender.</p>', [
+      { name: 'conduta', label: 'Conduta', options: [['manter', 'Manter'], ['descalonar', 'Descalonar'], ['trocar', 'Trocar'], ['suspender', 'Suspender']] },
+      { name: 'observacao', label: 'Justificativa (culturas, evolução)', required: true }]);
+    if (!f) return;
+    await api('POST', `/ccih/antimicrobials/${b.dataset.ihRev}/review`, f); toast('Revisão registrada'); loadCcih();
+  });
+  q('[data-ih-fim]', async (b) => {
+    const f = await ask('Encerrar o antimicrobiano', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/ccih/antimicrobials/${b.dataset.ihFim}/end`, f); toast('Antimicrobiano encerrado'); loadCcih();
+  });
+  q('[data-ih-fec]', async (b) => {
+    const f = await ask('Fechar a investigação', '', [{ name: 'situacao', label: 'Resultado', options: [['confirmada', 'Confirmada como IRAS'], ['descartada', 'Descartada']] },
+      { name: 'criterio', label: 'Critério diagnóstico ou motivo do descarte', required: true }]);
+    if (!f) return;
+    await api('POST', `/ccih/infections/${b.dataset.ihFec}/close`, f); toast(`IRAS ${f.situacao}`); loadCcih();
+  });
+  q('[data-ih-pfim]', async (b) => {
+    const f = await ask('Encerrar a precaução', '', [{ name: 'motivo', label: 'Motivo (ex.: culturas de controle negativas)', required: true }]);
+    if (!f) return;
+    await api('POST', `/ccih/precautions/${b.dataset.ihPfim}/end`, f); toast('Precaução encerrada'); loadCcih();
+  });
+});
+$('#ihRefresh').onclick = () => loadCcih();
+$('#ihAtb').onclick = run(async () => {
+  const medicos = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'medico');
+  const f = await ask('Pedido de antimicrobiano', '<p class="muted small">A CCIH aprova ou reprova. A revisão no 3º dia é obrigatória.</p>', [
+    { name: 'paciente', label: 'Prontuário (PR-…) ou atendimento', required: true }, { name: 'prescritor_id', label: 'Médico', options: medicos.map((m) => [m.id, m.nome]) },
+    { name: 'droga', label: 'Antimicrobiano', required: true }, { name: 'dose', label: 'Dose e intervalo (ex.: 1 g de 8/8 h)', required: true },
+    { name: 'via', label: 'Via', options: [['IV', 'IV'], ['VO', 'VO'], ['IM', 'IM']] },
+    { name: 'indicacao', label: 'Indicação', options: Object.entries(IH_IND) }, { name: 'sitio', label: 'Sítio', options: Object.entries(IH_SITIO) },
+    { name: 'cultura', label: 'Cultura coletada antes?', options: [['sim', 'Sim'], ['nao', 'Não']] },
+    { name: 'inicio', label: 'Início', type: 'date', value: today() }, { name: 'dias', label: 'Dias previstos', type: 'number', step: '1', value: '7', required: true },
+    { name: 'justificativa', label: 'Justificativa clínica', required: true }]);
+  if (!f) return;
+  const a = await api('POST', '/ccih/antimicrobials', { ...ihPacRef(f), prescritor_id: f.prescritor_id, droga: f.droga, dose: f.dose, via: f.via, indicacao: f.indicacao,
+    sitio: f.sitio, cultura_coletada: f.cultura === 'sim', inicio: f.inicio || undefined, dias_previstos: Number(f.dias), justificativa: f.justificativa });
+  toast(`${a.codigo} enviado à CCIH${a.alertas.length ? `: ${a.alertas.join('; ')}` : ''}`, a.alertas.length > 0); loadCcih();
+});
+$('#ihIras').onclick = run(async () => {
+  const f = await ask('Notificar infecção relacionada à assistência', '<p class="muted small">Germe multirresistente abre precaução de contato automaticamente.</p>', [
+    { name: 'paciente', label: 'Prontuário (PR-…) ou atendimento', required: true },
+    { name: 'sitio', label: 'Sítio', options: Object.entries(IH_SITIO).filter(([k]) => !['neutropenia_febril', 'abdominal'].includes(k)) },
+    { name: 'dispositivo', label: 'Dispositivo', options: Object.entries(IH_DISP) }, { name: 'inicio', label: 'Início dos sinais', type: 'date', value: today(), required: true },
+    { name: 'microrganismo', label: 'Microrganismo (se isolado)' }, { name: 'resistencia', label: 'Resistência', options: Object.entries(IH_RES) },
+    { name: 'descricao', label: 'Descrição (sinais, culturas)', required: true }]);
+  if (!f) return;
+  const c = await api('POST', '/ccih/infections', { ...ihPacRef(f), sitio: f.sitio, dispositivo: f.dispositivo, inicio: f.inicio, microrganismo: f.microrganismo || undefined,
+    resistencia: f.resistencia, descricao: f.descricao });
+  toast(`${c.codigo} notificado${c.precaucao_contato?.aberta_agora ? ': precaução de contato iniciada' : ''}`); loadCcih();
+});
+$('#ihPrec').onclick = run(async () => {
+  const f = await ask('Iniciar precaução', '', [{ name: 'paciente', label: 'Prontuário (PR-…) ou atendimento', required: true },
+    { name: 'tipo', label: 'Tipo', options: Object.entries(IH_PREC) }, { name: 'motivo', label: 'Motivo', required: true }]);
+  if (!f) return;
+  await api('POST', '/ccih/precautions', { ...ihPacRef(f), tipo: f.tipo, motivo: f.motivo }); toast('Precaução iniciada'); loadCcih();
+});
+
 // ------------------------------------------------------------------ Laboratório
 const LB_FLAG = { baixo: '↓ baixo', alto: '↑ alto', critico_baixo: '⚠ crítico baixo', critico_alto: '⚠ crítico alto' };
 const lbFlag = (f) => (f && f !== 'normal' ? `<span class="lb-f lb-f-${esc(f)}">${LB_FLAG[f]}</span>` : '');
@@ -2358,7 +2467,7 @@ const loadNursing = run(async () => {
     <div><b>${s.reacoes_hoje}</b>reações no dia</div><div><b>${s.extravasamentos_30_dias}</b>extravasamentos (30 d)</div>`;
   $('#enLista').innerHTML = table([
     ['Horário', (i) => `<b>${hhmm(i.inicio)}</b><div class="sub">${i.poltrona ? `poltrona ${esc(i.poltrona)}` : ''}</div>`],
-    ['Paciente', (i) => `${esc(i.paciente.nome)}<div class="sub">${esc(i.atendimento)} · ${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''}</div>`],
+    ['Paciente', (i) => `${esc(i.paciente.nome)}${ihPrec(i.paciente.precaucoes)}<div class="sub">${esc(i.atendimento)} · ${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''}</div>`],
     ['Drogas', (i) => (i.prescricao ? `<ul class="en-drogas">${i.prescricao.itens.map((d) => `<li>${badge(d.administracao?.situacao ?? 'pendente')} ${esc(d.droga)} ${num(d.dose)} ${d.unidade}</li>`).join('')}</ul>` : '<span class="muted">sem prescrição</span>')],
     ['Sinais', (i) => `${esc(enSinais(i.ultimos_sinais)) || '—'}${i.ultimos_sinais?.alertas?.length ? `<div class="sub ps-alerta">${esc(i.ultimos_sinais.alertas.join('; '))}</div>` : ''}`],
     ['Situação', (i) => `${badge(i.situacao)}${i.em_infusao ? `<div class="sub">infundindo ${esc(i.em_infusao)}</div>` : ''}${i.pendencias.length ? `<div class="sub ps-alerta">falta: ${esc(i.pendencias.join(', '))}</div>` : ''}${i.reacoes.length ? `<div class="sub ps-alerta">${i.reacoes.length} reação(ões)</div>` : ''}`],
@@ -2374,7 +2483,7 @@ function enDetalhe(id, rolar = true) {
   const podeCheckin = ['recepcao', 'admin'].includes(state.me?.papel);
   const ativa = i.situacao === 'em_atendimento';
   $('#enDet').hidden = false; $('#enDet').dataset.id = id;
-  $('#enDet').innerHTML = `<h3>${esc(i.paciente.nome)} · ${esc(i.atendimento)} ${badge(i.situacao)}</h3>
+  $('#enDet').innerHTML = `<h3>${esc(i.paciente.nome)} · ${esc(i.atendimento)} ${badge(i.situacao)}</h3>${i.paciente.precaucoes?.length ? `<p>${ihPrec(i.paciente.precaucoes)} <span class="small">${esc(i.paciente.precaucoes.map((x) => x.motivo).join('; '))}</span></p>` : ''}
     <p class="muted small">${esc(i.protocolo ?? '')}${i.ciclo ? ` · ciclo ${i.ciclo}` : ''} · ${hhmm(i.inicio)}${i.poltrona ? ` · poltrona ${esc(i.poltrona)}` : ''}${i.paciente.prontuario ? ` · prontuário ${esc(i.paciente.prontuario)}` : ''}
       ${i.prescricao ? `<br>Prescrição ${esc(i.prescricao.codigo)} (${esc(i.prescricao.situacao)}) · ${esc(i.prescricao.prescritor)} · peso ${num(i.prescricao.peso)} kg · SC ${num(i.prescricao.sc, 2)} m²` : ''}</p>
     <div class="actions">

@@ -68,6 +68,7 @@
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
+        <button data-tab="ccih">CCIH</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -496,6 +497,24 @@
         <div id="lbResumo" class="ld-resumo"></div>
         <div id="lbLista"></div>
         <div id="lbDet" class="sp-det" hidden></div>
+      </section>
+
+      <section id="tab-ccih" class="tab" hidden>
+        <div class="toolbar">
+          <button id="ihRefresh">Atualizar</button>
+          <button id="ihAtb" class="primary">Pedir antimicrobiano</button>
+          <button id="ihIras">Notificar IRAS</button>
+          <button id="ihPrec">Iniciar precaução</button>
+        </div>
+        <p class="muted small">Antimicrobiano com liberação da CCIH (quem registra não decide) e revisão obrigatória no 3º dia. Infecção relacionada à assistência com germe multirresistente abre precaução de contato, que aparece na central de infusão; só a CCIH encerra.</p>
+        <div id="ihResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Antimicrobianos</h3>
+        <div id="ihAtbLista"></div>
+        <h3 class="mn-h">Infecções relacionadas à assistência</h3>
+        <div id="ihCasos"></div>
+        <h3 class="mn-h">Precauções ativas</h3>
+        <div id="ihPrecLista"></div>
+        <div id="ihDet" class="sp-det" hidden></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>
