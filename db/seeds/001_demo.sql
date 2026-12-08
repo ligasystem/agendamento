@@ -335,3 +335,9 @@ UPDATE procedures SET sigtap_code = '0304050016', sus_instrument = 'apac'  WHERE
 UPDATE procedures SET sigtap_code = '0304010286', sus_instrument = 'apac'  WHERE id = '70000000-0000-4000-8000-000000000017';   -- radioterapia (APAC)
 UPDATE professionals SET cbo = '225121' WHERE id = '30000000-0000-4000-8000-000000000001';   -- Dra. Ana: médico oncologista clínico
 UPDATE professionals SET cbo = '225255' WHERE id = '30000000-0000-4000-8000-000000000003';   -- Dra. Carla: médico mastologista
+
+-- ---------------------------------------------------------------- CME: caixas cirúrgicas (começam sujas, a esterilizar)
+INSERT INTO cme_kits (id, tenant_id, code, name, kind) VALUES
+ ('44000000-0000-4000-8000-000000000001', :A, 'CX-MAMA-01', 'Caixa de mastectomia 01', 'caixa'),
+ ('44000000-0000-4000-8000-000000000002', :A, 'CX-MAMA-02', 'Caixa de mastectomia 02', 'caixa'),
+ ('44000000-0000-4000-8000-000000000003', :A, 'PCT-BIOP-01', 'Pacote de biópsia 01', 'pacote');

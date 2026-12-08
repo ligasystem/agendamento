@@ -904,6 +904,53 @@ async function main() {
   const audHg = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${term?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da limpeza', audHg.join() === 'pedido,inicio,conclusao', audHg);
 
+  section('11r. CME: carga com indicadores, validade, uso no paciente e recolhimento por biológico positivo');
+  const KM1 = '44000000-0000-4000-8000-000000000001', KM2 = '44000000-0000-4000-8000-000000000002', KB1 = '44000000-0000-4000-8000-000000000003';
+  check('kit repetido → 409', (await call('recepcao', 'POST', '/api/v1/cme/kits', { codigo: 'cx-mama-01', nome: 'Outra caixa' })).body?.erro?.codigo === 'KIT_JA_EXISTE');
+  const kNovo = await call('recepcao', 'POST', '/api/v1/cme/kits', { codigo: 'cx-geral-01', nome: 'Caixa de cirurgia geral 01' });
+  check('kit cadastrado (código em maiúsculas, começa sujo)', kNovo.status === 201 && kNovo.body.codigo === 'CX-GERAL-01' && kNovo.body.situacao === 'sujo', kNovo.body);
+  check('kit sujo não vai para o paciente → 422', (await call('recepcao', 'POST', `/api/v1/cme/kits/${KM1}/use`, { atendimento: cA.body?.protocolo })).body?.erro?.codigo === 'KIT_NAO_ESTERIL');
+  const cg1 = await call('recepcao', 'POST', '/api/v1/cme/loads', { esterilizador: 'Autoclave 1', metodo: 'vapor', kits: [KM1, KM2, KB1] });
+  check('carga aberta: código CG, kits em esterilização, validade padrão do vapor 30 dias', cg1.status === 201 && /^CG-\d{4}-\d{6}$/.test(cg1.body.codigo)
+        && cg1.body.validade_dias === 30 && cg1.body.itens.length === 3, cg1.body);
+  check('kit já em outra carga → 422', (await call('recepcao', 'POST', '/api/v1/cme/loads', { esterilizador: 'Autoclave 2', kits: [KM1] })).body?.erro?.codigo === 'KIT_INDISPONIVEL');
+  const cgR = await call('recepcao', 'POST', '/api/v1/cme/loads', { esterilizador: 'Autoclave 2', kits: [kNovo.body?.id] });
+  const repCg = await call('recepcao', 'POST', `/api/v1/cme/loads/${cgR.body?.id}/result`, { indicador_quimico_ok: false, observacao: 'Fita sem viragem' });
+  check('indicador químico não conforme reprova a carga e o kit volta a sujo', repCg.body?.situacao === 'reprovada'
+        && (await call('recepcao', 'GET', `/api/v1/cme/kits/${kNovo.body?.id}`)).body?.situacao === 'sujo', repCg.body);
+  const lib = await call('recepcao', 'POST', `/api/v1/cme/loads/${cg1.body?.id}/result`, { indicador_quimico_ok: true });
+  check('carga liberada com biológico pendente: kits esterilizados com validade', lib.body?.situacao === 'liberada' && lib.body.indicador_biologico === 'pendente'
+        && lib.body.itens.every((i: any) => i.validade === addD(today(), 30)), lib.body);
+  check('resultado duas vezes → 409', (await call('recepcao', 'POST', `/api/v1/cme/loads/${cg1.body?.id}/result`, { indicador_quimico_ok: true })).body?.erro?.codigo === 'CARGA_JA_CONCLUIDA');
+  check('uso em atendimento inexistente → 404', (await call('recepcao', 'POST', `/api/v1/cme/kits/${KM1}/use`, { atendimento: 'ONC-1999-000001' })).status === 404);
+  const uso = await call('recepcao', 'POST', `/api/v1/cme/kits/${KM1}/use`, { atendimento: cA.body?.protocolo });
+  check('kit usado no paciente: rastreia carga e atendimento', uso.body?.situacao === 'em_uso' && uso.body.uso?.paciente === 'Elisa Auditoria Teste'
+        && uso.body.esterilizacao?.carga === cg1.body?.codigo, uso.body);
+  check('kit em uso não vai para outro paciente → 422', (await call('recepcao', 'POST', `/api/v1/cme/kits/${KM1}/use`, { atendimento: cA.body?.protocolo })).body?.erro?.codigo === 'KIT_NAO_ESTERIL');
+  const dev = await call('recepcao', 'POST', `/api/v1/cme/kits/${KM1}/return`, {});
+  check('devolução: kit volta a sujo e o histórico guarda o uso', dev.body?.situacao === 'sujo' && dev.body.historico?.[0]?.atendimento === cA.body?.protocolo
+        && dev.body.historico[0].carga === cg1.body?.codigo, dev.body?.historico);
+  const ven = await pool.connect();
+  await ven.query('BEGIN'); await ven.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await ven.query(`UPDATE sterilization_load_items SET expires_on = current_date - 1 WHERE load_id = $1 AND kit_id = $2`, [cg1.body?.id, KB1]);
+  await ven.query('COMMIT'); ven.release();
+  check('kit com validade vencida não é usado → 422', (await call('recepcao', 'POST', `/api/v1/cme/kits/${KB1}/use`, { atendimento: cA.body?.protocolo })).body?.erro?.codigo === 'KIT_VENCIDO');
+  const p0 = (await call('recepcao', 'GET', '/api/v1/cme')).body;
+  check('painel: vencido, disponível, biológico pendente e falha no mês', p0?.resumo?.vencidos === 1 && p0.resumo.disponiveis === 1 && p0.resumo.biologico_pendente === 1
+        && p0.resumo.falhas_30_dias === 1 && p0.kits.find((k: any) => k.id === KB1)?.situacao === 'vencido', p0?.resumo);
+  const bio = await call('recepcao', 'POST', `/api/v1/cme/loads/${cg1.body?.id}/biological`, { resultado: 'positivo', observacao: 'Crescimento em 24 h' });
+  check('biológico positivo: carga recolhida, kits guardados (inclusive o vencido) voltam a sujo, paciente exposto vira notificação de segurança',
+        bio.body?.situacao === 'recolhida' && [...bio.body.kits_recolhidos].sort().join() === 'CX-MAMA-02,PCT-BIOP-01' && bio.body.notificacoes_seguranca.length === 1, bio.body);
+  const evCme = ((await call('admin', 'GET', '/api/v1/safety-events?situacao=abertos&categoria=infeccao')).body?.eventos ?? [])
+    .find((e: any) => e.codigo === bio.body?.notificacoes_seguranca?.[0]);
+  check('notificação aberta para o paciente, ligada ao atendimento', evCme?.paciente?.nome === 'Elisa Auditoria Teste' && evCme.atendimento === cA.body?.protocolo
+        && evCme.tipo === 'incidente_sem_dano' && /CX-MAMA-01/.test(evCme.descricao), evCme);
+  check('biológico duas vezes → 409', (await call('recepcao', 'POST', `/api/v1/cme/loads/${cg1.body?.id}/biological`, { resultado: 'negativo' })).status === 409);
+  check('kits recolhidos são reprocessados em nova carga (peróxido: 90 dias)', (await call('recepcao', 'POST', '/api/v1/cme/loads', { esterilizador: 'Autoclave 1', metodo: 'peroxido', kits: [KB1, KM2] })).body?.validade_dias === 90);
+  check('kit em esterilização não é desativado → 422', (await call('recepcao', 'PATCH', `/api/v1/cme/kits/${KB1}`, { ativo: false })).body?.erro?.codigo === 'KIT_EM_CIRCULACAO');
+  const audCg = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${cg1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da carga', audCg.join() === 'abertura,liberacao,recolhimento', audCg);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

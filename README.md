@@ -157,6 +157,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Higienização:** a alta de um leito ocupado abre a limpeza terminal e o leito fica "em higienização", sem aceitar
   internação, até ela ser concluída com o checklist (com desinfecção quando há isolamento). Concorrente diária dos leitos
   ocupados, limpeza de salas por pedido, fila priorizada pela próxima reserva e tempo médio de liberação. Ver ADR-023.
+- **CME:** kits e caixas com etiqueta, cargas de esterilização (vapor, peróxido ou óxido de etileno) com indicador químico
+  e biológico e validade por método. Kit só vai ao paciente esterilizado e dentro da validade; o uso liga o kit à carga e ao
+  atendimento. Biológico positivo recolhe a carga, devolve os kits guardados ao reprocessamento e abre uma notificação de
+  segurança para cada paciente exposto. Ver ADR-024.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

@@ -85,6 +85,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 022 aplicada no Supabase (08/12/2026), antes do merge do PR da Segurança do paciente
 - [x] Higienização: terminal na alta com bloqueio do leito, concorrente diária e checklist (migration 023) → [[ADR-023 Higienização e liberação de leitos]]
 - [x] Migration 023 aplicada no Supabase (08/12/2026), antes do merge do PR da Higienização
+- [x] CME: cargas com indicador químico e biológico, validade, uso do kit no paciente e recolhimento (migration 024) → [[ADR-024 CME e rastreabilidade de kits]]
+- [ ] Aplicar a migration 024 no Supabase antes do merge do PR da CME
+- [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
 - [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente
