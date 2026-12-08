@@ -126,3 +126,5 @@ label.inline > input { margin-top: 0; width: auto; }
 .ld-resumo b { font-size: 18px; margin-right: .3rem; } .ld-resumo .err b { color: var(--err); }
 .b-aberto { background: var(--warn-bg); color: var(--warn); }
 .b-pago { background: var(--ok-bg); color: var(--ok); }
+.b-reaberta { background: var(--warn-bg); color: var(--warn); }
+.b-fechada { background: var(--ok-bg); color: var(--ok); }

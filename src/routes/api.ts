@@ -34,6 +34,10 @@ import {
   cancelarTitulo, cancelarTituloSchema, doPedidoSchema, lancarDoPedido, lancarTitulo, listaTitulosSchema, listarTitulos, pagarSchema,
   pagarTitulo, tituloSchema,
 } from '../services/contasPagar.js';
+import {
+  atualizarProcedimentoSus, atualizarProfissionalSus, cadastroSus, competenciaSchema, exportarBpa, exportarBpaSchema, fecharBpa, producaoBpa,
+  procedimentoSusSchema, profissionalSusSchema, reabrirBpa, reabrirSchema, atualizarPacienteSus, pacienteSusSchema,
+} from '../services/bpa.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -445,6 +449,45 @@ api.get('/apac/export', allow('faturamento'), h(async (req, res) => {
   const out = await tx(req, (db) => exportarCompetencia(db, req.ctx, q));
   res.set('content-type', 'text/csv; charset=utf-8').set('content-disposition', `attachment; filename="${out.nome}"`)
      .set('cache-control', 'no-store').set('x-total-linhas', String(out.linhas)).send(out.csv);
+}));
+
+// SUS BPA: produção ambulatorial do mês (faturamento); fechar a competência é do faturamento, reabrir só do admin
+api.get('/bpa', allow('faturamento'), h(async (req, res) => {
+  const q = competenciaSchema.parse(req.query);
+  res.json(await tx(req, (db) => producaoBpa(db, req.ctx, q.competencia)));
+}));
+api.get('/bpa/export', allow('faturamento'), h(async (req, res) => {
+  const q = exportarBpaSchema.parse(req.query);
+  const out = await tx(req, (db) => exportarBpa(db, req.ctx, q));
+  res.set('content-type', 'text/csv; charset=utf-8').set('content-disposition', `attachment; filename="${out.nome}"`)
+     .set('cache-control', 'no-store').set('x-total-linhas', String(out.linhas)).send(out.csv);
+}));
+api.post('/bpa/close', allow('faturamento'), h(async (req, res) => {
+  const b = competenciaSchema.parse(req.body);
+  res.json(await tx(req, (db) => fecharBpa(db, req.ctx, b.competencia)));
+}));
+api.post('/bpa/reopen', allow('admin'), h(async (req, res) => {
+  const b = competenciaSchema.merge(reabrirSchema).parse(req.body);
+  res.json(await tx(req, (db) => reabrirBpa(db, req.ctx, b.competencia, b)));
+}));
+api.get('/bpa/setup', allow('faturamento'), h(async (req, res) => {
+  res.json(await tx(req, (db) => cadastroSus(db)));
+}));
+api.patch('/bpa/setup/procedures/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = procedimentoSusSchema.parse(req.body);
+  res.json(await tx(req, (db) => atualizarProcedimentoSus(db, req.ctx, id, b)));
+}));
+api.patch('/bpa/setup/professionals/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = profissionalSusSchema.parse(req.body);
+  res.json(await tx(req, (db) => atualizarProfissionalSus(db, req.ctx, id, b)));
+}));
+
+api.patch('/bpa/setup/patients/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pacienteSusSchema.parse(req.body);
+  res.json(await tx(req, (db) => atualizarPacienteSus(db, req.ctx, id, b)));
 }));
 
 api.get('/apac/:id', allow(...STAFF), h(async (req, res) => {

@@ -4,6 +4,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError } from '../lib/errors.js';
 import { isValidCpf, normalizePhone } from '../lib/format.js';
+import { cnsValido } from '../lib/cns.js';
 import { audit } from './audit.js';
 
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
@@ -21,6 +22,7 @@ export const patientCreateSchema = z.object({
   plano_id: blankToNull(z.string().uuid()),
   carteirinha: blankToNull(z.string().trim()),
   carteirinha_validade: blankToNull(dateStr),
+  cns: blankToNull(z.string().transform((v) => v.replace(/\D/g, '')).refine(cnsValido, 'CNS inválido (15 dígitos do Cartão Nacional de Saúde)')),
 });
 export const patientUpdateSchema = patientCreateSchema.partial();
 type CreateInput = z.infer<typeof patientCreateSchema>;
@@ -28,7 +30,7 @@ type UpdateInput = z.infer<typeof patientUpdateSchema>;
 
 const COLS = `p.id, p.name AS nome, p.cpf, p.birth_date::text AS data_nascimento, p.phone_whatsapp AS telefone, p.email,
   p.medical_record AS prontuario, p.insurer_id AS convenio_id, i.name AS convenio, p.plan_id AS plano_id, pl.name AS plano,
-  p.card_number AS carteirinha, p.card_valid_until::text AS carteirinha_validade`;
+  p.card_number AS carteirinha, p.card_valid_until::text AS carteirinha_validade, p.cns`;
 const FROM = `FROM patients p LEFT JOIN insurers i ON i.id = p.insurer_id LEFT JOIN insurance_plans pl ON pl.id = p.plan_id`;
 
 /** Busca por CPF, telefone, prontuário ou parte do nome (máx. 30 resultados). */
@@ -83,18 +85,18 @@ export async function createPatient(db: Db, ctx: Ctx, b: CreateInput) {
   await checkPlan(db, b.convenio_id, b.plano_id);
   const id = await guarded(db, async () => (await db.query(
     `INSERT INTO patients (tenant_id, name, cpf, birth_date, phone_whatsapp, email, medical_record,
-                           insurer_id, plan_id, card_number, card_valid_until)
-     VALUES ($1,$2,$3,$4,$5,$6, coalesce($7, 'PR-' || lpad(nextval('patient_mrn_seq')::text, 6, '0')), $8,$9,$10,$11)
+                           insurer_id, plan_id, card_number, card_valid_until, cns)
+     VALUES ($1,$2,$3,$4,$5,$6, coalesce($7, 'PR-' || lpad(nextval('patient_mrn_seq')::text, 6, '0')), $8,$9,$10,$11,$12)
      RETURNING id`,
     [ctx.tenantId, b.nome, b.cpf, b.data_nascimento, b.telefone, b.email ?? null, b.prontuario ?? null,
-     b.convenio_id ?? null, b.plano_id ?? null, b.carteirinha ?? null, b.carteirinha_validade ?? null])).rows[0].id);
+     b.convenio_id ?? null, b.plano_id ?? null, b.carteirinha ?? null, b.carteirinha_validade ?? null, b.cns ?? null])).rows[0].id);
   await audit(db, ctx, { entity: 'patient', entityId: id, action: 'cadastro', newStatus: 'ativo', reason: 'Cadastro pela recepção' });
   return getPatient(db, id);
 }
 
 const COLUMN: Record<string, string> = {
   nome: 'name', cpf: 'cpf', data_nascimento: 'birth_date', telefone: 'phone_whatsapp', email: 'email',
-  prontuario: 'medical_record', carteirinha: 'card_number', carteirinha_validade: 'card_valid_until',
+  prontuario: 'medical_record', carteirinha: 'card_number', carteirinha_validade: 'card_valid_until', cns: 'cns',
 };
 
 export async function updatePatient(db: Db, ctx: Ctx, id: string, b: UpdateInput) {
