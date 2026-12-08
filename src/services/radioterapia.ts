@@ -85,7 +85,13 @@ async function agendarFracoes(db: Db, ctx: Ctx, c: Curso, b: { quantas: number; 
         [d, fmtHm(t), c.room_id, c.equipment_id, dur, c.patient_id, ctx.timezone]);
       if (new Date(r.s).getTime() > Date.now() + 5 * 60_000 && !r.c.length) { inicio = new Date(r.s); break; }
     }
-    if (!inicio) { deslocadas.push({ data: d, motivo: 'acelerador ou paciente sem horário livre' }); d = proximoDia(d); continue; }
+    if (!inicio) {
+      const blq = (await db.query(
+        `SELECT reason FROM schedule_blocks WHERE (room_id = $1 OR equipment_id = $2) AND NOT isempty(period)
+            AND period && tstzrange(($3::date)::timestamp AT TIME ZONE $4, ($3::date + 1)::timestamp AT TIME ZONE $4)
+          ORDER BY lower(period) LIMIT 1`, [c.room_id, c.equipment_id, d, ctx.timezone])).rows[0];
+      deslocadas.push({ data: d, motivo: blq?.reason ?? 'acelerador ou paciente sem horário livre' }); d = proximoDia(d); continue;
+    }
 
     const ap = await createAppointment(db, ctx, {
       procedimento_id: c.procedure_id, inicio: inicio.toISOString(), sala_id: c.room_id, equipamento_id: c.equipment_id ?? undefined,

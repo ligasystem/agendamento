@@ -59,7 +59,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Telas de gestão ligadas ao menu: Centro Cirúrgico, Gestão de Leitos, Indicadores e Relatórios CSV (`src/services/gestao.ts`)
 - [x] Radioterapia: planos com frações em dias úteis (migration 011) → [[ADR-010 Radioterapia por plano de tratamento]]
 - [x] Migration 011 aplicada no Supabase (08/12/2026), antes do merge do PR da radioterapia
-- [ ] Calendário de feriados / tela de bloqueios de agenda (hoje só por SQL em `schedule_blocks`)
+- [x] Aba Bloqueios: feriados nacionais e bloqueios de sala, equipamento ou profissional (sem migration)
+- [ ] Em produção, marcar os feriados de 2026 e 2027 na aba Bloqueios (e os municipais com "Novo bloqueio")
 - [x] Conector ligado no LigaZap (dez/2026): a grade dos profissionais vem daqui (`GET /ligazap/grade`, operação `listarGrade`) → [[Ligar o LigaZap]]
 - [x] Painel: aba Pacientes (busca, cadastro, edição) e seleção de paciente no agendamento; login sem chaves de demonstração; encaixe no fuso do hospital
 - [x] Desativar os tenants de demonstração `esperanca`/`oncovida` (e seus webhooks) no Supabase

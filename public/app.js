@@ -129,6 +129,7 @@ async function boot() {
   document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   $('#ccDate').value = today(); $('#ltDate').value = today();
+  $('#blDe').value = today(); $('#blAte').value = addDays(today(), 90);
   $('#kpiDe').value = addDays(today(), -30); $('#kpiAte').value = addDays(today(), 30);
   $('#repDe').value = addDays(today(), -30); $('#repAte').value = today();
   fillNewForm(); loadAgenda();
@@ -156,7 +157,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -564,6 +565,97 @@ const loadCC = run(async () => {
 });
 $('#ccDate').onchange = loadCC; $('#ccRefresh').onclick = loadCC;
 
+// ------------------------------------------------------------------ feriados e bloqueios de agenda
+const dataHoraBR = (iso) => new Date(iso).toLocaleString('pt-BR', { timeZone: state.tz, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+let blRecursos = { salas: [], equipamentos: [], profissionais: [] };
+/** Dias inteiros (00:00 → 00:00 no fuso do hospital) aparecem só como datas. */
+function periodoBloqueio(b) {
+  const meiaNoite = (iso) => hhmm(iso) === '00:00';
+  if (!meiaNoite(b.inicio) || !meiaNoite(b.fim)) return `${dataHoraBR(b.inicio)}<div class="sub">até ${dataHoraBR(b.fim)}</div>`;
+  const dia = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: state.tz, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const ultimo = new Date(new Date(b.fim).getTime() - 60_000).toISOString();
+  return dia(b.inicio) === dia(ultimo) ? `${dia(b.inicio)}<div class="sub">dia inteiro</div>` : `${dia(b.inicio)}<div class="sub">até ${dia(ultimo)} (dias inteiros)</div>`;
+}
+const loadBlocks = run(async () => {
+  const r = await api('GET', `/blocks?de=${$('#blDe').value}&ate=${$('#blAte').value}`);
+  blRecursos = r.recursos;
+  const front = isFront();
+  const quem = (b) => b.hospital_inteiro ? '<b>Todo o hospital</b>' : [
+    ...b.salas.map((n) => esc(n)), ...b.equipamentos.map((n) => `Equipamento: ${esc(n)}`), ...b.profissionais.map((n) => esc(n))].join('<br>');
+  $('#blList').innerHTML = table([
+    ['Período', periodoBloqueio],
+    ['Motivo', (b) => esc(b.motivo)], ['Vale para', quem],
+    ['Agendamentos marcados', (b) => b.agendamentos_afetados.length
+      ? `<b style="color:var(--warn)">${b.agendamentos_afetados.length} a remarcar</b>${b.agendamentos_afetados.slice(0, 5).map((a) =>
+          `<div class="sub">${dataHoraBR(a.start_at)} · ${esc(a.paciente)} · ${esc(a.procedimento)}</div>`).join('')}${b.agendamentos_afetados.length > 5 ? '<div class="sub">…</div>' : ''}`
+      : '<span class="muted">nenhum</span>'],
+    ['', (b, i) => front ? `<button class="sm" data-bl-rm="${b.ids.join(',')}">Remover</button>` : ''],
+  ], r.bloqueios);
+  document.querySelectorAll('[data-bl-rm]').forEach((b) => b.onclick = run(async () => {
+    const x = await ask('Remover bloqueio', '<p class="muted">A agenda volta a aceitar marcações nesse período. O histórico fica na auditoria.</p>',
+                        [{ name: 'motivo', label: 'Motivo da remoção', required: true }]);
+    if (!x?.motivo) return;
+    await api('POST', '/blocks/remove', { ids: b.dataset.blRm.split(','), motivo: x.motivo });
+    toast('Bloqueio removido'); loadBlocks();
+  }));
+});
+['#blDe', '#blAte'].forEach((s) => $(s).onchange = loadBlocks); $('#blRefresh').onclick = loadBlocks;
+
+const avisoAfetados = (lista) => lista.length
+  ? `Atenção: ${lista.length} agendamento(s) já marcado(s) nesse período precisam ser remarcados (veja na lista).` : '';
+
+$('#blNovo').onclick = run(async () => {
+  if (!blRecursos.salas.length) await loadBlocks();
+  const opcoes = [['hospital', 'Todo o hospital (todas as salas)'],
+    ...blRecursos.salas.map((x) => [`sala:${x.id}`, `Sala: ${x.nome}`]),
+    ...blRecursos.equipamentos.map((x) => [`equipamento:${x.id}`, `Equipamento: ${x.nome}`]),
+    ...blRecursos.profissionais.map((x) => [`profissional:${x.id}`, `Profissional: ${x.nome}`])];
+  const r = await ask('Novo bloqueio de agenda', '<p class="muted">Sem horário = dias inteiros. Com horário, vale do início no primeiro dia até o fim no último.</p>', [
+    { name: 'alvo', label: 'Bloquear', options: opcoes },
+    { name: 'motivo', label: 'Motivo (manutenção, férias, congresso, feriado municipal…)', required: true },
+    { name: 'data_inicio', label: 'De', type: 'date', required: true, value: today() },
+    { name: 'data_fim', label: 'Até', type: 'date', required: true, value: today() },
+    { name: 'hora_inicio', label: 'Hora inicial (opcional)', type: 'time' }, { name: 'hora_fim', label: 'Hora final (opcional)', type: 'time' },
+  ]);
+  if (!r) return;
+  const [escopo, recurso_id] = r.alvo.split(':');
+  const out = await api('POST', '/blocks', { escopo, recurso_id, motivo: r.motivo, data_inicio: r.data_inicio, data_fim: r.data_fim,
+                                             hora_inicio: r.hora_inicio || undefined, hora_fim: r.hora_fim || undefined });
+  toast(out.criados ? `Bloqueio criado. ${avisoAfetados(out.agendamentos_afetados)}` : 'Esse bloqueio já existia', !!out.agendamentos_afetados.length);
+  loadBlocks();
+});
+
+$('#blFeriados').onclick = run(async () => {
+  const ano = Number(today().slice(0, 4));
+  const desenhar = async (a) => {
+    const { feriados } = await api('GET', `/holidays?ano=${a}`);
+    $('#modalBody').innerHTML = `<h2>Feriados nacionais</h2>
+      <div class="toolbar"><button type="button" class="sm" id="ferAnt">◀ ${a - 1}</button><b>${a}</b><button type="button" class="sm" id="ferProx">${a + 1} ▶</button></div>
+      <p class="muted small">Marque os dias em que o hospital não atende: o bloqueio vale para todas as salas, o dia inteiro.
+        Feriados estaduais e municipais: use "Novo bloqueio".</p>
+      ${feriados.map((f) => { const passou = f.data < today(); return `<label class="check${passou ? ' muted' : ''}"><input type="checkbox" name="fer" value="${f.data}" ${
+          f.ja_bloqueado ? 'checked disabled' : passou ? 'disabled' : f.tipo === 'nacional' ? 'checked' : ''}>
+        ${f.data.split('-').reverse().join('/')} (${esc(f.dia_semana)}) · ${esc(f.nome)}${f.tipo === 'facultativo' ? ' <span class="badge">ponto facultativo</span>' : ''}${
+          f.ja_bloqueado ? ' <span class="badge b-ok">já bloqueado</span>' : passou ? ' <span class="badge">já passou</span>' : ''}</label>`; }).join('')}`;
+    $('#modalOk').hidden = false;
+    $('#ferAnt').onclick = () => desenhar(a - 1); $('#ferProx').onclick = () => desenhar(a + 1);
+    $('#modal').dataset.ano = a;
+  };
+  await desenhar(ano);
+  const dlg = $('#modal');
+  dlg.returnValue = '';
+  dlg.onclose = run(async () => {
+    dlg.onclose = null;   // o modal é compartilhado: não deixa este tratamento para o próximo
+    if (dlg.returnValue !== 'ok') return;
+    const datas = [...$('#modalBody').querySelectorAll('input[name="fer"]:checked:not(:disabled)')].map((x) => x.value);
+    if (!datas.length) return toast('Nenhum feriado novo marcado');
+    const out = await api('POST', '/holidays/apply', { ano: Number(dlg.dataset.ano), datas });
+    toast(`${out.feriados} feriado(s) bloqueado(s). ${avisoAfetados(out.agendamentos_afetados)}`, !!out.agendamentos_afetados.length);
+    loadBlocks();
+  });
+  dlg.showModal();
+});
+
 // ------------------------------------------------------------------ radioterapia
 const dataBR = (iso) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: state.tz, weekday: 'short', day: '2-digit', month: '2-digit' });
 const loadRT = run(async () => {
@@ -604,7 +696,7 @@ function cronograma(c) {
   $('#modalBody').innerHTML = `<h2>Cronograma de radioterapia</h2>${cab}${desl}
     <table><thead><tr><th>Fração</th><th>Dia</th><th>Horário</th><th>Status</th></tr></thead><tbody>${linhas}</tbody></table>
     <button type="button" id="rtPrint">Imprimir para o paciente</button>`;
-  $('#modalOk').hidden = true;
+  $('#modalOk').hidden = true; $('#modal').onclose = null;
   $('#rtPrint').onclick = () => {
     const w = window.open('', '_blank');
     if (!w) return toast('Libere as janelas pop-up para imprimir', true);

@@ -54,6 +54,7 @@
         <button data-tab="estoque">Estoque</button>
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="fila">Fila de espera</button>
+        <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
@@ -225,6 +226,20 @@
         </div>
         <div class="rep-grid" id="repList"></div>
         <p class="muted small">Arquivos CSV com ";" (abrem direto no Excel e no LibreOffice). Cada exportação fica registrada na auditoria.</p>
+      </section>
+
+      <!-- FERIADOS E BLOQUEIOS DE AGENDA -->
+      <section id="tab-bloqueios" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">De <input type="date" id="blDe"></label>
+          <label class="inline">Até <input type="date" id="blAte"></label>
+          <button id="blRefresh">Atualizar</button>
+          <button id="blNovo" class="primary" data-front>Novo bloqueio</button>
+          <button id="blFeriados" data-front>Feriados nacionais</button>
+        </div>
+        <p class="muted small">Bloqueios valem para a busca de horários, o WhatsApp (bot e LigaZap), o encaixe e a radioterapia.
+          Agendamentos que já estavam marcados não são cancelados: aparecem aqui para a recepção remarcar.</p>
+        <div id="blList"></div>
       </section>
 
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>

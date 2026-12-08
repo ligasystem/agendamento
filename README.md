@@ -61,7 +61,7 @@ Abra http://localhost:3000 e entre com `ls_recesp01_demoRecepcao2026` (Recepçã
 ```bash
 npm run e2e
 ```
-O teste recria o banco e executa 109 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria, entrega dos webhooks e as telas de gestão (centro cirúrgico, leitos, indicadores e relatórios CSV).
+O teste recria o banco e executa 123 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria, entrega dos webhooks e as telas de gestão (centro cirúrgico, leitos, indicadores e relatórios CSV).
 
 ## Estrutura
 ```
@@ -72,7 +72,7 @@ db/migrations/003_scheduling_functions.sql  slot_conflicts() e free_bed()
 db/migrations/011_radioterapia.sql   planos de radioterapia (frações ligadas aos agendamentos)
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
-src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia
+src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios
 src/routes/api.ts                 /api/v1 (bot + backoffice)
 src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
 public/                           Web UI (index.html, app.js, style.css)
@@ -107,6 +107,11 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   do acelerador linear em dias úteis, no horário preferido ou no livre mais próximo; dia bloqueado passa para o próximo.
   Só a 1ª fração gera mensagem e lembretes no WhatsApp; o cronograma sai impresso para o paciente. Falta ou cancelamento
   avulso se repõe no fim do plano ("Repor frações"); suspender cancela as futuras. Ver ADR-010.
+- **Bloqueios:** feriados nacionais do ano (com Paixão de Cristo e os pontos facultativos de Carnaval e Corpus Christi
+  calculados pela Páscoa) e bloqueios de sala, equipamento ou profissional, por dias inteiros ou faixa de horário.
+  Valem para a busca de horários, o WhatsApp (bot e LigaZap), o encaixe e a radioterapia. Agendamentos já marcados no
+  período não são cancelados: a tela lista quem precisa ser remarcado. Remover não apaga: o bloqueio deixa de valer
+  e o histórico fica na auditoria.
 - **Leitos:** mapa do dia por unidade (livre, reservado, ocupado), com filtro por tipo (enfermaria, apartamento, UTI). A recepção interna (reservado → ocupado) e dá alta ou
   libera a reserva com motivo; tudo auditado.
 - **Indicadores:** por período, ocupação da grade por agenda (na infusão, por poltrona), ocupação de leitos, absenteísmo,
@@ -118,7 +123,7 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 Rotas usadas só pelo painel: `GET /patients?busca=`, `GET /patients/:id`, `POST /patients`, `PATCH /patients/:id`,
 `GET /surgeries/map?data=`, `PATCH /surgeries/:id/rpa`, `GET /beds/map?data=`, `PATCH /bed-reservations/:id`,
 `GET|POST /radiotherapy/courses`, `GET /radiotherapy/courses/:id`, `POST /radiotherapy/courses/:id/replace-missing`,
-`PATCH /radiotherapy/courses/:id/suspend`, `GET /indicators?de=&ate=` e `GET /reports/{agenda|faltas|financeiro|estoque|producao}?de=&ate=` (período de até 366 dias).
+`PATCH /radiotherapy/courses/:id/suspend`, `GET|POST /blocks`, `POST /blocks/remove`, `GET /holidays?ano=`, `POST /holidays/apply`, `GET /indicators?de=&ate=` e `GET /reports/{agenda|faltas|financeiro|estoque|producao}?de=&ate=` (período de até 366 dias).
 
 ## Cadastrar um hospital real
 

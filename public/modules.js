@@ -139,6 +139,7 @@ export const MODULOS = [
       { nome: 'Classificação de Risco / Triagem', desc: 'Protocolo de prioridade por gravidade.', status: 'em_breve' },
       { nome: 'Pré-Atendimento', desc: 'Novo agendamento com cobertura, estoque e preparo verificados.', status: 'integrado', ir: { tab: 'novo' } },
       { nome: 'Fila de Espera', desc: 'Pacientes aguardando vaga, avisados quando um horário abre.', status: 'integrado', ir: { tab: 'fila' } },
+      { nome: 'Feriados e Bloqueios', desc: 'Feriados nacionais e bloqueios de sala, equipamento ou profissional, valendo em todos os canais.', status: 'integrado', ir: { tab: 'bloqueios' } },
     ],
   },
 ];
