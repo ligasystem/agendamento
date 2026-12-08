@@ -94,7 +94,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Pronto-atendimento: classificação de risco, neutropenia febril e sepse com antibiótico em 60 min, desfecho (migration 027) → [[ADR-027 Pronto-atendimento oncológico e classificação de risco]]
 - [x] Migration 027 aplicada no Supabase (08/12/2026), antes do merge do PR do Pronto-atendimento
 - [x] Prescrição de quimioterapia: dose por SC/peso/AUC, teto e cumulativa, dupla checagem da farmácia (migration 028) → [[ADR-028 Prescrição de quimioterapia e dupla checagem]]
-- [ ] Aplicar a migration 028 no Supabase antes do merge do PR da Prescrição de QT
+- [x] Migration 028 aplicada no Supabase (08/12/2026), antes do merge do PR da Prescrição de QT
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
