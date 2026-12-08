@@ -96,7 +96,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Prescrição de quimioterapia: dose por SC/peso/AUC, teto e cumulativa, dupla checagem da farmácia (migration 028) → [[ADR-028 Prescrição de quimioterapia e dupla checagem]]
 - [x] Migration 028 aplicada no Supabase (08/12/2026), antes do merge do PR da Prescrição de QT
 - [x] Enfermagem: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento (migration 029) → [[ADR-029 Enfermagem na central de infusão e checagem à beira do leito]]
-- [ ] Aplicar a migration 029 no Supabase antes do merge do PR da Enfermagem
+- [x] Migration 029 aplicada no Supabase (08/12/2026), antes do merge do PR da Enfermagem
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
