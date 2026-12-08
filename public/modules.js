@@ -100,7 +100,7 @@ export const MODULOS = [
       { nome: 'Contas a Pagar', desc: 'Títulos do pedido de compra recebido ou avulsos, parcelas, vencidos e pagamentos.', status: 'integrado', ir: { tab: 'contas' } },
       { nome: 'Contas a Receber', desc: 'Cobranças de particular pendentes.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'particular_pendente' } },
       { nome: 'Controle Bancário', desc: 'Contas, conciliação e extratos.', status: 'em_breve' },
-      { nome: 'Fluxo de Caixa', desc: 'Entradas e saídas previstas e realizadas.', status: 'em_breve' },
+      { nome: 'Fluxo de Caixa', desc: 'Entradas e saídas realizadas e previstas, saldo dia a dia e o que está atrasado.', status: 'integrado', ir: { tab: 'fluxo' } },
       { nome: 'Repasses a Terceiros / Médicos', desc: 'Produção por profissional e procedimento (CSV), base para o cálculo dos honorários.', status: 'integrado', ir: { tab: 'relatorios' } },
       { nome: 'Retorno de Convênio', desc: 'Demonstrativos de pagamento, diferença como glosa e saldo a receber por convênio e idade.', status: 'integrado', ir: { tab: 'retorno' } },
       { nome: 'Tesouraria', desc: 'Caixa, aplicações e movimentações.', status: 'em_breve' },

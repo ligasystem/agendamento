@@ -727,6 +727,34 @@ async function main() {
   const audC = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${amil.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do convênio', audC.join() === 'cadastro,plano_cadastro,cobertura,cobertura,cobertura,desativacao', audC);
 
+  section('11n. Fluxo de caixa: realizado, previsto, atrasado e saldo acumulado');
+  check('recepção não vê o fluxo de caixa', (await call('recepcao', 'GET', '/api/v1/cash-flow')).status === 403);
+  check('período invertido → 400', (await call('faturamento', 'GET', `/api/v1/cash-flow?de=${addD(today(), 5)}&ate=${today()}`)).body?.erro?.codigo === 'PERIODO_INVALIDO');
+  check('período acima de 1 ano → 400', (await call('faturamento', 'GET', `/api/v1/cash-flow?de=${today()}&ate=${addD(today(), 400)}`)).body?.erro?.codigo === 'PERIODO_LONGO');
+  const fcUrl = `/api/v1/cash-flow?de=${today()}&ate=${addD(today(), 40)}`;
+  const fc0 = (await call('faturamento', 'GET', fcUrl)).body;
+  const fcDia = (r: any, d: string) => r?.dias?.find((x: any) => x.data === d);
+  check('padrão: do dia 1º do mês, 60 dias', (await call('faturamento', 'GET', '/api/v1/cash-flow')).body?.dias?.length === 60 && fc0?.dias?.length === 41, fc0?.periodo);
+  const imp = await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'ISS do mês', categoria: 'impostos', valor: 200, vencimento: addD(today(), 10) });
+  await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Aluguel atrasado', categoria: 'outros', valor: 90, vencimento: addD(today(), -2) });
+  const tar = await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Tarifa bancária', categoria: 'outros', valor: 120, vencimento: today() });
+  await call('faturamento', 'POST', `/api/v1/payables/${tar.body?.titulos?.[0]?.id}/pay`, { data_pagamento: today(), forma: 'pix' });
+  const pend0 = ((await call('faturamento', 'GET', '/api/v1/financial?status=particular_pendente')).body?.registros ?? []).find((r: any) => Number(r.valor_previsto) > 0);
+  if (pend0) await call('faturamento', 'PATCH', `/api/v1/financial/${pend0.id}/payment`, { forma: 'dinheiro' });
+  const fc1 = (await call('faturamento', 'GET', `${fcUrl}&saldo_inicial=1000`)).body;
+  const dv = (k: string, d: string) => Math.round((fcDia(fc1, d)?.[k] - fcDia(fc0, d)?.[k]) * 100) / 100;
+  check('conta em aberto entra como saída prevista no vencimento', imp.status === 201 && dv('saidas_previstas', addD(today(), 10)) === 200, fcDia(fc1, addD(today(), 10)));
+  check('conta paga hoje entra como saída realizada, não prevista', dv('saidas_realizadas', today()) === 120 && dv('saidas_previstas', today()) === 0, fcDia(fc1, today()));
+  check('particular pago hoje entra como entrada realizada', !pend0 || dv('entradas_realizadas', today()) === Number(pend0.valor_previsto), { pend0, hoje: fcDia(fc1, today()) });
+  const ult = fc1?.dias?.[fc1.dias.length - 1];
+  check('saldo acumulado parte do saldo inicial e fecha com o resumo', fc1?.saldo_inicial === 1000 && ult?.saldo_acumulado === fc1.resumo.saldo_final_previsto
+        && Math.abs(1000 + fc1.resumo.realizado.saldo + fc1.resumo.previsto.saldo - ult.saldo_acumulado) < 0.01, fc1?.resumo);
+  check('saídas por categoria com nome legível', fc1?.saidas_por_categoria?.some((c: any) => c.origem === 'Impostos e taxas' && c.previsto >= 200), fc1?.saidas_por_categoria);
+  check('atrasado: contas vencidas fora da curva diária', fc1?.resumo?.atrasado?.contas_vencidas >= 1 && fc1.resumo.atrasado.a_pagar >= 90
+        && fc1.dias.every((d: any) => d.data >= today() || d.saidas_previstas === 0), fc1?.resumo?.atrasado);
+  check('prazo de pagamento por convênio (histórico ou padrão de 30 dias)', fc1?.prazos_convenio?.length >= 2 && fc1.prazos_convenio.every((p: any) => p.prazo_dias >= 0)
+        && fc1.prazos_convenio.some((p: any) => /pagamento/.test(p.base)), fc1?.prazos_convenio);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

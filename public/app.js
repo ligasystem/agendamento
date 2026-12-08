@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1727,3 +1727,76 @@ const loadHooks = run(async () => {
 });
 
 if (state.key) boot().catch(() => { sessionStorage.removeItem('ligasystemKey'); });
+
+// ------------------------------------------------------------------ fluxo de caixa
+const fxValor = (v) => `<span class="${v < 0 ? 'fx-neg' : ''}">${brl(v)}</span>`;
+const loadCashFlow = run(async () => {
+  const qs = new URLSearchParams();
+  if ($('#fxDe').value) qs.set('de', $('#fxDe').value);
+  if ($('#fxAte').value) qs.set('ate', $('#fxAte').value);
+  const saldo = $('#fxSaldo').value.trim();
+  if (saldo) qs.set('saldo_inicial', String(reaisCampo(saldo)));
+  const r = await api('GET', `/cash-flow?${qs}`);
+  $('#fxDe').value = r.periodo.de; $('#fxAte').value = r.periodo.ate;
+  const s = r.resumo, at = s.atrasado;
+  $('#fxResumo').innerHTML = `<div><b>${brl(s.realizado.entradas)}</b>entradas realizadas</div><div><b>${brl(s.realizado.saidas)}</b>saídas realizadas</div>
+    <div><b>${brl(s.previsto.entradas)}</b>entradas previstas</div><div><b>${brl(s.previsto.saidas)}</b>saídas previstas</div>
+    <div class="${s.saldo_final_previsto < 0 ? 'err' : ''}"><b>${brl(s.saldo_final_previsto)}</b>saldo previsto em ${diaBR(r.periodo.ate)}</div>
+    <div class="${s.menor_saldo.valor < 0 ? 'err' : ''}"><b>${brl(s.menor_saldo.valor)}</b>menor saldo (${diaBR(s.menor_saldo.data)})</div>
+    <div class="${at.a_pagar ? 'err' : ''}"><b>${brl(at.a_pagar)}</b>contas vencidas (${at.contas_vencidas})</div>
+    <div class="${at.a_receber_convenio ? 'err' : ''}"><b>${brl(at.a_receber_convenio)}</b>convênio atrasado (${at.atendimentos_convenio})</div>
+    <div><b>${brl(at.a_receber_particular)}</b>particular a cobrar (${at.atendimentos_particular})</div>`;
+  fxGrafico(r);
+  const origem = (rows) => table([['Origem', (o) => esc(o.origem)], ['Realizado', (o) => brl(o.realizado)], ['Previsto', (o) => brl(o.previsto)]], rows);
+  $('#fxEntradas').innerHTML = origem(r.entradas_por_origem);
+  $('#fxSaidas').innerHTML = origem(r.saidas_por_categoria);
+  const mov = r.dias.filter((d) => d.entradas_realizadas || d.saidas_realizadas || d.entradas_previstas || d.saidas_previstas);
+  $('#fxDias').innerHTML = table([
+    ['Dia', (d) => `${diaBR(d.data)}${d.data === r.periodo.hoje ? ' <span class="muted">(hoje)</span>' : ''}`],
+    ['Entradas', (d) => `${d.entradas_realizadas ? brl(d.entradas_realizadas) : ''}${d.entradas_previstas ? `<div class="sub">${brl(d.entradas_previstas)} previsto</div>` : ''}` || '—'],
+    ['Saídas', (d) => `${d.saidas_realizadas ? brl(d.saidas_realizadas) : ''}${d.saidas_previstas ? `<div class="sub">${brl(d.saidas_previstas)} previsto</div>` : ''}` || '—'],
+    ['Saldo do dia', (d) => fxValor(Math.round((d.entradas_realizadas + d.entradas_previstas - d.saidas_realizadas - d.saidas_previstas) * 100) / 100)],
+    ['Saldo acumulado', (d) => `<b>${fxValor(d.saldo_acumulado)}</b>`],
+  ], mov);
+  $('#fxPrazos').innerHTML = table([['Convênio', (p) => esc(p.convenio)], ['Prazo médio', (p) => `${p.prazo_dias} dia(s)`], ['Base', (p) => `<span class="muted">${esc(p.base)}</span>`]], r.prazos_convenio);
+});
+// saldo acumulado: uma linha, cheia no realizado e tracejada no previsto, com a linha do zero e dica ao passar o mouse
+function fxGrafico(r) {
+  const el = $('#fxGrafico'), dias = r.dias;
+  if (!dias.length) { el.innerHTML = ''; return; }
+  const W = Math.max(480, el.clientWidth - 26), H = 220, ml = 96, mr = 12, mt = 12, mb = 26;
+  const vals = dias.map((d) => d.saldo_acumulado).concat([0, r.saldo_inicial]);
+  let lo = Math.min(...vals), hi = Math.max(...vals); if (hi === lo) hi = lo + 1;
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const x = (i) => ml + (dias.length === 1 ? 0 : (i * (W - ml - mr)) / (dias.length - 1));
+  const y = (v) => mt + ((hi - v) * (H - mt - mb)) / (hi - lo);
+  const iHoje = dias.findIndex((d) => d.data >= r.periodo.hoje);
+  const pts = dias.map((d, i) => `${x(i).toFixed(1)},${y(d.saldo_acumulado).toFixed(1)}`);
+  const corte = iHoje < 0 ? dias.length : Math.max(iHoje, 1);
+  const real = pts.slice(0, corte).join(' '), prev = pts.slice(Math.max(corte - 1, 0)).join(' ');
+  const ticks = [lo + pad, (lo + hi) / 2, hi - pad].map((v) => `<text x="${ml - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="var(--muted)">${brl(v)}</text>`).join('');
+  const passo = Math.max(1, Math.ceil(dias.length / 8));
+  const xl = dias.map((d, i) => i % passo ? '' : `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="12" fill="var(--muted)">${diaBR(d.data).slice(0, 5)}</text>`).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Saldo acumulado dia a dia">
+    <line x1="${ml}" x2="${W - mr}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-width="1"/>
+    ${iHoje > 0 ? `<line x1="${x(iHoje)}" x2="${x(iHoje)}" y1="${mt}" y2="${H - mb}" stroke="var(--line)" stroke-width="1"/><text x="${x(iHoje) + 4}" y="${mt + 10}" font-size="12" fill="var(--muted)">hoje</text>` : ''}
+    ${ticks}${xl}
+    ${corte > 1 ? `<polyline points="${real}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` : ''}
+    ${corte < dias.length || corte === 1 ? `<polyline points="${prev}" fill="none" stroke="var(--brand)" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>` : ''}
+    <line id="fxCruz" y1="${mt}" y2="${H - mb}" stroke="var(--ink)" stroke-width="1" visibility="hidden" vector-effect="non-scaling-stroke"/>
+    <rect x="${ml}" y="0" width="${W - ml - mr}" height="${H}" fill="transparent" id="fxHit"/></svg>
+    <div class="muted small">Linha cheia: realizado · tracejada: previsto</div><div class="fx-tip" hidden></div>`;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.fx-tip'), cruz = el.querySelector('#fxCruz');
+  svg.querySelector('#fxHit').onmousemove = (ev) => {
+    const b = svg.getBoundingClientRect(), vx = ev.clientX - b.left;
+    const i = Math.max(0, Math.min(dias.length - 1, Math.round(((vx - ml) / (W - ml - mr)) * (dias.length - 1))));
+    const d = dias[i];
+    cruz.setAttribute('x1', x(i)); cruz.setAttribute('x2', x(i)); cruz.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.innerHTML = `<b>${diaBR(d.data)}</b> · saldo ${brl(d.saldo_acumulado)}<br>entradas ${brl(d.entradas_realizadas + d.entradas_previstas)} · saídas ${brl(d.saidas_realizadas + d.saidas_previstas)}${d.data >= r.periodo.hoje ? ' (previsto)' : ''}`;
+    const px = x(i) + 12;
+    tip.style.left = `${Math.min(px, b.width - tip.offsetWidth)}px`; tip.style.top = '8px';
+  };
+  svg.querySelector('#fxHit').onmouseleave = () => { tip.hidden = true; cruz.setAttribute('visibility', 'hidden'); };
+}
+$('#fxRefresh').onclick = () => loadCashFlow();
