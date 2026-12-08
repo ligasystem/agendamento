@@ -12,7 +12,7 @@ tags: [infra, render, hospedagem]
 # Render — `ligasystem-api` (plano gratuito)
 
 Hospeda **só a API e a Web UI** do [[LigaSystem]]. O worker (webhooks e lembretes) roda no [[Supabase - LigaSystem]] via `pg_cron` + `pg_net` ([[ADR-006 Infraestrutura 100% gratuita]]).
-O código vem de [[GitHub - ligasystem-agendamento]], com deploy automático a cada push na `main`.
+O código vem de [[GitHub - ligazap-agendamento]], com deploy automático a cada push na `main`.
 
 ## Configuração (`render.yaml`)
 | Variável | Valor | Onde |

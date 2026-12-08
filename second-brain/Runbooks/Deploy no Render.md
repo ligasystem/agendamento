@@ -13,7 +13,7 @@ Coloca o [[LigaSystem]] online em [[Render - ligasystem-api]], usando o banco [[
 
 ## Criar o serviço (uma vez)
 1. Acesse https://dashboard.render.com e entre com a conta do GitHub. Não é preciso cartão para o plano gratuito.
-2. **New → Blueprint**, autorize o repositório `ligasystem/agendamento` e selecione-o.
+2. **New → Blueprint**, autorize o repositório `ligazap/agendamento` e selecione-o.
 3. O Render mostra o serviço `ligasystem-api` (plano **Free**) e pede um valor secreto:
    - `DATABASE_URL`: cole o que vem depois do `=` na linha do `.env`
 4. **Apply**. O primeiro build leva ~2–4 min.

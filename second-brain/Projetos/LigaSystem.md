@@ -3,7 +3,7 @@ tipo: projeto
 status: ativo
 descricao: Sistema de Agendamento Hospitalar Oncológico multi-tenant com API para agente de IA no WhatsApp
 # ---- MAPEAMENTO DE ALVOS (fonte da verdade, lido por scripts/verify-targets.sh) ----
-github_repo: ligasystem/agendamento
+github_repo: ligazap/agendamento
 github_branch_padrao: main
 github_visibilidade: public
 supabase_project_name: LigaSystem
@@ -29,7 +29,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 ## 🎯 Onde este projeto vive
 | Plataforma | Alvo | Nota |
 |---|---|---|
-| GitHub | `ligasystem/agendamento` | [[GitHub - ligasystem-agendamento]] |
+| GitHub | `ligazap/agendamento` | [[GitHub - ligazap-agendamento]] |
 | Supabase | **LigaSystem** · ref `kurxfcibitxlwierplta` · sa-east-1 · banco + worker (pg_cron) | [[Supabase - LigaSystem]] |
 | Render | serviço `ligasystem-api` (API, plano Free) · virginia | [[Render - ligasystem-api]] |
 | Local (dev) | Postgres 16, banco `ligasystem` | `npm run db:reset` |
@@ -66,5 +66,5 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Criar a variável `API_URL` no GitHub (Settings → Secrets and variables → Actions → Variables) e rodar o workflow "Manter API acordada"
 - [ ] Avaliar se o repositório deve ficar **privado** (sistema de saúde). Atenção: o ping gratuito depende do repositório público ([[ADR-006 Infraestrutura 100% gratuita]])
 - [x] Renomear o projeto no painel do Supabase de `Agendamento` para `LigaSystem` (Settings → General → Project name)
-- [ ] (Opcional) Renomear o repositório GitHub `ligasystem/agendamento` e atualizar `github_repo` acima e o `git remote`
+- [x] Repositório transferido para `ligazap/agendamento` (dez/2026); `github_repo` acima atualizado. Clones antigos: `git remote set-url origin https://github.com/ligazap/agendamento`
 - [x] Migration 006: índices para as FKs compostas (advisor de performance do Supabase)
