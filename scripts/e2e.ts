@@ -323,6 +323,43 @@ async function main() {
         && rtF.body.sessoes.map((x: any) => localD(x.start_at)).join() === [addD(alvo.data, -1), addD(alvo.data, 1)].join()
         && rtF.body.dias_deslocados?.some((x: any) => x.data === alvo.data && x.motivo === `Feriado: ${alvo.nome}`), rtF.body);
 
+  section('11e. SUS APAC (oncologia): solicitação, autorização, produção por competência e exportação');
+  const pac902 = { cpf: newPatient(902).cpf };
+  const apacBase = { paciente: pac902, modalidade: 'radioterapia', procedimento_sigtap: '03.04.01.999-9', procedimento_nome: 'Radioterapia (teste e2e)',
+    cid: 'c509', data_diagnostico: '2026-10-01', estadiamento: 'T2N1M0', finalidade: 'adjuvante',
+    profissional_id: '30000000-0000-4000-8000-000000000009', plano_radioterapia_id: rtF.body.id };
+  check('sem CNS do paciente → 422', (await call('recepcao', 'POST', '/api/v1/apac', apacBase)).body?.erro?.codigo === 'CNS_OBRIGATORIO');
+  check('CNS inválido → 400', (await call('recepcao', 'POST', '/api/v1/apac', { ...apacBase, cns_paciente: '123456789012345' })).status === 400);
+  check('procedimento fora do grupo 03.04 → 400', (await call('recepcao', 'POST', '/api/v1/apac', { ...apacBase, cns_paciente: '198765432100003', procedimento_sigtap: '0201010011' })).status === 400);
+  check('bot não solicita APAC', (await call('bot', 'POST', '/api/v1/apac', { ...apacBase, cns_paciente: '198765432100003' })).status === 403);
+  const ap1 = await call('recepcao', 'POST', '/api/v1/apac', { ...apacBase, cns_paciente: '198 7654 3210 0003' });
+  check('APAC solicitada; CID normalizado e CNS gravado no cadastro', ap1.status === 201 && ap1.body.situacao === 'solicitada'
+        && ap1.body.cid === 'C50.9' && ap1.body.paciente.cns === '198765432100003', ap1.body);
+  check('mesma APAC vigente de novo → 409', (await call('recepcao', 'POST', '/api/v1/apac', apacBase)).body?.erro?.codigo === 'APAC_DUPLICADA');
+  const compIni = localD(rtF.body.sessoes[0].start_at).slice(0, 7);
+  check('farmácia não autoriza', (await call('farmacia', 'PATCH', `/api/v1/apac/${ap1.body.id}/authorize`, { numero: '3526100012345', competencia_inicial: compIni })).status === 403);
+  check('número com 12 dígitos → 400', (await call('faturamento', 'PATCH', `/api/v1/apac/${ap1.body.id}/authorize`, { numero: '352610001234', competencia_inicial: compIni })).status === 400);
+  const aut = await call('faturamento', 'PATCH', `/api/v1/apac/${ap1.body.id}/authorize`, { numero: '3526100012345', competencia_inicial: compIni });
+  check('autorizada por 3 competências (1ª inicial, demais continuidade)', aut.body?.situacao === 'autorizada' && aut.body.validade.de === `${compIni}-01`
+        && aut.body.competencias.length === 3 && aut.body.competencias.map((c: any) => c.tipo).join() === 'inicial,continuidade,continuidade', aut.body);
+  const ap2 = await call('faturamento', 'POST', '/api/v1/apac', { ...apacBase, modalidade: 'quimioterapia', plano_radioterapia_id: undefined,
+                                                                  procedimento_sigtap: '0304020000', procedimento_nome: 'Quimioterapia (teste e2e)' });
+  check('mesmo número em outra APAC → 409', (await call('faturamento', 'PATCH', `/api/v1/apac/${ap2.body?.id}/authorize`, { numero: '3526100012345', competencia_inicial: compIni })).body?.erro?.codigo === 'NUMERO_DUPLICADO');
+  check('gestor nega a segunda', (await call('faturamento', 'PATCH', `/api/v1/apac/${ap2.body?.id}/deny`, { motivo: 'Laudo incompleto' })).body?.situacao === 'negada');
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${rtF.body.sessoes[0].id}/status`, { status: 'realizado' });
+  const ver = await call('farmacia', 'GET', `/api/v1/apac/${ap1.body.id}`);
+  check('produção: sessão realizada conta na competência inicial', ver.body?.sessoes_realizadas === 1 && ver.body.competencias[0].sessoes === 1, ver.body);
+  check('recepção não exporta a competência', (await call('recepcao', 'GET', `/api/v1/apac/export?competencia=${compIni}`)).status === 403);
+  const exp = await fetch(`${BASE}/api/v1/apac/export?competencia=${compIni}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+  const expTxt = await exp.text();
+  check('CSV da competência: número, APAC inicial, SIGTAP e CNS em formato de texto, quantidade 1',
+        exp.status === 200 && /;3526100012345;1-inicial;/.test(expTxt) && /;03\.04\.01\.999-9;/.test(expTxt) && /;198 7654 3210 0003;/.test(expTxt)
+        && /;Radioterapia \(teste e2e\);1;adjuvante;/.test(expTxt) && !/Quimioterapia \(teste e2e\)/.test(expTxt), expTxt);
+  check('encerrar ao fim do tratamento', (await call('faturamento', 'PATCH', `/api/v1/apac/${ap1.body.id}/close`, { motivo: 'termino_tratamento' })).body?.situacao === 'encerrada');
+  check('encerrar de novo → 409', (await call('faturamento', 'PATCH', `/api/v1/apac/${ap1.body.id}/close`, { motivo: 'alta' })).status === 409);
+  const abertas = await call('recepcao', 'GET', '/api/v1/apac');
+  check('lista de abertas não traz encerrada nem negada', abertas.status === 200 && !abertas.body.apacs.some((a: any) => [ap1.body.id, ap2.body?.id].includes(a.id)));
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

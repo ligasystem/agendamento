@@ -101,3 +101,4 @@ label.inline { display: inline-flex; align-items: center; gap: .35rem; margin: 0
 label.inline > input { margin-top: 0; width: auto; }
 #kpiBody .grid2 { grid-template-columns: 1fr 1fr; }
 @media (max-width: 960px) { #kpiBody .grid2 { grid-template-columns: 1fr; } }
+.toolbar .sep { flex: 1; }

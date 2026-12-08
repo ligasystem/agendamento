@@ -26,6 +26,10 @@ import {
   listarFeriados, removerBloqueios, removerSchema,
 } from '../services/bloqueios.js';
 import {
+  autorizarApac, autorizarSchema, encerrarApac, encerrarSchema, exportarCompetencia, exportarSchema, listaApacSchema, listarApacs,
+  negarApac, negarSchema, obterApac, solicitarApac, solicitarSchema,
+} from '../services/apac.js';
+import {
   createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
 } from '../services/patientAdmin.js';
 import {
@@ -407,6 +411,47 @@ api.get('/holidays', allow(...STAFF), h(async (req, res) => {
 api.post('/holidays/apply', allow('recepcao'), h(async (req, res) => {
   const b = aplicarFeriadosSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => aplicarFeriados(db, req.ctx, b)));
+}));
+
+// SUS APAC (oncologia): a recepção solicita; o faturamento registra a decisão do gestor, encerra e exporta a competência
+api.get('/apac', allow(...STAFF), h(async (req, res) => {
+  const q = listaApacSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarApacs(db, req.ctx, q)));
+}));
+
+api.get('/apac/export', allow('faturamento'), h(async (req, res) => {
+  const q = exportarSchema.parse(req.query);
+  const out = await tx(req, (db) => exportarCompetencia(db, req.ctx, q));
+  res.set('content-type', 'text/csv; charset=utf-8').set('content-disposition', `attachment; filename="${out.nome}"`)
+     .set('cache-control', 'no-store').set('x-total-linhas', String(out.linhas)).send(out.csv);
+}));
+
+api.get('/apac/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterApac(db, req.ctx, id)));
+}));
+
+api.post('/apac', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const b = solicitarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => solicitarApac(db, req.ctx, b)));
+}));
+
+api.patch('/apac/:id/authorize', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = autorizarSchema.parse(req.body);
+  res.json(await tx(req, (db) => autorizarApac(db, req.ctx, id, b)));
+}));
+
+api.patch('/apac/:id/deny', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = negarSchema.parse(req.body);
+  res.json(await tx(req, (db) => negarApac(db, req.ctx, id, b)));
+}));
+
+api.patch('/apac/:id/close', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => encerrarApac(db, req.ctx, id, b)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

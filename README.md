@@ -70,9 +70,10 @@ db/migrations/001_schema.sql      tabelas, enums, FKs compostas por tenant, EXCL
 db/migrations/002_security.sql    RLS em todas as tabelas, grants, auth de API key, protocolo sequencial
 db/migrations/003_scheduling_functions.sql  slot_conflicts() e free_bed()
 db/migrations/011_radioterapia.sql   planos de radioterapia (frações ligadas aos agendamentos)
+db/migrations/012_apac.sql        SUS APAC de oncologia e CNS de pacientes e profissionais
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
-src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios
+src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac
 src/routes/api.ts                 /api/v1 (bot + backoffice)
 src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
 public/                           Web UI (index.html, app.js, style.css)
@@ -112,6 +113,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   Valem para a busca de horários, o WhatsApp (bot e LigaZap), o encaixe e a radioterapia. Agendamentos já marcados no
   período não são cancelados: a tela lista quem precisa ser remarcado. Remover não apaga: o bloqueio deixa de valer
   e o histórico fica na auditoria.
+- **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
+  competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
+  avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
+  (o arquivo oficial do DATASUS não é gerado aqui). Exige o CNS do paciente. Ver ADR-011.
 - **Leitos:** mapa do dia por unidade (livre, reservado, ocupado), com filtro por tipo (enfermaria, apartamento, UTI). A recepção interna (reservado → ocupado) e dá alta ou
   libera a reserva com motivo; tudo auditado.
 - **Indicadores:** por período, ocupação da grade por agenda (na infusão, por poltrona), ocupação de leitos, absenteísmo,

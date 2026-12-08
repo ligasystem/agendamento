@@ -220,7 +220,7 @@ const SQL: Record<(typeof RELATORIOS)[number], string> = {
 };
 
 /** Célula CSV (separador ";", padrão do Excel em pt-BR). Neutraliza fórmulas (=, +, -, @) contra CSV injection. */
-function celula(v: unknown): string {
+export function celula(v: unknown): string {
   if (v === null || v === undefined) return '';
   let s = v instanceof Date ? v.toISOString() : typeof v === 'number' ? String(v).replace('.', ',') : String(v);
   if (typeof v === 'string' && /^\d+\.\d+$/.test(s)) s = s.replace('.', ',');   // numeric do pg chega como texto

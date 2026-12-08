@@ -300,3 +300,8 @@ INSERT INTO webhook_subscriptions (tenant_id, url, secret, events) VALUES
 
 -- Quebras de linha reais nos textos de WhatsApp
 UPDATE preparos SET whatsapp_text = replace(whatsapp_text, '\n', E'\n');
+
+-- ---------------------------------------------------------------- CNS (Cartão Nacional de Saúde) para a APAC/SUS
+UPDATE patients SET cns = '168725384710003' WHERE id = '90000000-0000-4000-8000-000000000001';   -- Maria
+UPDATE professionals SET cns = '200000000170006' WHERE id = '30000000-0000-4000-8000-000000000009';   -- Dra. Júlia (radio-oncologista)
+UPDATE professionals SET cns = '700000000000005' WHERE id = '30000000-0000-4000-8000-000000000001';   -- Dra. Ana (oncologia clínica)
