@@ -46,6 +46,8 @@ import {
   criarPlano as criarPlanoConvenio, listarConvenios, planoSchema as planoConvenioSchema, renomearPlano, salvarCobertura,
 } from '../services/convenios.js';
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
+import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
+  listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -353,8 +355,10 @@ api.get('/audit', allow('recepcao', 'faturamento', 'farmacia'), h(async (req, re
   const q = z.object({ entidade_id: z.string().optional(), limite: z.coerce.number().int().max(500).default(100) }).parse(req.query);
   res.json(await tx(req, async (db) => ({ eventos: (await db.query(
     `SELECT id, created_at, entity AS entidade, entity_id AS entidade_id, action AS acao, old_status AS status_anterior,
-            new_status AS status_novo, reason AS motivo, origin AS origem, actor_name AS ator, request_id, diff
-       FROM audit_logs WHERE ($1::text IS NULL OR entity_id = $1) ORDER BY id DESC LIMIT $2`, [q.entidade_id ?? null, q.limite])).rows })));
+            new_status AS status_novo, reason AS motivo, origin AS origem,
+            -- segurança do paciente: notificação não punitiva, o autor só aparece para o admin
+            CASE WHEN entity = 'safety_event' AND $3 <> 'admin' THEN NULL ELSE actor_name END AS ator, request_id, diff
+       FROM audit_logs WHERE ($1::text IS NULL OR entity_id = $1) ORDER BY id DESC LIMIT $2`, [q.entidade_id ?? null, q.limite, req.ctx.role])).rows })));
 }));
 
 // Gestão (menu Liga System): indicadores, leitos, centro cirúrgico e relatórios
@@ -729,6 +733,44 @@ api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = coberturaSchema.parse(req.body);
   res.json(await tx(req, (db) => salvarCobertura(db, req.ctx, id, b)));
+}));
+
+// Segurança do paciente: a equipe notifica; o núcleo de segurança (admin) analisa, planeja ações, notifica a ANVISA e conclui
+api.get('/safety-events', allow(...STAFF), h(async (req, res) => {
+  const q = listaEventosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarEventos(db, req.ctx, q)));
+}));
+api.post('/safety-events', allow(...STAFF), h(async (req, res) => {
+  const b = notificarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => notificarEvento(db, req.ctx, b)));
+}));
+api.get('/safety-events/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterEvento(db, req.ctx, id)));
+}));
+api.post('/safety-events/:id/analysis', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = analiseSchema.parse(req.body);
+  res.json(await tx(req, (db) => analisarEvento(db, req.ctx, id, b)));
+}));
+api.post('/safety-events/:id/notivisa', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = notivisaSchema.parse(req.body);
+  res.json(await tx(req, (db) => registrarNotivisa(db, req.ctx, id, b)));
+}));
+api.post('/safety-events/:id/actions', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = acaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarAcao(db, req.ctx, id, b)));
+}));
+api.post('/safety-actions/:id/finish', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = acaoFimSchema.parse(req.body);
+  res.json(await tx(req, (db) => encerrarAcao(db, req.ctx, id, b)));
+}));
+api.post('/safety-events/:id/close', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => concluirEvento(db, req.ctx, id)));
+}));
+api.post('/safety-events/:id/discard', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = descartarSchema.parse(req.body);
+  res.json(await tx(req, (db) => descartarEvento(db, req.ctx, id, b)));
 }));
 
 // Auditoria de contas: conferência das contas de convênio realizadas antes do envio à operadora

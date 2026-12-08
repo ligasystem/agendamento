@@ -69,6 +69,7 @@
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
+        <button data-tab="seguranca">Segurança do paciente</button>
         <button data-tab="indicadores">Indicadores</button>
         <button data-tab="relatorios">Relatórios</button>
         <button data-tab="auditoria">Auditoria</button>
@@ -309,6 +310,22 @@
           </div>
           <div id="cvTabela"></div>
         </div>
+      </section>
+
+      <!-- SEGURANÇA DO PACIENTE -->
+      <section id="tab-seguranca" class="tab" hidden>
+        <div class="toolbar">
+          <select id="spSituacao"><option value="abertos">Abertos</option><option value="concluidos">Concluídos</option>
+            <option value="descartados">Descartados</option><option value="todos">Todos</option></select>
+          <select id="spCategoria"><option value="">Todas as categorias</option></select>
+          <button id="spRefresh">Atualizar</button>
+          <button id="spNovo" class="primary">Notificar evento</button>
+        </div>
+        <p class="muted small">Notificação não punitiva: quem notificou só aparece para o núcleo de segurança (admin). Na dúvida, notifique — inclusive o que quase aconteceu.</p>
+        <div id="spResumo" class="ld-resumo"></div>
+        <div id="spCat" class="small muted"></div>
+        <div id="spList"></div>
+        <div id="spDet" class="sp-det" hidden></div>
       </section>
 
       <!-- AUDITORIA DE CONTAS -->

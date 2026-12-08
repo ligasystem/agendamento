@@ -151,6 +151,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   (autorização, guia, validade, carteirinha, profissional, validação farmacêutica, laudo, cobertura e valor), aprovação
   (com ressalva se houver erro) ou pendência, correção de guia/senha na tela (senha tardia fatura a conta), conta alterada
   volta a revisar e taxa de glosa das aprovadas × não auditadas. Ver ADR-021.
+- **Segurança do paciente:** qualquer pessoa da equipe notifica incidentes e eventos adversos (quase erro, sem dano, com
+  dano e gravidade), sem ver quem notificou. O admin (núcleo de segurança) analisa a causa e os fatores, monta o plano de
+  ação, registra o protocolo do Notivisa (prazo de 72 h no óbito e 15º dia útil do mês seguinte nos demais) e conclui. Ver ADR-022.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
