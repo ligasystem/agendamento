@@ -70,6 +70,7 @@ import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
 import * as pep from '../services/prontuario.js';
 import * as sos from '../services/sos.js';
+import * as cst from '../services/custos.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -837,6 +838,31 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Custos por absorção: centros de custo, rateio das contas a pagar, relatório mensal e custo por procedimento
+api.get('/costs/centers', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => cst.listarCentros(db))); }));
+api.post('/costs/centers/default', allow('admin'), h(async (req, res) => { res.json(await tx(req, (db) => cst.carregarCentrosPadrao(db, req.ctx))); }));
+api.post('/costs/centers', allow('admin'), h(async (req, res) => {
+  const b = cst.centroSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => cst.incluirCentro(db, req.ctx, b)));
+}));
+api.post('/costs/centers/:id/deactivate', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => cst.desativarCentro(db, req.ctx, id)));
+}));
+api.get('/costs/payables', allow('faturamento'), h(async (req, res) => {
+  const q = cst.competenciaSchema.parse(req.query);
+  res.json(await tx(req, (db) => cst.contasParaRatear(db, req.ctx, q)));
+}));
+api.post('/costs/payables/:id/allocation', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = cst.rateioSchema.parse(req.body);
+  res.json(await tx(req, (db) => cst.ratear(db, req.ctx, id, b)));
+}));
+api.get('/costs/report', allow('faturamento'), h(async (req, res) => {
+  const q = cst.competenciaSchema.parse(req.query);
+  res.json(await tx(req, (db) => cst.relatorio(db, req.ctx, q)));
 }));
 
 // SOS / emergência interna: códigos, time de resposta rápida, cronologia da parada e carrinho de emergência

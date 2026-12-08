@@ -195,6 +195,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **SOS / emergência interna:** códigos azul, amarelo (com os critérios que dispararam) e não clínicos; chegada e líder do time,
   cronologia que aceita lançamento posterior com o horário real, metas da AHA no código azul (choque em até 2 min, adrenalina em até
   5 min), ritmo inicial e debriefing obrigatórios; checagem diária do carrinho de emergência. Ver ADR-035.
+- **Custos por absorção:** centros de custo produtivos, de apoio e administrativos (catálogo padrão para o administrador revisar),
+  rateio percentual de cada conta a pagar, materiais baixados ao custo médio das compras recebidas e atribuídos pela sala do
+  atendimento, absorção direta do apoio pelos atendimentos realizados; custo e resultado por centro e custo estimado por procedimento
+  com margem sobre o preço particular, e pendências (contas sem rateio, itens sem preço). Ver ADR-036.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

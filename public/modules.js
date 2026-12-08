@@ -111,7 +111,7 @@ export const MODULOS = [
     descricao: 'Controle econômico: contabilidade, custos, orçamento e patrimônio.',
     subs: [
       { nome: 'Contabilidade', desc: 'Lançamentos, plano de contas e balancetes.', status: 'em_breve' },
-      { nome: 'Custos (Absorção / Centro de Custos)', desc: 'Custo por procedimento e por setor.', status: 'em_breve' },
+      { nome: 'Custos (Absorção / Centro de Custos)', desc: 'Centros de custo, rateio das contas, materiais ao custo médio, absorção dos centros de apoio, resultado por setor e custo por procedimento.', status: 'integrado', ir: { tab: 'custos' } },
       { nome: 'Orçamento', desc: 'Planejado x realizado por centro de custo.', status: 'em_breve' },
       { nome: 'Patrimônio', desc: 'Bens, depreciação e inventário.', status: 'em_breve' },
       { nome: 'Projetos de Investimento', desc: 'Análise e acompanhamento de investimentos.', status: 'em_breve' },
