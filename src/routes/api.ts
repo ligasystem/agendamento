@@ -22,6 +22,10 @@ import {
   criarCurso, cursoSchema, listaCursosSchema, listarCursos, obterCurso, reporFracoes, suspenderCurso, suspenderSchema,
 } from '../services/radioterapia.js';
 import {
+  aplicarFeriados, aplicarFeriadosSchema, bloqueioSchema, criarBloqueio, feriadosSchema, listaBloqueiosSchema, listarBloqueios,
+  listarFeriados, removerBloqueios, removerSchema,
+} from '../services/bloqueios.js';
+import {
   createPatient, getPatient, patientCreateSchema, patientUpdateSchema, searchPatients, updatePatient,
 } from '../services/patientAdmin.js';
 import {
@@ -377,6 +381,32 @@ api.patch('/radiotherapy/courses/:id/suspend', allow('recepcao'), h(async (req, 
   const id = uuidParam(req);
   const b = suspenderSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderCurso(db, req.ctx, id, b)));
+}));
+
+// Feriados e bloqueios de agenda (valem para a busca de horários, o bot, o LigaZap, o encaixe e a radioterapia)
+api.get('/blocks', allow(...STAFF), h(async (req, res) => {
+  const q = listaBloqueiosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarBloqueios(db, req.ctx, q)));
+}));
+
+api.post('/blocks', allow('recepcao'), h(async (req, res) => {
+  const b = bloqueioSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarBloqueio(db, req.ctx, b)));
+}));
+
+api.post('/blocks/remove', allow('recepcao'), h(async (req, res) => {
+  const b = removerSchema.parse(req.body);
+  res.json(await tx(req, (db) => removerBloqueios(db, req.ctx, b)));
+}));
+
+api.get('/holidays', allow(...STAFF), h(async (req, res) => {
+  const q = feriadosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarFeriados(db, req.ctx, q)));
+}));
+
+api.post('/holidays/apply', allow('recepcao'), h(async (req, res) => {
+  const b = aplicarFeriadosSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => aplicarFeriados(db, req.ctx, b)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

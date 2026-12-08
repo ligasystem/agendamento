@@ -23,5 +23,6 @@ frações, região alvo, CID) e o paciente vem todo dia útil, em geral no mesmo
   sem uma mensagem por sessão; para retomar, cria-se um novo plano.
 
 ## Consequências
-- Feriados dependem de `schedule_blocks` no acelerador (ainda sem tela; falta um calendário de feriados).
+- Feriados dependem de `schedule_blocks`. Desde a aba Bloqueios (dez/2026) eles têm tela: "Feriados nacionais" bloqueia
+  todas as salas no dia, e o cronograma mostra o motivo do deslocamento (ex.: "Feriado: Natal").
 - O faturamento continua por sessão (um registro financeiro por fração); APAC de radioterapia fica para o módulo SUS.

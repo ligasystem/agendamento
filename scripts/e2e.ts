@@ -284,6 +284,45 @@ async function main() {
   const lst = await call('faturamento', 'GET', '/api/v1/radiotherapy/courses?situacao=todos');
   check('lista de planos traz o plano suspenso', lst.body?.planos?.some((x: any) => x.id === rt.body.id && x.situacao === 'suspenso'));
 
+  section('11d. Feriados e bloqueios de agenda');
+  const TC_ROOM = '40000000-0000-4000-8000-000000000011', D3 = weekday(12);
+  const slotsTC = async () => (await avail('recepcao', { tipo: 'exame', procedimento_codigo: '41001095-TC', data_inicio: D3, data_fim: D3, limite: 50 })).body?.resultados?.[0]?.slots?.length ?? -1;
+  const antes = await slotsTC();
+  check('farmácia não cria bloqueio', (await call('farmacia', 'POST', '/api/v1/blocks', { escopo: 'hospital', data_inicio: D3, data_fim: D3, motivo: 'Teste' })).status === 403);
+  check('bloqueio de sala sem a sala → 400', (await call('recepcao', 'POST', '/api/v1/blocks', { escopo: 'sala', data_inicio: D3, data_fim: D3, motivo: 'Manutenção' })).status === 400);
+  const bq = await call('recepcao', 'POST', '/api/v1/blocks', { escopo: 'sala', recurso_id: TC_ROOM, data_inicio: D3, data_fim: D3, motivo: 'Manutenção do tomógrafo' });
+  check('bloqueio da sala de tomografia some com os horários do dia', bq.status === 201 && bq.body.criados === 1 && antes > 0 && (await slotsTC()) === 0, { antes, bq: bq.body });
+  check('mesmo bloqueio de novo não duplica', (await call('recepcao', 'POST', '/api/v1/blocks', { escopo: 'sala', recurso_id: TC_ROOM, data_inicio: D3, data_fim: D3, motivo: 'Manutenção do tomógrafo' })).body?.criados === 0);
+  const lb = await call('farmacia', 'GET', `/api/v1/blocks?de=${D3}&ate=${D3}`);
+  const g = lb.body?.bloqueios?.find((x: any) => x.motivo === 'Manutenção do tomógrafo');
+  check('lista de bloqueios traz a sala e os recursos para escolher', lb.status === 200 && g?.salas?.[0] === 'Sala Tomografia'
+        && lb.body.recursos.salas.length > 0 && lb.body.recursos.equipamentos.length > 0);
+  const rm = await call('recepcao', 'POST', '/api/v1/blocks/remove', { ids: g?.ids ?? [], motivo: 'Manutenção adiada' });
+  check('remover o bloqueio devolve os horários', rm.body?.removidos === 1 && (await slotsTC()) === antes, rm.body);
+  check('remover de novo → 404', (await call('recepcao', 'POST', '/api/v1/blocks/remove', { ids: g?.ids ?? [], motivo: 'de novo' })).status === 404);
+
+  const anoQV = Number(today().slice(0, 4)) + 1;
+  const fer = await call('recepcao', 'GET', `/api/v1/holidays?ano=${anoQV}`);
+  check('feriados nacionais do ano (10 nacionais + 3 facultativos)', fer.body?.feriados?.length === 13
+        && fer.body.feriados.filter((f: any) => f.tipo === 'nacional').length === 10 && fer.body.feriados.every((f: any) => !f.ja_bloqueado), fer.body);
+  // um feriado nacional em dia útil cujo dia útil seguinte também é dia útil comum
+  const isoDowE = (d: string) => ((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7) + 1;
+  const datasFer = new Set(fer.body.feriados.map((f: any) => f.data));
+  const alvo = fer.body.feriados.find((f: any) => f.tipo === 'nacional' && isoDowE(f.data) <= 4 && isoDowE(f.data) >= 2
+                                       && !datasFer.has(addD(f.data, 1)) && !datasFer.has(addD(f.data, -1)));
+  const ap = await call('recepcao', 'POST', '/api/v1/holidays/apply', { ano: anoQV, datas: [alvo.data] });
+  const salasA = lb.body.recursos.salas.length;
+  check(`feriado (${alvo.nome}) bloqueia todas as salas`, ap.status === 201 && ap.body.bloqueios_criados === salasA, ap.body);
+  check('aplicar de novo não duplica', (await call('recepcao', 'POST', '/api/v1/holidays/apply', { ano: anoQV, datas: [alvo.data] })).body?.bloqueios_criados === 0);
+  check('feriado marcado como já bloqueado', (await call('recepcao', 'GET', `/api/v1/holidays?ano=${anoQV}`)).body?.feriados?.find((f: any) => f.data === alvo.data)?.ja_bloqueado === true);
+  check('data que não é feriado → 422', (await call('recepcao', 'POST', '/api/v1/holidays/apply', { ano: anoQV, datas: [`${anoQV}-03-03`] })).status === 422);
+  const lbF = await call('recepcao', 'GET', `/api/v1/blocks?de=${alvo.data}&ate=${alvo.data}`);
+  check('lista mostra o feriado como hospital inteiro', lbF.body?.bloqueios?.some((x: any) => x.motivo === `Feriado: ${alvo.nome}` && x.hospital_inteiro));
+  const rtF = await call('recepcao', 'POST', '/api/v1/radiotherapy/courses', { ...plano, paciente: newPatient(902), data_inicio: addD(alvo.data, -1), fracoes: 2, dose_total_gy: 4 });
+  check('radioterapia pula o feriado e diz o motivo', rtF.status === 201
+        && rtF.body.sessoes.map((x: any) => localD(x.start_at)).join() === [addD(alvo.data, -1), addD(alvo.data, 1)].join()
+        && rtF.body.dias_deslocados?.some((x: any) => x.data === alvo.data && x.motivo === `Feriado: ${alvo.nome}`), rtF.body);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
