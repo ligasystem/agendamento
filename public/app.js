@@ -127,8 +127,11 @@ async function boot() {
   $('#roleBadge').textContent = state.me.papel;
   document.querySelectorAll('[data-role]').forEach((el) => { el.hidden = state.me.papel !== el.dataset.role; });
   document.querySelectorAll('[data-front]').forEach((el) => { el.hidden = !isFront(); });
+  document.querySelectorAll('[data-apac-sol]').forEach((el) => { el.hidden = !['recepcao', 'faturamento', 'admin'].includes(state.me.papel); });
+  document.querySelectorAll('[data-apac-fat]').forEach((el) => { el.hidden = !isFat(); });
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   $('#ccDate').value = today(); $('#ltDate').value = today();
+  $('#apComp').value = today().slice(0, 7);
   $('#blDe').value = today(); $('#blAte').value = addDays(today(), 90);
   $('#kpiDe').value = addDays(today(), -30); $('#kpiAte').value = addDays(today(), 30);
   $('#repDe').value = addDays(today(), -30); $('#repAte').value = today();
@@ -157,7 +160,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -364,6 +367,7 @@ $('#encBtn').onclick = run(async () => {
 
 // ------------------------------------------------------------------ pacientes
 const isFront = () => ['recepcao', 'admin'].includes(state.me?.papel);
+const isFat = () => ['faturamento', 'admin'].includes(state.me?.papel);
 const fmtDate = (iso) => (iso ? iso.split('-').reverse().join('/') : '');
 const fmtCpf = (c) => (c ? c.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4') : '');
 const fmtPhone = (t) => (t ? t.replace(/^\+55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3') : '');
@@ -564,6 +568,92 @@ const loadCC = run(async () => {
   }));
 });
 $('#ccDate').onchange = loadCC; $('#ccRefresh').onclick = loadCC;
+
+// ------------------------------------------------------------------ SUS APAC (oncologia)
+const fmtCns = (c) => (c ? `${c.slice(0, 3)} ${c.slice(3, 7)} ${c.slice(7, 11)} ${c.slice(11)}` : '<span style="color:var(--warn)">sem CNS</span>');
+const fmtSigtap = (c) => `${c.slice(0, 2)}.${c.slice(2, 4)}.${c.slice(4, 6)}.${c.slice(6, 9)}-${c.slice(9)}`;
+const fmtComp = (c) => `${c.slice(5)}/${c.slice(0, 4)}`;
+const FINALIDADE = { curativa: 'Curativa', paliativa: 'Paliativa', adjuvante: 'Adjuvante', neoadjuvante: 'Neoadjuvante', controle_tumoral: 'Controle tumoral' };
+const SAIDA = [['termino_tratamento', 'Término do tratamento'], ['alta', 'Alta'], ['obito', 'Óbito'], ['transferencia', 'Transferência'],
+               ['abandono', 'Abandono'], ['mudanca_procedimento', 'Mudança de procedimento']];
+const loadApac = run(async () => {
+  const { apacs } = await api('GET', `/apac?situacao=${$('#apSituacao').value}`);
+  const fat = isFat();
+  $('#apList').innerHTML = table([
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario ?? '')} · CNS ${fmtCns(x.paciente.cns)}</div>`],
+    ['Procedimento', (x) => `${esc(x.procedimento.nome)}<div class="sub">${fmtSigtap(x.procedimento.sigtap)} · ${esc(x.modalidade)}</div>
+                            <div class="sub">CID ${esc(x.cid)} · ${esc(FINALIDADE[x.finalidade] ?? x.finalidade)}${x.estadiamento ? ' · ' + esc(x.estadiamento) : ''}</div>`],
+    ['APAC', (x) => x.numero ? `<b>${esc(x.numero)}</b><div class="sub">${x.validade.de.split('-').reverse().join('/')} a ${x.validade.ate.split('-').reverse().join('/')}</div>` : '<span class="muted">sem número</span>'],
+    ['Produção por competência', (x) => x.competencias.map((c) => `<div class="sub">${fmtComp(c.competencia)} (${c.tipo}): <b>${c.sessoes}</b> sessão(ões)</div>`).join('') || '—'],
+    ['Situação', (x) => `${badge(x.situacao)}${x.motivo ? `<div class="sub">${esc(x.motivo.replaceAll('_', ' '))}</div>` : ''}${x.alertas.map((a) => `<div class="sub" style="color:var(--warn)">⚠ ${esc(a)}</div>`).join('')}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-ap-ver="${x.id}">Sessões</button>${fat && x.situacao === 'solicitada'
+      ? `<button class="sm" data-ap-aut="${x.id}">Autorizar</button><button class="sm" data-ap-neg="${x.id}">Negar</button>` : ''}${
+      fat && x.situacao === 'autorizada' ? `<button class="sm" data-ap-enc="${x.id}">Encerrar</button>` : ''}</div>`],
+  ], apacs);
+  const acao = (sel, fn) => document.querySelectorAll(sel).forEach((b) => b.onclick = run(async () => { if (await fn(Object.values(b.dataset)[0])) loadApac(); }));
+  acao('[data-ap-ver]', async (id) => {
+    const x = await api('GET', `/apac/${id}`);
+    $('#modalBody').innerHTML = `<h2>APAC ${esc(x.numero ?? '(sem número)')}</h2><p>${esc(x.paciente.nome)} · ${esc(x.procedimento.nome)}</p>
+      ${table([['Protocolo', (s) => esc(s.protocolo)], ['Data', (s) => dataHoraBR(s.start_at)], ['Competência', (s) => fmtComp(s.competencia)]], x.sessoes)}`;
+    $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+  });
+  acao('[data-ap-aut]', async (id) => {
+    const r = await ask('Autorização do gestor', '<p class="muted">Registre o número emitido pela Secretaria de Saúde. A validade vai do 1º dia da competência inicial ao último dia da última.</p>', [
+      { name: 'numero', label: 'Número da APAC (13 dígitos)', required: true },
+      { name: 'competencia_inicial', label: 'Competência inicial', type: 'month', required: true, value: today().slice(0, 7) },
+      { name: 'meses', label: 'Validade', options: [['3', '3 competências'], ['2', '2 competências'], ['1', '1 competência']] }]);
+    if (!r) return false;
+    await api('PATCH', `/apac/${id}/authorize`, { numero: r.numero, competencia_inicial: r.competencia_inicial, meses: Number(r.meses) });
+    toast('APAC autorizada'); return true;
+  });
+  acao('[data-ap-neg]', async (id) => {
+    const r = await ask('Negativa do gestor', '', [{ name: 'motivo', label: 'Motivo informado pelo gestor', required: true }]);
+    if (!r?.motivo) return false;
+    await api('PATCH', `/apac/${id}/deny`, r); toast('Negativa registrada'); return true;
+  });
+  acao('[data-ap-enc]', async (id) => {
+    const r = await ask('Encerrar APAC', '', [{ name: 'motivo', label: 'Motivo de saída', options: SAIDA }, { name: 'observacao', label: 'Observação' }]);
+    if (!r) return false;
+    await api('PATCH', `/apac/${id}/close`, { motivo: r.motivo, observacao: r.observacao || undefined }); toast('APAC encerrada'); return true;
+  });
+});
+$('#apSituacao').onchange = loadApac; $('#apRefresh').onclick = loadApac;
+
+$('#apNova').onclick = run(async () => {
+  const medicos = state.catalog.profissionais.filter((p) => p.categoria === 'medico');
+  const r = await ask('Solicitar APAC (oncologia)', '<p class="muted">Use o código SIGTAP do grupo 03.04 (tratamento em oncologia) e o CID da neoplasia.</p>', [
+    { name: 'paciente', label: 'Paciente: CPF ou prontuário', required: true },
+    { name: 'cns_paciente', label: 'CNS do paciente (se ainda não estiver no cadastro)' },
+    { name: 'modalidade', label: 'Modalidade', options: [['quimioterapia', 'Quimioterapia'], ['radioterapia', 'Radioterapia']] },
+    { name: 'procedimento_sigtap', label: 'Procedimento SIGTAP (ex.: 03.04.02.xxx-x)', required: true },
+    { name: 'procedimento_nome', label: 'Nome do procedimento', required: true },
+    { name: 'cid', label: 'CID-10 (ex.: C50.9)', required: true },
+    { name: 'finalidade', label: 'Finalidade', options: Object.entries(FINALIDADE) },
+    { name: 'estadiamento', label: 'Estadiamento (ex.: T2N1M0, IIB)' },
+    { name: 'data_diagnostico', label: 'Data do diagnóstico', type: 'date' },
+    { name: 'profissional_id', label: 'Médico solicitante', options: [['', '—'], ...medicos.map((p) => [p.id, p.nome])] },
+  ]);
+  if (!r) return;
+  const doc = r.paciente.replace(/\D/g, '');
+  const x = await api('POST', '/apac', {
+    paciente: doc.length === 11 ? { cpf: doc } : { prontuario: r.paciente }, cns_paciente: r.cns_paciente || undefined,
+    modalidade: r.modalidade, procedimento_sigtap: r.procedimento_sigtap, procedimento_nome: r.procedimento_nome, cid: r.cid,
+    finalidade: r.finalidade, estadiamento: r.estadiamento || undefined, data_diagnostico: r.data_diagnostico || undefined,
+    profissional_id: r.profissional_id || undefined,
+  });
+  toast(`APAC solicitada para ${x.paciente.nome}`); $('#apSituacao').value = 'abertas'; loadApac();
+});
+
+$('#apExport').onclick = run(async () => {
+  const comp = $('#apComp').value;
+  if (!comp) return toast('Escolha a competência', true);
+  const r = await fetch(`/api/v1/apac/export?competencia=${comp}`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+  const url = URL.createObjectURL(await r.blob());
+  Object.assign(document.createElement('a'), { href: url, download: `ligasystem-apac-${comp}.csv` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  toast(`Competência ${fmtComp(comp)}: ${r.headers.get('x-total-linhas') ?? '?'} APAC(s)`);
+});
 
 // ------------------------------------------------------------------ feriados e bloqueios de agenda
 const dataHoraBR = (iso) => new Date(iso).toLocaleString('pt-BR', { timeZone: state.tz, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });

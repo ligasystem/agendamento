@@ -88,7 +88,7 @@ export const MODULOS = [
       { nome: 'Convênio e Particular', desc: 'Situação financeira de cada agendamento.', status: 'integrado', ir: { tab: 'financeiro' } },
       { nome: 'Gestão de Autorizações / Guias', desc: 'Agendamentos aguardando autorização do convênio.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'pendente_autorizacao' } },
       { nome: 'SUS AIH', desc: 'Autorização de internação hospitalar.', status: 'em_breve' },
-      { nome: 'SUS APAC', desc: 'Procedimentos de alta complexidade (inclui oncologia).', status: 'em_breve' },
+      { nome: 'SUS APAC', desc: 'APAC de quimioterapia e radioterapia: solicitação, autorização, produção por competência e CSV para o SIA.', status: 'integrado', ir: { tab: 'apac' } },
       { nome: 'SUS BPA', desc: 'Boletim de produção ambulatorial.', status: 'em_breve' },
       { nome: 'Glosas e Recursos', desc: 'Controle de glosas e prazos de recurso.', status: 'em_breve' },
     ],

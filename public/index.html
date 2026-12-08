@@ -53,6 +53,7 @@
         <button data-tab="novo">Novo agendamento</button>
         <button data-tab="estoque">Estoque</button>
         <button data-tab="financeiro">Financeiro</button>
+        <button data-tab="apac">SUS APAC</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
@@ -175,6 +176,23 @@
         </div>
         <div id="finList"></div>
       </section>
+      <!-- SUS APAC (oncologia) -->
+      <section id="tab-apac" class="tab" hidden>
+        <div class="toolbar">
+          <select id="apSituacao">
+            <option value="abertas">Abertas (solicitadas e autorizadas)</option><option value="solicitada">Aguardando o gestor</option>
+            <option value="autorizada">Autorizadas</option><option value="encerrada">Encerradas</option><option value="negada">Negadas</option><option value="todas">Todas</option>
+          </select>
+          <button id="apRefresh">Atualizar</button>
+          <button id="apNova" class="primary" data-apac-sol>Nova solicitação</button>
+          <span class="sep"></span>
+          <label class="inline" data-apac-fat>Competência <input type="month" id="apComp"></label>
+          <button id="apExport" data-apac-fat>Exportar CSV da competência</button>
+        </div>
+        <p class="muted small">Produção = sessões <b>realizadas</b> dentro da validade. O CSV alimenta o sistema oficial (SIA/APAC); o arquivo do DATASUS não é gerado aqui.</p>
+        <div id="apList"></div>
+      </section>
+
       <!-- CENTRO CIRÚRGICO: mapa do dia por sala, com equipe, RPA, OPME e leito pós-op -->
       <section id="tab-cirurgico" class="tab" hidden>
         <div class="toolbar">
