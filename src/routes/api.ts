@@ -64,6 +64,7 @@ import { atualizarDroga, calcular, calculoSchema, devolucaoPqSchema, devolverPre
   obterPrescricao, painelQtSchema, painelQuimio, prescricaoPendente, prescricaoSchema, prescrever, suspenderPrescricao, suspensaoSchema, validarPrescricao } from '../services/prescricaoQuimio.js';
 import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdministracao, interromperAdministracao, interrupcaoSchema,
   painelEnfSchema, painelEnfermagem, reacaoSchema, registrarReacao, registrarSinais, sinaisSchema } from '../services/enfermagem.js';
+import * as lab from '../services/laboratorio.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -831,6 +832,54 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Laboratório: catálogo de analitos, pedido, coleta, resultados, valor crítico comunicado e liberação por outra pessoa
+api.get('/lab', allow(...STAFF), h(async (req, res) => {
+  const q = lab.painelLabSchema.parse(req.query);
+  res.json(await tx(req, (db) => lab.painelLaboratorio(db, req.ctx, q)));
+}));
+api.get('/lab/analytes', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => lab.listarAnalitos(db))); }));
+api.post('/lab/analytes/default', allow('admin'), h(async (req, res) => { res.json(await tx(req, (db) => lab.carregarPadrao(db, req.ctx))); }));
+api.post('/lab/analytes', allow('admin'), h(async (req, res) => {
+  const b = lab.analitoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lab.incluirAnalito(db, req.ctx, b)));
+}));
+api.patch('/lab/analytes/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = lab.analitoUpdateSchema.parse(req.body);
+  res.json(await tx(req, (db) => lab.atualizarAnalito(db, req.ctx, id, b)));
+}));
+api.post('/lab/orders', allow(...STAFF), h(async (req, res) => {
+  const b = lab.pedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lab.solicitar(db, req.ctx, b)));
+}));
+api.get('/lab/orders/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lab.obterPedido(db, req.ctx, id)));
+}));
+api.post('/lab/orders/:id/collect', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lab.coletar(db, req.ctx, id)));
+}));
+api.post('/lab/orders/:id/results', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = lab.resultadosSchema.parse(req.body);
+  res.json(await tx(req, (db) => lab.lancarResultados(db, req.ctx, id, b)));
+}));
+api.post('/lab/orders/:id/release', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lab.liberar(db, req.ctx, id)));
+}));
+api.post('/lab/orders/:id/cancel', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = lab.cancelamentoLabSchema.parse(req.body);
+  res.json(await tx(req, (db) => lab.cancelarPedido(db, req.ctx, id, b)));
+}));
+api.post('/lab/results/:id/communicate', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = lab.comunicacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => lab.comunicarCritico(db, req.ctx, id, b)));
 }));
 
 // Enfermagem na central de infusão: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento

@@ -34,7 +34,7 @@ export const MODULOS = [
       { nome: 'Exames (Imagem e Análises Clínicas)', desc: 'Agenda de exames com preparo, sala e equipamento.', status: 'integrado', ir: { tab: 'agenda', agType: 'exame' } },
       { nome: 'Hemodiálise', desc: 'Sessões, máquinas e acompanhamento do paciente renal.', status: 'em_breve' },
       { nome: 'Imunização', desc: 'Vacinas, lotes e carteira de vacinação.', status: 'em_breve' },
-      { nome: 'Laboratório', desc: 'Coleta, processamento e resultados de análises clínicas.', status: 'em_breve' },
+      { nome: 'Laboratório', desc: 'Pedido, coleta, resultados com referência, valor crítico comunicado e liberação; alimenta a prescrição de QT.', status: 'integrado', ir: { tab: 'laboratorio' } },
       { nome: 'Quimioterapia', desc: 'Central de infusão: poltronas, protocolos e validação farmacêutica.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
       { nome: 'Radioterapia', desc: 'Planos de tratamento (dose, frações, CID) com as sessões no acelerador em dias úteis.', status: 'integrado', ir: { tab: 'radioterapia' } },
       { nome: 'Transplantes', desc: 'Lista de espera, captação e acompanhamento.', status: 'em_breve' },

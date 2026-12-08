@@ -67,6 +67,7 @@
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
+        <button data-tab="laboratorio">Laboratório</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -482,6 +483,19 @@
         <div id="enResumo" class="ld-resumo"></div>
         <div id="enLista"></div>
         <div id="enDet" class="sp-det" hidden></div>
+      </section>
+
+      <section id="tab-laboratorio" class="tab" hidden>
+        <div class="toolbar">
+          <select id="lbSituacao"><option value="abertos">Em andamento</option><option value="liberados">Liberados (30 dias)</option><option value="todos">Todos (30 dias)</option></select>
+          <button id="lbRefresh">Atualizar</button>
+          <button id="lbCatalogo">Catálogo de exames</button>
+          <button id="lbNovo" class="primary">Novo pedido</button>
+        </div>
+        <p class="muted small">Pedido, coleta, resultados e liberação. Quem lança os resultados não libera o laudo, e valor crítico só libera depois de comunicado com confirmação da leitura. Hemograma e creatinina liberados nos últimos 7 dias aparecem na prescrição de quimioterapia.</p>
+        <div id="lbResumo" class="ld-resumo"></div>
+        <div id="lbLista"></div>
+        <div id="lbDet" class="sp-det" hidden></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>

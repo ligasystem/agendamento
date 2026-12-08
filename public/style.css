@@ -207,3 +207,9 @@ label.inline > input { margin-top: 0; width: auto; }
 .en-check input { width: auto; }
 .en-drogas { margin: .2rem 0 0; padding: 0; list-style: none; font-size: 13px; }
 .en-drogas li { margin: .1rem 0; }
+
+/* Laboratório */
+.lb-f { font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 6px; }
+.lb-f-baixo, .lb-f-alto { background: var(--warn-bg); color: var(--warn); }
+.lb-f-critico_baixo, .lb-f-critico_alto { background: var(--err-bg); color: var(--err); }
+.lb-val { font-weight: 600; }

@@ -12,6 +12,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { laboratorioRecente } from './laboratorio.js';
 import { pharmaValidate } from './appointments.js';
 
 const UNIDADES = ['mg/m2', 'mg/kg', 'mg', 'AUC', 'UI/m2'] as const;
@@ -121,12 +122,18 @@ export async function calcular(db: Db, ctx: Ctx, b: z.infer<typeof calculoSchema
     idade = hoje.getFullYear() - nasc.getFullYear() - (hoje < new Date(hoje.getFullYear(), nasc.getMonth(), nasc.getDate()) ? 1 : 0);
   }
   const usaAuc = drogas.some((d: any) => d.dose_unit === 'AUC');
-  if (usaAuc && !b.creatinina) throw new AppError(422, 'CREATININA_OBRIGATORIA', 'O protocolo tem droga dosada por AUC: informe a creatinina');
+  const lab = await laboratorioRecente(db, a.patient_id);
+  const creatinina = b.creatinina ?? lab.CREAT?.valor;
+  if (usaAuc && !creatinina) throw new AppError(422, 'CREATININA_OBRIGATORIA', 'O protocolo tem droga dosada por AUC: informe a creatinina (não há creatinina liberada nos últimos 7 dias)');
   const scReal = mosteller(b.altura, b.peso);
   const sc = b.limitar_sc && scReal > 2 ? 2 : scReal;
-  const crcl = b.creatinina ? cockcroftGault(idade, b.peso, b.creatinina, b.sexo) : null;
+  const crcl = creatinina ? cockcroftGault(idade, b.peso, creatinina, b.sexo) : null;
   const alertas: string[] = [];
   if (sc !== scReal) alertas.push(`Superfície corporal limitada a 2,00 m² (real ${scReal.toFixed(2).replace('.', ',')} m²)`);
+  const br = (x: number) => x.toLocaleString('pt-BR');
+  if (lab.NEUT && lab.NEUT.valor < 1500) alertas.push(`Neutrófilos ${br(lab.NEUT.valor)}/mm³ (${lab.NEUT.pedido}): abaixo de 1.500, avaliar adiar o ciclo`);
+  if (lab.PLAQ && lab.PLAQ.valor < 100000) alertas.push(`Plaquetas ${br(lab.PLAQ.valor)}/mm³ (${lab.PLAQ.pedido}): abaixo de 100.000, avaliar adiar o ciclo`);
+  if (lab.HB && lab.HB.valor < 8) alertas.push(`Hemoglobina ${br(lab.HB.valor)} g/dL (${lab.HB.pedido}): avaliar transfusão`);
   if (crcl !== null && crcl < 30) alertas.push(`Clearance de creatinina ${String(crcl).replace('.', ',')} mL/min: revisar ajuste renal das drogas`);
   const { rows: [ant] } = await db.query(
     `SELECT weight_kg, code FROM chemo_prescriptions WHERE patient_id = $1 AND status = 'validada' ORDER BY prescribed_at DESC LIMIT 1`, [a.patient_id]);
@@ -166,7 +173,7 @@ export async function calcular(db: Db, ctx: Ctx, b: z.infer<typeof calculoSchema
   return {
     atendimento: { id: a.id, protocolo: a.protocol, inicio: a.start_at, ciclo: a.cycle_number }, paciente: { id: a.patient_id, nome: a.paciente },
     protocolo: { id: a.therapy_protocol_id, codigo: a.protocolo, nome: a.protocolo_nome },
-    peso: b.peso, altura: b.altura, sexo: b.sexo, idade, creatinina: b.creatinina ?? null, sc, sc_real: scReal, sc_limitada: sc !== scReal, clcr: crcl,
+    peso: b.peso, altura: b.altura, sexo: b.sexo, idade, creatinina: creatinina ?? null, creatinina_do_laboratorio: !b.creatinina && !!lab.CREAT, laboratorio: lab, sc, sc_real: scReal, sc_limitada: sc !== scReal, clcr: crcl,
     itens, alertas, passou_cumulativa: passouCumulativa,
   };
 }
@@ -272,7 +279,7 @@ export async function prescrever(db: Db, ctx: Ctx, b: z.infer<typeof prescricaoS
                                       bsa_capped, sex, age, creatinine, crcl, alerts, cumulative_ack, notes, prescribed_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
     [ctx.tenantId, codigo, c.atendimento.id, c.paciente.id, c.protocolo.id, b.profissional_id, ciclo, b.peso, b.altura, c.sc, c.sc_real, c.sc_limitada,
-     b.sexo, c.idade, b.creatinina ?? null, c.clcr, JSON.stringify(c.alertas), c.passou_cumulativa ? b.ciencia_cumulativa : null, b.observacao ?? null, ator(ctx)]);
+     b.sexo, c.idade, c.creatinina, c.clcr, JSON.stringify(c.alertas), c.passou_cumulativa ? b.ciencia_cumulativa : null, b.observacao ?? null, ator(ctx)]);
   for (const i of c.itens)
     await db.query(
       `INSERT INTO chemo_prescription_items (tenant_id, prescription_id, protocol_drug_id, position, drug, dose_ref, dose_unit, route, days, infusion,
