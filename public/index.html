@@ -62,6 +62,7 @@
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="custos" data-apac-fat>Custos</button>
         <button data-tab="orcamento" data-apac-fat>Orçamento</button>
+        <button data-tab="patrimonio" data-apac-fat>Patrimônio</button>
         <button data-tab="contasaud" data-apac-fat>Auditoria de contas</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
@@ -634,6 +635,24 @@
         <div id="ocCentros"></div>
         <h3 class="mn-h">Mês a mês</h3>
         <div id="ocMeses"></div>
+      </section>
+
+      <section id="tab-patrimonio" class="tab" hidden>
+        <div class="toolbar">
+          <input id="pmBusca" placeholder="Plaqueta, descrição ou série" style="width:16rem">
+          <select id="pmSit"><option value="ativo">Ativos</option><option value="baixado">Baixados</option><option value="todos">Todos</option></select>
+          <button id="pmRefresh">Atualizar</button>
+          <button id="pmNovo" class="primary">Tombar bem</button>
+          <button id="pmInv">Abrir inventário</button>
+        </div>
+        <p class="muted small">Depreciação linear mensal, a partir do mês seguinte à aquisição, até o valor residual; o valor do mês entra no custo do centro do bem (aba Custos). A baixa é do administrador e não deprecia no próprio mês.</p>
+        <div id="pmResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Inventário físico</h3>
+        <div id="pmInvPainel"></div>
+        <h3 class="mn-h">Bens</h3>
+        <div id="pmBens"></div>
+        <h3 class="mn-h">Inventários anteriores</h3>
+        <div id="pmInvs"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>

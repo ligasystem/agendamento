@@ -1735,6 +1735,69 @@ async function main() {
   check('orçamento de 2031 a partir do realizado de 2030 com reajuste de 10%', oc_fut.status === 201 && oc_fut.body.meses_realizados === 0
         && !!oc_luz && Math.abs(oc_c('ADM', oc_fut.body)?.despesa_mensal[0] - oc_luz.v * 1.1) < 0.011 && oc_luz.v > 0 && oc_c('ADM', oc_fut.body).despesa_mensal[1] === 0, oc_c('ADM', oc_fut.body)?.despesa_mensal);
 
+  section('11zg. Patrimônio: tombamento, depreciação linear no custo do centro, transferência, baixa e inventário físico');
+  const pt_hoje = today(), pt_ano = Number(pt_hoje.slice(0, 4)), pt_mes = Number(pt_hoje.slice(5, 7)), pt_comp = pt_hoje.slice(0, 7);
+  const pt_mesAnt = pt_mes === 1 ? `${pt_ano - 1}-12-10` : `${pt_ano}-${String(pt_mes - 1).padStart(2, '0')}-10`;
+  check('recepção não vê patrimônio → 403', (await call('recepcao', 'GET', '/api/v1/assets')).status === 403);
+  const pt_tc = await call('faturamento', 'POST', '/api/v1/assets', { descricao: 'Tomógrafo 64 canais', categoria: 'equipamento_medico', data_aquisicao: `${pt_ano - 2}-01-15`,
+    valor_aquisicao: 120000, centro_id: cs_c('DIAG')?.id, equipamento_id: EQ_TC, numero_serie: 'TC64-0099', nota_fiscal: '12345' });
+  const pt_n = 24 + pt_mes - 1;
+  check('tomógrafo tombado: plaqueta, vida útil padrão de 120 meses, sala do equipamento, depreciação de 1.000/mês',
+        pt_tc.status === 201 && /^PAT-\d{4}-\d{6}$/.test(pt_tc.body.codigo) && pt_tc.body.vida_util_meses === 120 && pt_tc.body.sala?.id === TC_ROOM
+        && pt_tc.body.depreciacao_mensal === 1000 && pt_tc.body.depreciacao_acumulada === 1000 * pt_n && pt_tc.body.valor_contabil === 120000 - 1000 * pt_n
+        && pt_tc.body.historico?.[0]?.tipo === 'tombamento', pt_tc.body);
+  check('mesmo equipamento tombado de novo → 409', (await call('faturamento', 'POST', '/api/v1/assets', { descricao: 'Tomógrafo', categoria: 'equipamento_medico',
+    data_aquisicao: pt_hoje, valor_aquisicao: 1000, equipamento_id: EQ_TC })).body?.erro?.codigo === 'EQUIPAMENTO_JA_TOMBADO');
+  check('residual maior que o valor → 400; aquisição futura → 422', (await call('faturamento', 'POST', '/api/v1/assets', { descricao: 'Maca', categoria: 'mobiliario',
+    data_aquisicao: pt_hoje, valor_aquisicao: 1000, valor_residual: 1000 })).status === 400
+    && (await call('faturamento', 'POST', '/api/v1/assets', { descricao: 'Maca', categoria: 'mobiliario', data_aquisicao: `${pt_ano + 1}-01-01`, valor_aquisicao: 1000 })).body?.erro?.codigo === 'DATA_FUTURA');
+  const pt_nb = await call('faturamento', 'POST', '/api/v1/assets', { descricao: 'Notebook da recepção', categoria: 'informatica', data_aquisicao: pt_mesAnt,
+    valor_aquisicao: 6000, centro_id: cs_c('ADM')?.id });
+  check('informática: vida útil de 60 meses, deprecia a partir do mês seguinte (100 neste mês)', pt_nb.body?.vida_util_meses === 60 && pt_nb.body.depreciacao_acumulada === 100, pt_nb.body);
+  const pt_vei = await call('faturamento', 'POST', '/api/v1/assets', { descricao: 'Van de transporte de pacientes', categoria: 'veiculo', data_aquisicao: `${pt_ano - 6}-03-01`,
+    valor_aquisicao: 50000, valor_residual: 5000, centro_id: cs_c('ADM')?.id, sala_id: '40000000-0000-4000-8000-000000000001' });
+  check('veículo de 6 anos: totalmente depreciado até o residual', pt_vei.body?.totalmente_depreciado === true && pt_vei.body.valor_contabil === 5000
+        && pt_vei.body.depreciacao_acumulada === 45000, pt_vei.body);
+  const pt_cus = (await call('faturamento', 'GET', `/api/v1/costs/report?competencia=${pt_comp}`)).body;
+  check('custos do mês: depreciação no centro do bem (diagnóstico 1.000; administração 100, a van já não deprecia)',
+        pt_cus?.centros?.find((c: any) => c.codigo === 'DIAG')?.depreciacao === 1000 && pt_cus.centros.find((c: any) => c.codigo === 'ADM')?.depreciacao === 100
+        && pt_cus.totais.depreciacao === 1100 && pt_cus.pendencias.depreciacao_sem_centro === 0, pt_cus?.totais);
+  const pt_l = (await call('faturamento', 'GET', '/api/v1/assets')).body;
+  check('lista: 3 bens ativos, totais de aquisição e valor contábil, depreciação do mês', pt_l?.totais?.quantidade === 3 && pt_l.totais.valor_aquisicao === 176000
+        && pt_l.totais.depreciacao_do_mes === 1100 && pt_l.totais.totalmente_depreciados === 1 && pt_l.categorias.length === 7, pt_l?.totais);
+  check('busca pelo número de série', (await call('faturamento', 'GET', '/api/v1/assets?busca=TC64')).body?.bens?.length === 1);
+  check('transferência sem mudança → 422', (await call('faturamento', 'POST', `/api/v1/assets/${pt_nb.body?.id}/transfer`, { centro_id: cs_c('ADM')?.id, motivo: 'Teste' })).body?.erro?.codigo === 'SEM_MUDANCA');
+  const pt_tr = await call('faturamento', 'POST', `/api/v1/assets/${pt_nb.body?.id}/transfer`, { centro_id: cs_c('AMB')?.id, sala_id: '40000000-0000-4000-8000-000000000002', motivo: 'Remanejado para o consultório 2' });
+  check('transferido para o ambulatório, histórico com origem e destino', pt_tr.body?.centro?.codigo === 'AMB' && pt_tr.body.historico.length === 2
+        && pt_tr.body.historico[1].de_centro === 'ADM' && pt_tr.body.historico[1].para_centro === 'AMB', pt_tr.body?.historico);
+  // inventário
+  const pt_inv = await call('faturamento', 'POST', '/api/v1/assets/inventories', {});
+  check('inventário aberto com os 3 bens ativos', pt_inv.status === 201 && /^INV-\d{4}-\d{6}$/.test(pt_inv.body.codigo) && pt_inv.body.total === 3 && pt_inv.body.conferidos === 0, pt_inv.body);
+  check('segundo inventário aberto → 409', (await call('faturamento', 'POST', '/api/v1/assets/inventories', {})).body?.erro?.codigo === 'INVENTARIO_ABERTO');
+  const pt_conf = (b: unknown) => call('faturamento', 'POST', `/api/v1/assets/inventories/${pt_inv.body?.id}/counts`, b);
+  check('plaqueta inexistente → 404', (await pt_conf({ codigo: 'PAT-1999-000001', estado: 'bom' })).body?.erro?.codigo === 'PLAQUETA_NAO_ENCONTRADA');
+  const pt_c1 = await pt_conf({ codigo: pt_tc.body?.codigo.toLowerCase(), estado: 'bom' });
+  const pt_c2 = await pt_conf({ codigo: pt_vei.body?.codigo, estado: 'ruim', sala_id: '40000000-0000-4000-8000-000000000003', observacao: 'Encontrada no pátio' });
+  check('conferência: tomógrafo no lugar; van em outra sala e em mau estado', pt_c1.body?.sala_divergente === false && pt_c2.body?.sala_divergente === true
+        && pt_c2.body.inventario.conferidos === 2 && pt_c2.body.inventario.divergencias_sala.length === 1 && pt_c2.body.inventario.em_mau_estado[0]?.estado === 'ruim', pt_c2.body?.inventario);
+  // baixa
+  check('faturamento não baixa bem → 403', (await call('faturamento', 'POST', `/api/v1/assets/${pt_nb.body?.id}/dispose`, { data: pt_hoje, motivo: 'sucata', justificativa: 'Placa-mãe queimada' })).status === 403);
+  check('venda sem valor → 422', (await call('admin', 'POST', `/api/v1/assets/${pt_nb.body?.id}/dispose`, { data: pt_hoje, motivo: 'venda', justificativa: 'Venda para funcionário' })).body?.erro?.codigo === 'VALOR_OBRIGATORIO');
+  const pt_bx = await call('admin', 'POST', `/api/v1/assets/${pt_nb.body?.id}/dispose`, { data: pt_hoje, motivo: 'venda', valor: 5000, justificativa: 'Venda para funcionário' });
+  check('notebook vendido no mês: sem depreciação no mês da baixa, prejuízo de 1.000', pt_bx.body?.situacao === 'baixado' && pt_bx.body.valor_contabil_na_baixa === 6000
+        && pt_bx.body.resultado_baixa === -1000 && pt_bx.body.historico.at(-1)?.tipo === 'baixa', pt_bx.body);
+  check('bem baixado não é transferido → 409', (await call('faturamento', 'POST', `/api/v1/assets/${pt_nb.body?.id}/transfer`, { centro_id: cs_c('ADM')?.id, motivo: 'Volta' })).body?.erro?.codigo === 'BEM_BAIXADO');
+  check('bem baixado não entra no custo do mês', (await call('faturamento', 'GET', `/api/v1/costs/report?competencia=${pt_comp}`)).body?.totais?.depreciacao === 1000);
+  const pt_enc = await call('faturamento', 'POST', `/api/v1/assets/inventories/${pt_inv.body?.id}/close`, {});
+  check('inventário encerrado: 2 bens ativos, ambos conferidos, resumo guardado', pt_enc.body?.situacao === 'encerrado' && pt_enc.body.total === 2 && pt_enc.body.faltantes.length === 0
+        && pt_enc.body.divergencias_sala.length === 1, pt_enc.body);
+  check('conferir em inventário encerrado → 409', (await pt_conf({ codigo: pt_tc.body?.codigo, estado: 'bom' })).body?.erro?.codigo === 'INVENTARIO_ENCERRADO');
+  const pt_inv2 = await call('faturamento', 'POST', '/api/v1/assets/inventories', {});
+  await call('faturamento', 'POST', `/api/v1/assets/inventories/${pt_inv2.body?.id}/close`, {});
+  const pt_li = (await call('faturamento', 'GET', '/api/v1/assets/inventories')).body?.inventarios ?? [];
+  check('novo inventário encerrado sem conferir: os 2 bens faltantes; lista de inventários', pt_li.length === 2 && pt_li[0].faltantes === 2 && pt_li[1].faltantes === 0, pt_li);
+  check('detalhe do bem: última conferência', (await call('faturamento', 'GET', `/api/v1/assets/${pt_vei.body?.id}`)).body?.ultima_conferencia?.estado === 'ruim');
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

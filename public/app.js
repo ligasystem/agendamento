@@ -38,7 +38,7 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 /** Modal genérico: fields = [{name,label,type,options,required}] → objeto com valores ou null. */
 function ask(title, html, fields = []) {
   $('#modalBody').innerHTML = `<h2>${esc(title)}</h2>${html ?? ''}` + fields.map((f) => `<label>${esc(f.label)}${
-    f.options ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
+    f.options ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}"${f.value != null && String(o[0]) === String(f.value) ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
               : `<input name="${f.name}" type="${f.type ?? 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} ${f.required ? 'required' : ''} value="${esc(f.value ?? '')}">`}</label>`).join('');
   $('#modalOk').hidden = false;
   return new Promise((resolve) => {
@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,124 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Patrimônio
+const PT_EST = { bom: 'Bom', regular: 'Regular', ruim: 'Ruim', inservivel: 'Inservível' };
+const PT_BAIXA = { venda: 'Venda', doacao: 'Doação', sucata: 'Sucata', perda: 'Perda', furto: 'Furto/roubo' };
+let ptCentros = [], ptCats = [], ptInvAberto = null;
+const ptSalaOpts = (vazio = '(sem sala)') => [['', vazio], ...(state.catalog.salas ?? []).map((s) => [s.id, s.nome])];
+const loadAssets = run(async () => {
+  const admin = state.me?.papel === 'admin';
+  const qs = new URLSearchParams({ situacao: $('#pmSit').value }); if ($('#pmBusca').value.trim()) qs.set('busca', $('#pmBusca').value.trim());
+  const [r, c, inv] = await Promise.all([api('GET', `/assets?${qs}`), api('GET', '/costs/centers'), api('GET', '/assets/inventories')]);
+  ptCentros = c.centros.filter((x) => x.ativo); ptCats = r.categorias;
+  const t = r.totais;
+  $('#pmResumo').innerHTML = `<div><b>${t.quantidade}</b>bens ativos</div><div><b>${brl(t.valor_aquisicao)}</b>valor de aquisição</div>
+    <div><b>${brl(t.depreciacao_acumulada)}</b>depreciação acumulada</div><div><b>${brl(t.valor_contabil)}</b>valor contábil</div>
+    <div><b>${brl(t.depreciacao_do_mes)}</b>depreciação do mês (vai para o custo)</div>
+    <div class="${t.sem_centro ? 'err' : ''}"><b>${t.sem_centro}</b>sem centro de custo</div><div><b>${t.totalmente_depreciados}</b>totalmente depreciados</div>`;
+  $('#pmBens').innerHTML = table([
+    ['Plaqueta', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${esc(x.categoria_nome)}</div>`],
+    ['Bem', (x) => `${esc(x.descricao)}<div class="sub">${[x.numero_serie && `série ${esc(x.numero_serie)}`, x.equipamento && `equipamento: ${esc(x.equipamento.nome)}`].filter(Boolean).join(' · ')}</div>`],
+    ['Centro / sala', (x) => `${x.centro ? esc(x.centro.codigo) : '<span class="ps-alerta">sem centro</span>'}<div class="sub">${esc(x.sala?.nome ?? '—')}</div>`],
+    ['Aquisição', (x) => `${brl(x.valor_aquisicao)}<div class="sub">${x.data_aquisicao.split('-').reverse().join('/')} · ${x.vida_util_meses} meses</div>`],
+    ['Depreciação', (x) => `${brl(x.depreciacao_acumulada)}<div class="sub">${num(x.depreciado_pct, 1)}% · ${brl(x.depreciacao_mensal)}/mês</div>`],
+    ['Valor contábil', (x) => `<b>${brl(x.valor_contabil)}</b>`],
+    ['Situação', (x) => (x.situacao === 'baixado' ? `${badge('baixado')}<div class="sub">${esc(PT_BAIXA[x.baixa.motivo])} em ${x.baixa.data.split('-').reverse().join('/')}</div>` : x.totalmente_depreciado ? '<span class="muted">depreciado</span>' : 'ativo')],
+    ['', (x) => `<button class="sm" data-pm-ver="${x.id}">Histórico</button>${x.situacao === 'ativo' ? ` <button class="sm" data-pm-tr="${x.id}">Transferir</button>${admin ? ` <button class="sm" data-pm-bx="${x.id}">Baixar</button>` : ''}` : ''}`],
+  ], r.bens);
+  document.querySelectorAll('#tab-patrimonio [data-pm-ver]').forEach((b) => b.onclick = run(async () => {
+    const d = await api('GET', `/assets/${b.dataset.pmVer}`);
+    await ask(`${d.codigo} · ${d.descricao}`, `${d.ultima_conferencia ? `<p class="small">Última conferência: ${esc(d.ultima_conferencia.inventario)} · ${esc(PT_EST[d.ultima_conferencia.estado])} · ${dataHora(d.ultima_conferencia.em)}</p>` : '<p class="small muted">Nunca conferido em inventário.</p>'}${
+      table([['Quando', (m) => dataHora(m.em)], ['Movimento', (m) => esc(m.tipo)], ['De', (m) => esc([m.de_centro, m.de_sala].filter(Boolean).join(' · ') || '—')],
+        ['Para', (m) => esc([m.para_centro, m.para_sala].filter(Boolean).join(' · ') || '—')], ['Motivo', (m) => esc(m.motivo ?? '')], ['Por', (m) => esc(m.por)]], d.historico)}`, []);
+  }));
+  document.querySelectorAll('#tab-patrimonio [data-pm-tr]').forEach((b) => b.onclick = run(async () => {
+    const x = r.bens.find((y) => y.id === b.dataset.pmTr);
+    const f = await ask(`Transferir ${x.codigo}`, `<p class="muted small">${esc(x.descricao)}: hoje em ${esc(x.centro?.codigo ?? 'sem centro')} · ${esc(x.sala?.nome ?? 'sem sala')}.</p>`, [
+      { name: 'centro_id', label: 'Centro de custo', options: [['', '(sem centro)'], ...ptCentros.map((c) => [c.id, `${c.codigo} · ${c.nome}`])], value: x.centro?.id ?? '' },
+      { name: 'sala_id', label: 'Sala', options: ptSalaOpts(), value: x.sala?.id ?? '' },
+      { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/assets/${x.id}/transfer`, { centro_id: f.centro_id || null, sala_id: f.sala_id || null, motivo: f.motivo }); toast('Bem transferido'); loadAssets();
+  }));
+  document.querySelectorAll('#tab-patrimonio [data-pm-bx]').forEach((b) => b.onclick = run(async () => {
+    const x = r.bens.find((y) => y.id === b.dataset.pmBx);
+    const f = await ask(`Baixar ${x.codigo}`, `<p class="muted small">${esc(x.descricao)} · valor contábil hoje ${brl(x.valor_contabil)}. No mês da baixa o bem não deprecia.</p>`, [
+      { name: 'data', label: 'Data da baixa', type: 'date', value: today(), required: true },
+      { name: 'motivo', label: 'Motivo', options: Object.entries(PT_BAIXA) },
+      { name: 'valor', label: 'Valor recebido (venda)', type: 'number', step: '0.01' },
+      { name: 'justificativa', label: 'Justificativa', required: true }]);
+    if (!f) return;
+    const d = await api('POST', `/assets/${x.id}/dispose`, { data: f.data, motivo: f.motivo, justificativa: f.justificativa, ...(f.valor !== '' ? { valor: Number(f.valor) } : {}) });
+    toast(`Bem baixado · resultado ${brl(d.resultado_baixa)}`); loadAssets();
+  }));
+  // inventário
+  const aberto = inv.inventarios.find((i) => i.situacao === 'aberto');
+  ptInvAberto = aberto ? await api('GET', `/assets/inventories/${aberto.id}`) : null;
+  $('#pmInv').hidden = !!aberto;
+  renderInv();
+  $('#pmInvs').innerHTML = table([
+    ['Inventário', (i) => `<b>${esc(i.codigo)}</b><div class="sub">${esc(i.aberto_por)}</div>`], ['Aberto', (i) => dataHora(i.aberto_em)],
+    ['Encerrado', (i) => (i.encerrado_em ? dataHora(i.encerrado_em) : badge('aberto'))],
+    ['Conferidos', (i) => (i.total == null ? '—' : `${i.conferidos} de ${i.total}`)],
+    ['Faltantes', (i) => (i.faltantes == null ? '—' : `<span class="${i.faltantes ? 'ps-alerta' : ''}">${i.faltantes}</span>`)],
+    ['', (i) => (i.situacao === 'encerrado' ? `<button class="sm" data-pm-inv="${i.id}">Resumo</button>` : '')],
+  ], inv.inventarios);
+  document.querySelectorAll('#tab-patrimonio [data-pm-inv]').forEach((b) => b.onclick = run(async () => {
+    const d = await api('GET', `/assets/inventories/${b.dataset.pmInv}`);
+    await ask(`Inventário ${d.codigo}`, invResumoHtml(d), []);
+  }));
+});
+const invResumoHtml = (d) => `<p class="small">${d.conferidos} de ${d.total} conferidos (${num(d.progresso_pct, 1)}%)</p>${
+  d.faltantes.length ? `<p class="small ps-alerta">Faltantes: ${d.faltantes.map((x) => `${esc(x.codigo)} ${esc(x.descricao)}${x.sala ? ` (${esc(x.sala)})` : ''}`).join('; ')}</p>` : '<p class="small">Nenhum faltante.</p>'}${
+  d.divergencias_sala.length ? `<p class="small">Em outra sala: ${d.divergencias_sala.map((x) => `${esc(x.codigo)} (cadastro ${esc(x.sala ?? '—')}, encontrado em ${esc(x.sala_encontrada ?? '—')})`).join('; ')}</p>` : ''}${
+  d.em_mau_estado.length ? `<p class="small ps-alerta">Em mau estado: ${d.em_mau_estado.map((x) => `${esc(x.codigo)} ${esc(PT_EST[x.estado])}`).join('; ')}</p>` : ''}`;
+function renderInv() {
+  const d = ptInvAberto;
+  $('#pmInvPainel').innerHTML = !d ? '<p class="muted small">Nenhum inventário aberto.</p>' : `<div class="card">
+    <p><b>${esc(d.codigo)}</b> aberto por ${esc(d.aberto_por)} em ${dataHora(d.aberto_em)}</p>
+    <div class="toolbar"><input id="pmPlaca" placeholder="Plaqueta (PAT-…)" style="width:12rem">
+      <select id="pmEstado">${Object.entries(PT_EST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      <select id="pmSalaConf">${ptSalaOpts('(sala do cadastro)').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+      <button id="pmConferir" class="primary">Conferir</button><button id="pmEncerrar">Encerrar inventário</button></div>
+    ${invResumoHtml(d)}</div>`;
+  if (!d) return;
+  $('#pmPlaca').onkeydown = (e) => { if (e.key === 'Enter') $('#pmConferir').click(); };
+  $('#pmConferir').onclick = run(async () => {
+    const codigo = $('#pmPlaca').value.trim(); if (!codigo) return;
+    const r = await api('POST', `/assets/inventories/${d.id}/counts`, { codigo, estado: $('#pmEstado').value, ...($('#pmSalaConf').value ? { sala_id: $('#pmSalaConf').value } : {}) });
+    toast(`${r.codigo} conferido${r.sala_divergente ? ' · sala diferente do cadastro' : ''}`);
+    ptInvAberto = r.inventario; renderInv(); $('#pmPlaca').focus();
+  });
+  $('#pmEncerrar').onclick = run(async () => {
+    if (!await ask(`Encerrar ${d.codigo}`, `<p>${d.faltantes.length} bem(ns) ainda não conferido(s) ficam como faltantes.</p>`, [])) return;
+    await api('POST', `/assets/inventories/${d.id}/close`, {}); toast('Inventário encerrado'); loadAssets();
+  });
+}
+$('#pmSit').onchange = () => loadAssets();
+$('#pmBusca').onkeydown = (e) => { if (e.key === 'Enter') loadAssets(); };
+$('#pmRefresh').onclick = () => loadAssets();
+$('#pmInv').onclick = run(async () => { await api('POST', '/assets/inventories', {}); toast('Inventário aberto'); loadAssets(); });
+$('#pmNovo').onclick = run(async () => {
+  const eq = (await api('GET', '/maintenance')).equipamentos ?? [];
+  const f = await ask('Tombar bem', '<p class="muted small">Vida útil em branco usa a padrão da categoria (taxas da Receita Federal). A depreciação começa no mês seguinte à aquisição e entra no custo do centro.</p>', [
+    { name: 'descricao', label: 'Descrição', required: true },
+    { name: 'categoria', label: 'Categoria', options: ptCats.map((c) => [c.id, `${c.nome} (${c.vida_util_meses / 12} anos)`]) },
+    { name: 'data_aquisicao', label: 'Data de aquisição', type: 'date', value: today(), required: true },
+    { name: 'valor_aquisicao', label: 'Valor de aquisição (R$)', type: 'number', step: '0.01', required: true },
+    { name: 'valor_residual', label: 'Valor residual (R$)', type: 'number', step: '0.01', value: 0 },
+    { name: 'vida_util_meses', label: 'Vida útil (meses)', type: 'number', step: '1' },
+    { name: 'centro_id', label: 'Centro de custo', options: [['', '(sem centro)'], ...ptCentros.map((c) => [c.id, `${c.codigo} · ${c.nome}`])] },
+    { name: 'equipamento_id', label: 'Equipamento da agenda (opcional)', options: [['', '(nenhum)'], ...eq.map((e) => [e.id, `${e.nome} · ${e.sala}`])] },
+    { name: 'sala_id', label: 'Sala (se não for equipamento)', options: ptSalaOpts() },
+    { name: 'numero_serie', label: 'Número de série' }, { name: 'nota_fiscal', label: 'Nota fiscal' }]);
+  if (!f) return;
+  const b = { descricao: f.descricao, categoria: f.categoria, data_aquisicao: f.data_aquisicao, valor_aquisicao: Number(f.valor_aquisicao), valor_residual: Number(f.valor_residual || 0) };
+  for (const k of ['centro_id', 'equipamento_id', 'sala_id', 'numero_serie', 'nota_fiscal']) if (f[k]) b[k] = f[k];
+  if (f.vida_util_meses) b.vida_util_meses = Number(f.vida_util_meses);
+  const r = await api('POST', '/assets', b); toast(`Bem tombado: ${r.codigo}`); loadAssets();
+});
 
 // ------------------------------------------------------------------ Orçamento (planejado x realizado)
 const OC_MES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];

@@ -202,6 +202,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Orçamento:** orçamento anual por centro de custo (base zero ou realizado do ano anterior com reajuste), despesa e receita
   previstas mês a mês, aprovação pelo administrador e reabertura com motivo auditado; planejado x realizado acumulado até o mês,
   com destaque para despesa acima de 110% e receita abaixo de 90%. Ver ADR-037.
+- **Patrimônio:** tombamento com plaqueta, vida útil padrão por categoria (taxas da Receita Federal) e vínculo com o equipamento da
+  agenda; depreciação linear mensal lançada no custo do centro do bem; transferência e baixa (venda, doação, sucata, perda, furto) com
+  histórico e resultado; inventário físico por plaqueta com faltantes, bens em outra sala e em mau estado. Ver ADR-038.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

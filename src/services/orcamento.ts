@@ -3,7 +3,7 @@
  *  - um orçamento por ano, criado do zero ou a partir do realizado do ano anterior com reajuste percentual;
  *  - por centro e mês: despesa prevista (todos os centros) e receita prevista (só os produtivos);
  *  - aprovado pelo administrador fica travado; reabrir exige motivo e vai para a auditoria;
- *  - realizado calculado na hora a partir do relatório de custos (ADR-036): despesa = despesas rateadas + materiais
+ *  - realizado calculado na hora a partir do relatório de custos (ADR-036): despesa = despesas rateadas + materiais + depreciação
  *    do próprio centro (custo direto, antes da absorção, porque o orçamento é de quem gasta); receita = receita prevista
  *    dos atendimentos realizados;
  *  - comparação acumulada até o mês corrente (meses fechados e o mês em curso), com situação por centro:
@@ -38,7 +38,7 @@ export const reabrirSchema = z.object({ motivo: z.string().trim().min(10).max(50
 async function realizadoMes(db: Db, ctx: Ctx, competencia: string) {
   const r = await relatorio(db, ctx, { competencia });
   return {
-    porCentro: new Map<string, { despesa: number; receita: number }>(r.centros.map((c: any) => [c.id, { despesa: c.despesas_diretas + c.materiais, receita: c.receita ?? 0 }])),
+    porCentro: new Map<string, { despesa: number; receita: number }>(r.centros.map((c: any) => [c.id, { despesa: c.despesas_diretas + c.materiais + c.depreciacao, receita: c.receita ?? 0 }])),
     pendencias: r.pendencias,
   };
 }
