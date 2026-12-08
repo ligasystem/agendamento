@@ -65,7 +65,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Manutenção de equipamentos: OS com parada na agenda e planos de preventiva (migration 013) → [[ADR-012 Manutenção de equipamentos com parada na agenda]]
 - [x] Migration 013 aplicada no Supabase (08/12/2026), antes do merge do PR da Manutenção
 - [x] Gestão de laudos: fila, prazo por modalidade, achado crítico e entrega (migration 014) → [[ADR-013 Gestão de laudos sem o texto do laudo]]
-- [ ] Aplicar a migration 014 no Supabase antes do merge do PR de Laudos
+- [x] Migration 014 aplicada no Supabase (08/12/2026), antes do merge do PR de Laudos
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente
 - [ ] Em produção, cadastrar os planos de preventiva dos equipamentos reais (aba Manutenção, perfil admin)
 - [ ] Em produção, marcar os feriados de 2026 e 2027 na aba Bloqueios (e os municipais com "Novo bloqueio")
