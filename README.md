@@ -199,6 +199,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   rateio percentual de cada conta a pagar, materiais baixados ao custo médio das compras recebidas e atribuídos pela sala do
   atendimento, absorção direta do apoio pelos atendimentos realizados; custo e resultado por centro e custo estimado por procedimento
   com margem sobre o preço particular, e pendências (contas sem rateio, itens sem preço). Ver ADR-036.
+- **Orçamento:** orçamento anual por centro de custo (base zero ou realizado do ano anterior com reajuste), despesa e receita
+  previstas mês a mês, aprovação pelo administrador e reabertura com motivo auditado; planejado x realizado acumulado até o mês,
+  com destaque para despesa acima de 110% e receita abaixo de 90%. Ver ADR-037.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

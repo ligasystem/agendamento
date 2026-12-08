@@ -61,6 +61,7 @@
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="custos" data-apac-fat>Custos</button>
+        <button data-tab="orcamento" data-apac-fat>Orçamento</button>
         <button data-tab="contasaud" data-apac-fat>Auditoria de contas</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
@@ -615,6 +616,24 @@
         <div id="csProc"></div>
         <h3 class="mn-h">Contas da competência</h3>
         <div id="csContas"></div>
+      </section>
+
+      <section id="tab-orcamento" class="tab" hidden>
+        <div class="toolbar">
+          <label class="small">Ano <input type="number" id="ocAno" min="2020" max="2100" style="width:6rem"></label>
+          <button id="ocRefresh">Atualizar</button>
+          <button id="ocCriar" class="primary" hidden>Criar orçamento</button>
+          <button id="ocAprovar" hidden>Aprovar</button>
+          <button id="ocReabrir" hidden>Reabrir</button>
+        </div>
+        <p class="muted small">Planejado x realizado por centro de custo. O realizado é o custo direto do centro (contas rateadas e materiais ao custo médio, antes da absorção) e a receita dos atendimentos realizados, acumulados até o mês corrente. Despesa acima de 110% do orçado ou receita abaixo de 90% ficam em destaque.</p>
+        <div id="ocInfo"></div>
+        <div id="ocResumo" class="ld-resumo"></div>
+        <div id="ocAviso"></div>
+        <h3 class="mn-h">Centros de custo</h3>
+        <div id="ocCentros"></div>
+        <h3 class="mn-h">Mês a mês</h3>
+        <div id="ocMeses"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>
