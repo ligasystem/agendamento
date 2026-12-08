@@ -13,6 +13,7 @@ import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
 import { laboratorioRecente } from './laboratorio.js';
+import { vacinaVivaRecente } from './imunizacao.js';
 import { pharmaValidate } from './appointments.js';
 
 const UNIDADES = ['mg/m2', 'mg/kg', 'mg', 'AUC', 'UI/m2'] as const;
@@ -133,6 +134,8 @@ export async function calcular(db: Db, ctx: Ctx, b: z.infer<typeof calculoSchema
   const br = (x: number) => x.toLocaleString('pt-BR');
   if (lab.NEUT && lab.NEUT.valor < 1500) alertas.push(`Neutrófilos ${br(lab.NEUT.valor)}/mm³ (${lab.NEUT.pedido}): abaixo de 1.500, avaliar adiar o ciclo`);
   if (lab.PLAQ && lab.PLAQ.valor < 100000) alertas.push(`Plaquetas ${br(lab.PLAQ.valor)}/mm³ (${lab.PLAQ.pedido}): abaixo de 100.000, avaliar adiar o ciclo`);
+  const viva = await vacinaVivaRecente(db, a.patient_id);
+  if (viva) alertas.push(`Vacina de vírus vivo (${viva.vacina}) aplicada em ${new Date(viva.em).toLocaleDateString('pt-BR')}: avaliar com o médico antes de iniciar`);
   if (lab.HB && lab.HB.valor < 8) alertas.push(`Hemoglobina ${br(lab.HB.valor)} g/dL (${lab.HB.pedido}): avaliar transfusão`);
   if (crcl !== null && crcl < 30) alertas.push(`Clearance de creatinina ${String(crcl).replace('.', ',')} mL/min: revisar ajuste renal das drogas`);
   const { rows: [ant] } = await db.query(

@@ -183,6 +183,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **CCIH:** pedido de antimicrobiano com decisão da CCIH (quem registra não decide), revisão obrigatória no 3º dia e alertas de
   cultura, profilaxia longa e duração; IRAS por sítio e dispositivo com germe multirresistente, que abre precaução de contato; precauções
   de isolamento visíveis na central de infusão, encerradas só pela CCIH. Ver ADR-031.
+- **Imunização:** catálogo de vacinas (catálogo padrão para revisar), lotes com validade e estoque, aplicação que respeita o
+  número de doses e o intervalo mínimo; vacina de vírus vivo bloqueada em paciente em quimioterapia, salvo liberação médica justificada,
+  e aviso na prescrição de quimioterapia; carteira de vacinação e rede de frio de 2 a 8 °C com conduta obrigatória. Ver ADR-032.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

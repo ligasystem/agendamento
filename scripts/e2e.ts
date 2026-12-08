@@ -1396,6 +1396,78 @@ async function main() {
   const ih_aud = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${ih_m.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do antimicrobiano', ih_aud.join() === 'solicitacao,aprovacao,revisao,encerramento', ih_aud);
 
+  section('11za. Imunização: lotes, esquema e intervalo, vacina viva bloqueada em quimioterapia, carteira e rede de frio');
+  const im_d = (n: number) => { const x = new Date(`${today()}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const im_enf = '30000000-0000-4000-8000-000000000006';
+  check('recepção não carrega o catálogo → 403', (await call('recepcao', 'POST', '/api/v1/immunization/vaccines/default', {})).status === 403);
+  const im_cat = await call('admin', 'POST', '/api/v1/immunization/vaccines/default', {});
+  check('catálogo padrão: 10 vacinas, 3 de vírus vivo, carregado uma vez', im_cat.body?.incluidas === 10
+        && im_cat.body.vacinas.filter((v: any) => v.tipo === 'viva').length === 3
+        && (await call('admin', 'POST', '/api/v1/immunization/vaccines/default', {})).body?.incluidas === 0, im_cat.body?.incluidas);
+  const im_v = (c: string) => im_cat.body?.vacinas?.find((v: any) => v.nome.startsWith(c));
+  const im_flu = im_v('Influenza'), im_hb = im_v('Hepatite B'), im_scr = im_v('Tríplice viral');
+  check('recepção não recebe lote → 403', (await call('recepcao', 'POST', '/api/v1/immunization/lots', { vacina_id: im_flu?.id, lote: 'X1', fabricante: 'Y', validade: im_d(90), doses: 1 })).status === 403);
+  check('lote vencido não entra → 422', (await call('farmacia', 'POST', '/api/v1/immunization/lots',
+    { vacina_id: im_flu?.id, lote: 'FLU-OLD', fabricante: 'Butantan', validade: im_d(-1), doses: 10 })).body?.erro?.codigo === 'LOTE_VENCIDO');
+  const im_lf = await call('farmacia', 'POST', '/api/v1/immunization/lots', { vacina_id: im_flu?.id, lote: 'FLU2026A', fabricante: 'Butantan', validade: im_d(180), doses: 20 });
+  const im_lh = await call('farmacia', 'POST', '/api/v1/immunization/lots', { vacina_id: im_hb?.id, lote: 'HB-778', fabricante: 'Butantan', validade: im_d(300), doses: 10 });
+  const im_ls = await call('farmacia', 'POST', '/api/v1/immunization/lots', { vacina_id: im_scr?.id, lote: 'SCR-55', fabricante: 'Bio-Manguinhos', validade: im_d(200), doses: 5 });
+  check('lotes recebidos', im_lf.status === 201 && im_lh.status === 201 && im_ls.status === 201 && im_lf.body.doses_disponiveis === 20, [im_lf.body, im_ls.body]);
+  check('mesmo lote de novo → 409', (await call('farmacia', 'POST', '/api/v1/immunization/lots',
+    { vacina_id: im_flu?.id, lote: 'FLU2026A', fabricante: 'Butantan', validade: im_d(180), doses: 5 })).status === 409);
+  const im_ap = (pr: string, v: any, l: any, extra: Record<string, unknown> = {}) => call('recepcao', 'POST', '/api/v1/immunization/applications',
+    { prontuario: pr, vacina_id: v?.id, lote_id: l?.body?.id, local: 'Deltoide esquerdo', profissional_id: im_enf, ...extra });
+  check('quem aplica não é enfermeiro → 422', (await im_ap('PR-000102', im_flu, im_lf, { profissional_id: '30000000-0000-4000-8000-000000000007' })).body?.erro?.codigo === 'PROFISSIONAL_INVALIDO');
+  check('lote de outra vacina → 422', (await im_ap('PR-000102', im_flu, im_lh)).body?.erro?.codigo === 'LOTE_INVALIDO');
+  const im_a1 = await im_ap('PR-000102', im_flu, im_lf);
+  check('influenza aplicada (dose 1 do ano), João fora de quimioterapia', im_a1.status === 201 && im_a1.body.doses[0]?.vacina.startsWith('Influenza')
+        && im_a1.body.doses[0].dose === 1 && im_a1.body.em_quimioterapia === null, im_a1.body);
+  check('influenza de novo no mesmo semestre → 422', (await im_ap('PR-000102', im_flu, im_lf)).body?.erro?.codigo === 'INTERVALO_MINIMO');
+  await im_ap('PR-000102', im_hb, im_lh);
+  const im_hb2 = await im_ap('PR-000102', im_hb, im_lh);
+  check('hepatite B: 2ª dose antes de 30 dias → 422 com a data', im_hb2.body?.erro?.codigo === 'INTERVALO_MINIMO' && im_hb2.body.erro.detalhes?.a_partir_de === im_d(30), im_hb2.body);
+  const im_volta = async () => {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN'); await c.query(`SELECT set_config('app.tenant_id','10000000-0000-4000-8000-000000000001',true)`);
+      await c.query(`UPDATE immunizations SET applied_at = applied_at - interval '31 days' WHERE vaccine_id = $1`, [im_hb?.id]); await c.query('COMMIT');
+    } finally { c.release(); }
+  };
+  await im_volta(); const im_hb2b = await im_ap('PR-000102', im_hb, im_lh);
+  await im_volta(); const im_hb3 = await im_ap('PR-000102', im_hb, im_lh);
+  await im_volta();
+  check('hepatite B: 2ª e 3ª doses respeitando o intervalo', im_hb2b.status === 201 && im_hb3.status === 201 && im_hb3.body.doses[0].dose === 3, [im_hb2b.body?.erro, im_hb3.body?.erro]);
+  check('4ª dose de hepatite B → 422 esquema completo', (await im_ap('PR-000102', im_hb, im_lh)).body?.erro?.codigo === 'ESQUEMA_COMPLETO');
+  const im_viva = await im_ap('PR-000101', im_scr, im_ls);
+  check('tríplice viral em paciente em quimioterapia → 422', im_viva.body?.erro?.codigo === 'VACINA_VIVA_CONTRAINDICADA' && !!im_viva.body.erro.detalhes?.motivo, im_viva.body);
+  check('liberação por quem não é médico → 422', (await im_ap('PR-000101', im_scr, im_ls,
+    { liberacao_viva: { medico_id: im_enf, justificativa: 'Surto de sarampo, benefício maior' } })).body?.erro?.codigo === 'MEDICO_INVALIDO');
+  const im_lib = await im_ap('PR-000101', im_scr, im_ls, { liberacao_viva: { medico_id: DRA_ANA, justificativa: 'Surto de sarampo na família; QT suspensa por 4 semanas' } });
+  check('vacina viva com liberação médica registrada', im_lib.status === 201 && im_lib.body.doses[0].liberacao_viva?.medico === 'Dra. Ana Souza'
+        && im_lib.body.esquemas.find((e: any) => e.vacina.startsWith('Tríplice'))?.contraindicada_agora === true, im_lib.body);
+  const im_qc = await call('recepcao', 'POST', '/api/v1/chemo/calculate', { atendimento: qtPc.body?.protocolo, peso: 60, altura: 160, sexo: 'F', idade: 60 });
+  check('prescrição de QT alerta a vacina viva recente', im_qc.body?.alertas?.some((x: string) => /Vacina de vírus vivo \(Tríplice/.test(x)), im_qc.body?.alertas);
+  const im_sj = await im_ap('PR-000102', im_scr, im_ls);
+  check('tríplice viral em paciente fora de quimioterapia, sem liberação', im_sj.status === 201, im_sj.body?.erro);
+  const im_desc = await call('farmacia', 'POST', `/api/v1/immunization/lots/${im_ls.body?.id}/discard`, { motivo: 'Exposição a 12 °C por 3 horas' });
+  check('lote descartado zera as doses', im_desc.body?.doses_disponiveis === 0 && !!im_desc.body.descartado, im_desc.body);
+  check('aplicar de lote descartado → 422', (await im_ap('PR-000103', im_scr, im_ls)).body?.erro?.codigo === 'LOTE_DESCARTADO');
+  const im_cart = (await call('recepcao', 'GET', '/api/v1/immunization/card?prontuario=PR-000102')).body;
+  const im_ehb = im_cart?.esquemas?.find((e: any) => e.vacina === 'Hepatite B'), im_eflu = im_cart?.esquemas?.find((e: any) => e.vacina.startsWith('Influenza'));
+  check('carteira: hepatite B completa, influenza com próxima dose daqui a um ano', im_ehb?.completo && im_ehb.doses_aplicadas === 3 && im_eflu?.completo
+        && im_eflu.proxima_a_partir_de === im_d(365) && im_cart.doses.length === 5, im_cart?.esquemas);
+  const im_t1 = await call('recepcao', 'POST', '/api/v1/immunization/cold-chain', { equipamento: 'Câmara de vacinas 1', atual: 4.5, minima: 3.1, maxima: 6.8 });
+  check('leitura da câmara dentro da faixa', im_t1.status === 201 && !im_t1.body.fora_da_faixa, im_t1.body);
+  check('fora de 2 a 8 °C sem conduta → 422', (await call('recepcao', 'POST', '/api/v1/immunization/cold-chain',
+    { equipamento: 'Câmara de vacinas 1', atual: 7.9, minima: 4, maxima: 9.5 })).body?.erro?.codigo === 'CONDUTA_OBRIGATORIA');
+  check('mínima acima da atual → 400', (await call('recepcao', 'POST', '/api/v1/immunization/cold-chain', { equipamento: 'Câmara de vacinas 1', atual: 3, minima: 4, maxima: 6 })).status === 400);
+  const im_t2 = await call('recepcao', 'POST', '/api/v1/immunization/cold-chain', { equipamento: 'Câmara de vacinas 1', atual: 7.9, minima: 4, maxima: 9.5,
+    conduta: 'Porta mal fechada; ajustada e lote SCR-55 descartado após consulta à coordenação' });
+  check('leitura fora da faixa com conduta', im_t2.body?.fora_da_faixa === true, im_t2.body);
+  const im_pn = (await call('recepcao', 'GET', '/api/v1/immunization')).body;
+  check('painel: aplicações, liberação de vacina viva, leitura fora e vacinas sem estoque', im_pn?.resumo?.aplicacoes_hoje === 3 && im_pn.resumo.aplicacoes_30_dias === 3 && im_pn.resumo.liberacoes_viva_30_dias === 1
+        && im_pn.resumo.leituras_fora_7_dias === 1 && im_pn.resumo.vacinas_sem_estoque >= 7, im_pn?.resumo);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
