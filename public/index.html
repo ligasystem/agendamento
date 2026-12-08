@@ -69,6 +69,7 @@
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
+        <button data-tab="higienizacao">Higienização</button>
         <button data-tab="seguranca">Segurança do paciente</button>
         <button data-tab="indicadores">Indicadores</button>
         <button data-tab="relatorios">Relatórios</button>
@@ -310,6 +311,19 @@
           </div>
           <div id="cvTabela"></div>
         </div>
+      </section>
+
+      <!-- HIGIENIZAÇÃO -->
+      <section id="tab-higienizacao" class="tab" hidden>
+        <div class="toolbar">
+          <select id="hgSituacao"><option value="abertas">Abertas</option><option value="concluidas">Concluídas e canceladas</option><option value="todas">Todas</option></select>
+          <button id="hgRefresh">Atualizar</button>
+          <button id="hgRotina">Gerar concorrente do dia</button>
+          <button id="hgNova" class="primary">Pedir limpeza</button>
+        </div>
+        <p class="muted small">A alta de um leito ocupado abre a limpeza terminal sozinha; o leito só recebe nova internação depois dela. A fila põe primeiro a terminal do leito com reserva mais próxima.</p>
+        <div id="hgResumo" class="ld-resumo"></div>
+        <div id="hgList"></div>
       </section>
 
       <!-- SEGURANÇA DO PACIENTE -->

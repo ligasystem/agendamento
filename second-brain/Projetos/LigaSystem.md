@@ -83,6 +83,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 021 aplicada no Supabase (08/12/2026), antes do merge do PR da Auditoria de contas
 - [x] Segurança do paciente: notificação não punitiva, análise, plano de ação e prazo Notivisa (migration 022) → [[ADR-022 Segurança do paciente e notificação de eventos]]
 - [x] Migration 022 aplicada no Supabase (08/12/2026), antes do merge do PR da Segurança do paciente
+- [x] Higienização: terminal na alta com bloqueio do leito, concorrente diária e checklist (migration 023) → [[ADR-023 Higienização e liberação de leitos]]
+- [ ] Aplicar a migration 023 no Supabase antes do merge do PR da Higienização
 - [ ] Em produção, cadastrar o SUS na aba Convênios (com a cobertura) e o SIGTAP/instrumento dos procedimentos e o CBO/CNS dos médicos (aba SUS BPA → Cadastro SUS)
 - [ ] Em produção, cadastrar os fornecedores reais e conferir o estoque mínimo dos itens
 - [ ] LigaZap: assinar o evento `report.ready` e enviar a `mensagem_whatsapp` ao paciente

@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1570,15 +1570,16 @@ const loadBeds = run(async () => {
   const kind = $('#ltKind').value;
   const leitos = (await api('GET', `/beds/map?data=${$('#ltDate').value}`)).leitos.filter((b) => !kind || b.tipo === kind);
   const conta = (s) => leitos.filter((b) => b.situacao === s).length;
-  const resumo = { total: leitos.length, livres: conta('livre'), reservados: conta('reservado'), ocupados: conta('ocupado') };
+  const resumo = { total: leitos.length, livres: conta('livre'), reservados: conta('reservado'), ocupados: conta('ocupado'), higienizacao: conta('higienizacao') };
   const front = isFront();
-  $('#ltSummary').textContent = `${resumo.total} leito(s): ${resumo.livres} livre(s), ${resumo.reservados} reservado(s), ${resumo.ocupados} ocupado(s)`;
+  $('#ltSummary').textContent = `${resumo.total} leito(s): ${resumo.livres} livre(s), ${resumo.reservados} reservado(s), ${resumo.ocupados} ocupado(s), ${resumo.higienizacao} em higienização`;
   const unidades = {};
   leitos.forEach((b) => (unidades[b.unidade ?? 'Sem unidade'] ??= []).push(b));
   $('#ltList').innerHTML = leitos.length ? Object.entries(unidades).map(([u, lista]) => `
     <h3 class="group-title">${esc(u)}</h3>
     <div class="beds">${lista.map((b) => `<div class="bed ${esc(b.situacao)}">
       <h4>${esc(b.leito)} ${badge(b.situacao)}</h4><div class="sub">${esc(TIPO_LEITO[b.tipo] ?? b.tipo)}</div>
+      ${b.higienizacao ? `<div class="sub">Limpeza terminal ${esc(b.higienizacao.status.replace('_', ' '))} desde ${hhmm(b.higienizacao.desde)}${b.higienizacao.isolamento ? ' · isolamento' : ''}</div>` : ''}
       ${b.reservas.map((r) => `<div class="res"><b>${esc(r.paciente)}</b> <span class="sub">${esc(r.prontuario)}</span>
         <div class="sub">${esc(r.procedimento)} · ${esc(r.protocolo)}</div>
         <div class="sub">${dataHora(r.inicio)} → ${dataHora(r.fim)}</div>
@@ -1586,13 +1587,17 @@ const loadBeds = run(async () => {
           <button class="sm" data-bed="${r.id}" data-st="liberado">${r.status === 'ocupado' ? 'Alta / liberar' : 'Liberar reserva'}</button></div>` : ''}
       </div>`).join('')}</div>`).join('')}</div>`).join('') : '<p class="muted">Nenhum leito cadastrado.</p>';
   document.querySelectorAll('#ltList [data-bed]').forEach((b) => b.onclick = run(async () => {
-    let motivo;
+    let motivo, isolamento;
     if (b.dataset.st === 'liberado') {
-      const r = await ask('Liberar leito', '<p class="muted">O leito volta a ficar livre para novas reservas.</p>', [{ name: 'motivo', label: 'Motivo (alta, transferência, cancelamento…)', required: true }]);
-      if (!r?.motivo) return; motivo = r.motivo;
+      const alta = b.textContent.trim().startsWith('Alta');
+      const r = await ask('Liberar leito', alta ? '<p class="muted">A alta abre a limpeza terminal: o leito só recebe outra internação depois dela.</p>'
+                                                : '<p class="muted">O leito volta a ficar livre para novas reservas.</p>',
+        [{ name: 'motivo', label: 'Motivo (alta, transferência, cancelamento…)', required: true },
+         ...(alta ? [{ name: 'isolamento', label: 'Paciente em isolamento/precaução?', options: [['nao', 'Não'], ['sim', 'Sim (desinfecção na terminal)']] }] : [])]);
+      if (!r?.motivo) return; motivo = r.motivo; isolamento = r.isolamento === 'sim' || undefined;
     }
-    await api('PATCH', `/bed-reservations/${b.dataset.bed}`, { status: b.dataset.st, motivo });
-    toast(b.dataset.st === 'ocupado' ? 'Paciente internado' : 'Leito liberado'); loadBeds();
+    const x = await api('PATCH', `/bed-reservations/${b.dataset.bed}`, { status: b.dataset.st, motivo, isolamento });
+    toast(b.dataset.st === 'ocupado' ? 'Paciente internado' : x.limpeza_terminal_id ? 'Alta registrada: limpeza terminal pedida' : 'Leito liberado'); loadBeds();
   }));
 });
 $('#ltDate').onchange = loadBeds; $('#ltKind').onchange = loadBeds; $('#ltRefresh').onclick = loadBeds;
@@ -1987,4 +1992,68 @@ $('#spNovo').onclick = run(async () => {
   if (f.cpf) body.paciente_cpf = f.cpf.replace(/\D/g, '');
   const e = await api('POST', '/safety-events', body);
   toast(`Evento ${e.codigo} notificado. Obrigado por notificar.`); spAberto = e.id; loadSafety();
+});
+
+// ------------------------------------------------------------------ higienização
+const HG_ITEM = { superficies: 'Superfícies e mobiliário', cama_colchao: 'Cama e colchão', banheiro: 'Banheiro', piso: 'Piso',
+  enxoval: 'Troca de enxoval', residuos: 'Recolhimento de resíduos', desinfeccao_isolamento: 'Desinfecção de isolamento' };
+const minutosTxt = (m) => (m == null ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
+const loadCleaning = run(async () => {
+  const r = await api('GET', `/cleaning?situacao=${$('#hgSituacao').value}`);
+  hgCache = r;
+  const s = r.resumo;
+  $('#hgResumo').innerHTML = `<div><b>${s.pendentes}</b>pendentes</div><div><b>${s.em_andamento}</b>em andamento</div>
+    <div class="${s.leitos_bloqueados ? 'err' : ''}"><b>${s.leitos_bloqueados}</b>leitos aguardando terminal</div><div><b>${minutosTxt(s.maior_espera_min)}</b>maior espera</div>
+    <div><b>${s.concluidas_hoje}</b>concluídas hoje</div><div><b>${minutosTxt(s.terminal_liberacao_media_min)}</b>liberação média do leito (30 dias)</div>
+    <div><b>${minutosTxt(s.terminal_execucao_media_min)}</b>execução média da terminal</div>`;
+  const admin = state.me.papel === 'admin';
+  $('#hgList').innerHTML = table([
+    ['Local', (t) => `<b>${esc(t.local.nome)}</b><div class="sub">${t.local.tipo === 'leito' ? esc(t.local.unidade ?? 'Leito') : 'Sala'}</div>`],
+    ['Tipo', (t) => `${badge(t.tipo)}${t.isolamento ? ` ${badge('isolamento')}` : ''}<div class="sub">${t.origem === 'alta' ? 'na alta' : t.origem === 'rotina' ? 'rotina do dia' : 'pedida'}</div>`],
+    ['Pedido', (t) => `${dataHora(t.pedido.em)}<div class="sub">há ${minutosTxt(t.minutos_desde_pedido)}${t.proxima_reserva ? ` · próxima reserva ${dataHora(t.proxima_reserva)}` : ''}</div>`],
+    ['Situação', (t) => `${badge(t.situacao)}${t.inicio ? `<div class="sub">início ${hhmm(t.inicio.em)} · ${esc(t.inicio.por)}</div>` : ''}${t.conclusao ? `<div class="sub">${t.situacao === 'cancelada' ? esc(t.motivo_cancelamento ?? '') : `${hhmm(t.conclusao.em)} · ${minutosTxt(t.minutos_execucao)} de execução`}</div>` : ''}`],
+    ['', (t) => `<div class="actions">${t.situacao === 'pendente' ? `<button class="sm" data-hg-ini="${t.id}">Iniciar</button>` : ''}
+      ${t.situacao === 'em_andamento' ? `<button class="sm primary" data-hg-fim="${t.id}">Concluir</button>` : ''}
+      ${admin && ['pendente', 'em_andamento'].includes(t.situacao) ? `<button class="sm" data-hg-can="${t.id}">Cancelar</button>` : ''}</div>`],
+  ], r.limpezas);
+  const achar = (id) => r.limpezas.find((t) => t.id === id);
+  document.querySelectorAll('#hgList [data-hg-ini]').forEach((b) => b.onclick = run(async () => {
+    await api('POST', `/cleaning/${b.dataset.hgIni}/start`, {}); toast('Limpeza iniciada'); loadCleaning();
+  }));
+  document.querySelectorAll('#hgList [data-hg-fim]').forEach((b) => b.onclick = run(async () => {
+    const t = achar(b.dataset.hgFim);
+    const html = `<p class="muted small">Marque o que foi feito. ${t.tipo === 'terminal' && t.local.tipo === 'leito' ? 'Ao concluir, o leito fica livre para internação.' : ''}</p>
+      <div class="hg-check">${t.checklist_itens.map((i) => `<label><input type="checkbox" name="item" value="${i}">${HG_ITEM[i] ?? i}</label>`).join('')}</div>`;
+    const p = ask(`Concluir limpeza ${t.tipo} — ${t.local.nome}`, html, [{ name: 'observacao', label: 'Observação (produto, intercorrência)' }]);
+    let marcados = [];
+    document.querySelectorAll('#modalBody [name=item]').forEach((x) => x.onchange = () => {
+      marcados = [...document.querySelectorAll('#modalBody [name=item]:checked')].map((y) => y.value); });
+    const f = await p;
+    if (!f) return;
+    await api('POST', `/cleaning/${t.id}/finish`, { checklist: marcados, observacao: f.observacao || undefined });
+    toast(t.tipo === 'terminal' && t.local.tipo === 'leito' ? `Leito ${t.local.nome} liberado` : 'Limpeza concluída'); loadCleaning();
+  }));
+  document.querySelectorAll('#hgList [data-hg-can]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Cancelar limpeza', '<p class="muted small">Cancelar uma terminal libera o leito sem limpeza registrada.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/cleaning/${b.dataset.hgCan}/cancel`, f); toast('Limpeza cancelada'); loadCleaning();
+  }));
+});
+let hgCache = null;
+$('#hgSituacao').onchange = () => loadCleaning();
+$('#hgRefresh').onclick = () => loadCleaning();
+$('#hgRotina').onclick = run(async () => {
+  const x = await api('POST', '/cleaning/routine', {});
+  toast(x.criadas ? `${x.criadas} limpeza(s) concorrente(s) criada(s)` : 'Todos os leitos ocupados já têm a concorrente de hoje'); loadCleaning();
+});
+$('#hgNova').onclick = run(async () => {
+  const r = hgCache ?? await api('GET', '/cleaning');
+  const locais = [...r.leitos.map((l) => [`leito:${l.id}`, `Leito ${l.nome}${l.unidade ? ` — ${l.unidade}` : ''}`]), ...r.salas.map((x) => [`sala:${x.id}`, `Sala ${x.nome}`])];
+  const f = await ask('Pedir limpeza', '', [{ name: 'local', label: 'Local', options: locais },
+    { name: 'tipo', label: 'Tipo', options: [['terminal', 'Terminal'], ['concorrente', 'Concorrente']] },
+    { name: 'isolamento', label: 'Isolamento/precaução?', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'observacao', label: 'Observação' }]);
+  if (!f) return;
+  const [tipoLocal, id] = f.local.split(':');
+  await api('POST', '/cleaning', { [tipoLocal === 'leito' ? 'leito_id' : 'sala_id']: id, tipo: f.tipo, isolamento: f.isolamento === 'sim', observacao: f.observacao || undefined });
+  toast('Limpeza pedida'); loadCleaning();
 });

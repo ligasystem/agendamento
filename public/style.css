@@ -154,3 +154,11 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-concluido, .b-concluida, .b-incidente_sem_dano { background: var(--ok-bg); color: var(--ok); }
 .b-descartado, .b-cancelada { background: var(--line); color: var(--muted); }
 .b-evento_adverso, .b-moderado, .b-grave, .b-obito, .b-atrasado, .b-atrasada { background: var(--err-bg); color: var(--err); }
+
+/* higienização */
+.bed.higienizacao { border-left-color: var(--info); }
+.b-higienizacao, .b-em_andamento { background: var(--info-bg); color: var(--info); }
+.b-terminal { background: var(--brand-2); color: var(--brand); } .b-concorrente { background: var(--line); color: var(--ink); }
+.b-isolamento { background: var(--err-bg); color: var(--err); }
+.hg-check { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .3rem .9rem; margin: .4rem 0; }
+.hg-check label { display: inline-flex; gap: .35rem; align-items: center; }
