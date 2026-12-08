@@ -14,6 +14,7 @@ import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
 import { laboratorioRecente } from './laboratorio.js';
 import { vacinaVivaRecente } from './imunizacao.js';
+import { avaliacaoNutricionalRecente } from './nutricao.js';
 import { pharmaValidate } from './appointments.js';
 
 const UNIDADES = ['mg/m2', 'mg/kg', 'mg', 'AUC', 'UI/m2'] as const;
@@ -136,6 +137,14 @@ export async function calcular(db: Db, ctx: Ctx, b: z.infer<typeof calculoSchema
   if (lab.PLAQ && lab.PLAQ.valor < 100000) alertas.push(`Plaquetas ${br(lab.PLAQ.valor)}/mm³ (${lab.PLAQ.pedido}): abaixo de 100.000, avaliar adiar o ciclo`);
   const viva = await vacinaVivaRecente(db, a.patient_id);
   if (viva) alertas.push(`Vacina de vírus vivo (${viva.vacina}) aplicada em ${new Date(viva.em).toLocaleDateString('pt-BR')}: avaliar com o médico antes de iniciar`);
+  const nut = await avaliacaoNutricionalRecente(db, a.patient_id);
+  if (nut) {
+    const quando = new Date(nut.em).toLocaleDateString('pt-BR');
+    if (nut.em_risco || nut.caquexia)
+      alertas.push(`${nut.caquexia ? 'Caquexia' : 'Risco nutricional'} (NRS 2002 = ${nut.nrs}) na avaliação ${nut.codigo} de ${quando}: acompanhar com a nutrição`);
+    if (Math.abs(b.peso - nut.peso) / nut.peso > 0.1)
+      alertas.push(`Peso informado difere mais de 10% da avaliação nutricional de ${quando} (${String(nut.peso).replace('.', ',')} kg)`);
+  }
   if (lab.HB && lab.HB.valor < 8) alertas.push(`Hemoglobina ${br(lab.HB.valor)} g/dL (${lab.HB.pedido}): avaliar transfusão`);
   if (crcl !== null && crcl < 30) alertas.push(`Clearance de creatinina ${String(crcl).replace('.', ',')} mL/min: revisar ajuste renal das drogas`);
   const { rows: [ant] } = await db.query(

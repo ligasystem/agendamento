@@ -67,6 +67,7 @@ import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdmini
 import * as lab from '../services/laboratorio.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
+import * as nut from '../services/nutricao.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -834,6 +835,26 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Nutrição: avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética
+api.get('/nutrition', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => nut.painelNutricao(db, req.ctx))); }));
+api.post('/nutrition/assessments', allow(...STAFF), h(async (req, res) => {
+  const b = nut.avaliacaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => nut.avaliar(db, req.ctx, b)));
+}));
+api.post('/nutrition/diets', allow(...STAFF), h(async (req, res) => {
+  const b = nut.dietaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => nut.prescreverDieta(db, req.ctx, b)));
+}));
+api.post('/nutrition/diets/:id/suspend', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = nut.suspensaoDietaSchema.parse(req.body);
+  res.json(await tx(req, (db) => nut.suspenderDieta(db, req.ctx, id, b)));
+}));
+api.get('/nutrition/patient', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ prontuario: z.string().trim().min(1).max(40) }).parse(req.query);
+  res.json(await tx(req, (db) => nut.historico(db, req.ctx, q)));
 }));
 
 // Imunização: catálogo e lotes, aplicação com bloqueio de vacina viva em quimioterapia, carteira e rede de frio

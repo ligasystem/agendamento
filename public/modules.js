@@ -46,7 +46,7 @@ export const MODULOS = [
     descricao: 'Estrutura de acolhimento: leitos, limpeza, rouparia e alimentação.',
     subs: [
       { nome: 'Higienização', desc: 'Limpeza terminal na alta (bloqueia o leito até concluir), concorrente diária e checklist.', status: 'integrado', ir: { tab: 'higienizacao' } },
-      { nome: 'Nutrição', desc: 'Avaliação nutricional e prescrição dietética.', status: 'em_breve' },
+      { nome: 'Nutrição', desc: 'Avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética oral ou enteral, alerta na quimioterapia.', status: 'integrado', ir: { tab: 'nutricao' } },
       { nome: 'Rouparia', desc: 'Enxoval, lavanderia e distribuição por setor.', status: 'em_breve' },
       { nome: 'Gestão de Leitos / Camas', desc: 'Mapa de leitos do dia: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos' } },
       { nome: 'Conforto e Dietas', desc: 'Cardápios, dietas especiais e acompanhantes.', status: 'em_breve' },

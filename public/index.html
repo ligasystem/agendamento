@@ -70,6 +70,7 @@
         <button data-tab="laboratorio">Laboratório</button>
         <button data-tab="ccih">CCIH</button>
         <button data-tab="imunizacao">Imunização</button>
+        <button data-tab="nutricao">Nutrição</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
         <button data-tab="sangue">Agência transfusional</button>
@@ -536,6 +537,22 @@
         <div id="imAplic"></div>
         <h3 class="mn-h">Rede de frio (7 dias)</h3>
         <div id="imFrio"></div>
+      </section>
+
+      <section id="tab-nutricao" class="tab" hidden>
+        <div class="toolbar">
+          <button id="nuRefresh">Atualizar</button>
+          <button id="nuAvaliar" class="primary">Avaliação nutricional</button>
+          <button id="nuDieta">Prescrição dietética</button>
+          <button id="nuHist">Histórico</button>
+        </div>
+        <p class="muted small">A avaliação calcula IMC, perda de peso, a triagem NRS 2002 (em risco a partir de 3) e o critério de caquexia, com reavaliação em 15 dias (em risco ou caquexia) ou 30 dias. A prescrição dietética parte de uma avaliação dos últimos 30 dias e substitui a anterior. A prescrição de quimioterapia avisa risco nutricional e peso diferente da última avaliação.</p>
+        <div id="nuResumo" class="ld-resumo"></div>
+        <div id="nuDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Pacientes avaliados</h3>
+        <div id="nuPacientes"></div>
+        <h3 class="mn-h">Dietas ativas</h3>
+        <div id="nuDietas"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>
