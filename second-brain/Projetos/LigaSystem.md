@@ -127,7 +127,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] SAC / Ouvidoria: manifestações com prazo em dias úteis, parecer, resposta, reabertura e pesquisa de satisfação com NPS (migration 041) → [[ADR-041 SAC, ouvidoria com prazo e pesquisa de satisfação (NPS)]]
 - [x] Migration 041 aplicada no Supabase (08/12/2026), antes do merge do PR do SAC
 - [x] Tesouraria: caixa da recepção com turnos, recebimento particular com troco, sangria, estorno, fechamento cego e conferência (migration 042) → [[ADR-042 Tesouraria, caixa da recepção com fechamento cego]]
-- [ ] Aplicar a migration 042 no Supabase antes do merge do PR da Tesouraria
+- [x] Migration 042 aplicada no Supabase (08/12/2026), antes do merge do PR da Tesouraria
 - [ ] Cadastrar os caixas (guichês) em produção (admin, aba Caixa)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
