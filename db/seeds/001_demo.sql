@@ -341,3 +341,13 @@ INSERT INTO cme_kits (id, tenant_id, code, name, kind) VALUES
  ('44000000-0000-4000-8000-000000000001', :A, 'CX-MAMA-01', 'Caixa de mastectomia 01', 'caixa'),
  ('44000000-0000-4000-8000-000000000002', :A, 'CX-MAMA-02', 'Caixa de mastectomia 02', 'caixa'),
  ('44000000-0000-4000-8000-000000000003', :A, 'PCT-BIOP-01', 'Pacote de biópsia 01', 'pacote');
+
+-- Agência transfusional: bolsas de demonstração recebidas do hemocentro
+INSERT INTO blood_units (id, tenant_id, bag_number, component, abo, rh, volume_ml, irradiated, leukoreduced, expires_at, supplier, received_by) VALUES
+ ('45000000-0000-4000-8000-000000000001', :A, 'HC-26-100001', 'hemacias', 'O', 'neg', 290, true,  true,  now() + interval '30 days', 'Hemocentro Regional', 'seed'),
+ ('45000000-0000-4000-8000-000000000002', :A, 'HC-26-100002', 'hemacias', 'O', 'pos', 300, false, true,  now() + interval '25 days', 'Hemocentro Regional', 'seed'),
+ ('45000000-0000-4000-8000-000000000003', :A, 'HC-26-100003', 'hemacias', 'A', 'pos', 280, true,  true,  now() + interval '20 days', 'Hemocentro Regional', 'seed'),
+ ('45000000-0000-4000-8000-000000000004', :A, 'HC-26-100004', 'hemacias', 'B', 'pos', 285, false, false, now() + interval '15 days', 'Hemocentro Regional', 'seed'),
+ ('45000000-0000-4000-8000-000000000005', :A, 'HC-26-200001', 'plaquetas', 'A', 'pos', 250, true,  true,  now() + interval '3 days',  'Hemocentro Regional', 'seed'),
+ ('45000000-0000-4000-8000-000000000006', :A, 'HC-26-200002', 'plaquetas', 'O', 'pos', 240, true,  true,  now() + interval '30 hours', 'Hemocentro Regional', 'seed'),
+ ('45000000-0000-4000-8000-000000000007', :A, 'HC-26-300001', 'plasma', 'AB', 'pos', 200, false, false, now() + interval '300 days', 'Hemocentro Regional', 'seed');

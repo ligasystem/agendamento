@@ -177,3 +177,10 @@ label.inline > input { margin-top: 0; width: auto; }
 .b-iniciado_fora_do_prazo, .b-maligno { background: var(--err-bg); color: var(--err); }
 .sp-det table.kv th { text-align: left; color: var(--muted); font-weight: 500; width: 11rem; vertical-align: top; padding: .2rem .8rem .2rem 0; }
 .sp-det table.kv td { padding: .2rem 0; }
+
+/* Agência transfusional */
+.b-reservada { background: var(--info-bg); color: var(--info); }
+.b-disponivel, .b-transfundida { background: var(--ok-bg); color: var(--ok); }
+.b-interrompida, .b-descartada, .b-vencida, .b-emergencia { background: var(--err-bg); color: var(--err); }
+.b-devolvida { background: var(--warn-bg); color: var(--warn); }
+.bs-estoque td.zero { color: var(--muted); } .bs-estoque td { text-align: center; } .bs-estoque td:first-child { text-align: left; }

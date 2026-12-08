@@ -66,6 +66,7 @@
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="laudos">Laudos</button>
         <button data-tab="patologia">Anatomia patológica</button>
+        <button data-tab="sangue">Agência transfusional</button>
         <button data-tab="manutencao">Manutenção</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
@@ -453,6 +454,23 @@
       </section>
 
       <!-- GESTÃO DE LAUDOS -->
+      <section id="tab-sangue" class="tab" hidden>
+        <div class="toolbar">
+          <button id="bsRefresh">Atualizar</button>
+          <button id="bsBolsa">Receber bolsa</button>
+          <button id="bsSolicitar" class="primary">Solicitar transfusão</button>
+        </div>
+        <p class="muted small">Solicitação com a tipagem ABO/Rh do paciente → reserva das bolsas (compatibilidade, irradiada/filtrada e prova cruzada conferidas) → conferência do número da bolsa à beira do leito → fim com sinais vitais. Reação transfusional abre notificação na Segurança do paciente (hemovigilância).</p>
+        <div id="bsResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Estoque disponível</h3>
+        <div id="bsEstoque"></div>
+        <h3 class="mn-h">Solicitações (abertas e últimos 30 dias)</h3>
+        <div id="bsSols"></div>
+        <div id="bsDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Bolsas em estoque</h3>
+        <div id="bsBolsas"></div>
+      </section>
+
       <section id="tab-patologia" class="tab" hidden>
         <div class="toolbar">
           <select id="ptSituacao">

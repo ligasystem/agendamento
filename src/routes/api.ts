@@ -55,6 +55,9 @@ import { abrirCarga, atualizarKit, biologicoSchema, cargaSchema, criarKit, devol
 import { cancelamentoSchema as cancelamentoApSchema, cancelarExameAp, coletaSchema, comunicacaoSchema, comunicarResultado,
   enviarAoLaboratorio, envioSchema, informarInicioTratamento, listaApSchema, obterExameAp, painelAp, registrarColeta,
   registrarResultadoAp, resultadoSchema as resultadoApSchema, tratamentoSchema } from '../services/anatomiaPatologica.js';
+import { bolsaSchema, cancelamentoStSchema, cancelarSolicitacao, descartarBolsa, descarteSchema, devolucaoSchema, devolverBolsa,
+  fimSchema, finalizarTransfusao, iniciarTransfusao, inicioSchema, obterSolicitacao, painelAgencia, receberBolsa, reservaSchema,
+  reservarBolsas, solicitacaoSchema, solicitarTransfusao } from '../services/agenciaTransfusional.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -779,6 +782,45 @@ api.post('/cme/loads/:id/result', allow(...STAFF), h(async (req, res) => {
 api.post('/cme/loads/:id/biological', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = biologicoSchema.parse(req.body);
   res.json(await tx(req, (db) => registrarBiologico(db, req.ctx, id, b)));
+}));
+
+// Agência transfusional: bolsas, solicitação com tipagem, reserva com prova cruzada, transfusão e reação (hemovigilância)
+api.get('/blood-bank', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => painelAgencia(db, req.ctx))); }));
+api.post('/blood-bank/units', allow(...STAFF), h(async (req, res) => {
+  const b = bolsaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => receberBolsa(db, req.ctx, b)));
+}));
+api.post('/blood-bank/units/:id/discard', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = descarteSchema.parse(req.body);
+  res.json(await tx(req, (db) => descartarBolsa(db, req.ctx, id, b)));
+}));
+api.post('/blood-bank/requests', allow(...STAFF), h(async (req, res) => {
+  const b = solicitacaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => solicitarTransfusao(db, req.ctx, b)));
+}));
+api.get('/blood-bank/requests/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterSolicitacao(db, req.ctx, id)));
+}));
+api.post('/blood-bank/requests/:id/reserve', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = reservaSchema.parse(req.body);
+  res.json(await tx(req, (db) => reservarBolsas(db, req.ctx, id, b)));
+}));
+api.post('/blood-bank/requests/:id/cancel', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = cancelamentoStSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelarSolicitacao(db, req.ctx, id, b)));
+}));
+api.post('/blood-bank/transfusions/:id/start', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = inicioSchema.parse(req.body);
+  res.json(await tx(req, (db) => iniciarTransfusao(db, req.ctx, id, b)));
+}));
+api.post('/blood-bank/transfusions/:id/finish', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = fimSchema.parse(req.body);
+  res.json(await tx(req, (db) => finalizarTransfusao(db, req.ctx, id, b)));
+}));
+api.post('/blood-bank/transfusions/:id/return', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = devolucaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => devolverBolsa(db, req.ctx, id, b)));
 }));
 
 // Anatomia patológica: coleta → laboratório → laudo → comunicação; prazos de 30 dias (laudo) e 60 dias (tratamento)
