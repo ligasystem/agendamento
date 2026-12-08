@@ -89,7 +89,7 @@ export const MODULOS = [
       { nome: 'Gestão de Autorizações / Guias', desc: 'Agendamentos aguardando autorização do convênio.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'pendente_autorizacao' } },
       { nome: 'SUS AIH', desc: 'Autorização de internação hospitalar.', status: 'em_breve' },
       { nome: 'SUS APAC', desc: 'APAC de quimioterapia e radioterapia: solicitação, autorização, produção por competência e CSV para o SIA.', status: 'integrado', ir: { tab: 'apac' } },
-      { nome: 'SUS BPA', desc: 'Boletim de produção ambulatorial.', status: 'em_breve' },
+      { nome: 'SUS BPA', desc: 'Produção ambulatorial do SUS por competência: BPA-C e BPA-I, pendências de cadastro, fechamento e CSV.', status: 'integrado', ir: { tab: 'bpa' } },
       { nome: 'Glosas e Recursos', desc: 'Glosas do demonstrativo, prazo de recurso, decisão da operadora e quanto foi recuperado.', status: 'integrado', ir: { tab: 'glosas' } },
     ],
   },

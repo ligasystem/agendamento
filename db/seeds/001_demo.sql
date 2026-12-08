@@ -317,3 +317,21 @@ INSERT INTO suppliers (id, tenant_id, name, cnpj, email, phone) VALUES
  ('44000000-0000-4000-8000-000000000001', :A, 'Distribuidora Hospitalar Demo', '11222333000181', 'pedidos@distribuidora.example', '+551130000001');
 INSERT INTO inventory_items (id, tenant_id, code, name, category, unit, quantity_on_hand, min_stock, lot, expires_at) VALUES
  ('80000000-0000-4000-8000-000000000030', :A, 'INS-SF100', 'Soro fisiológico 0,9% 100 mL', 'insumo', 'fr', 8, 20, 'SF-2601', '2027-10-31');
+
+-- SUS BPA: o SUS como fonte pagadora (consultas e exames sem autorização prévia), SIGTAP/instrumento dos procedimentos
+-- e CBO dos médicos. Códigos de demonstração: confira na tabela SIGTAP vigente antes de usar em produção.
+INSERT INTO insurers (id, tenant_id, name, ans_code, kind) VALUES
+ ('50000000-0000-4000-8000-000000000004', :A, 'SUS', NULL, 'sus');
+INSERT INTO coverage_rules (tenant_id, insurer_id, plan_id, procedure_id, covered, requires_authorization, negotiated_price)
+SELECT :A, '50000000-0000-4000-8000-000000000004', NULL, p.id, true, false, 0
+  FROM procedures p WHERE p.tenant_id = :A AND p.appointment_type IN ('consulta','exame','medicacao');
+UPDATE procedures SET sigtap_code = '0301010072', sus_instrument = 'bpa_i'                        -- consulta médica em atenção especializada
+ WHERE tenant_id = :A AND appointment_type = 'consulta';
+UPDATE procedures SET sigtap_code = '0202020380', sus_instrument = 'bpa_c', sus_cbo = '221205' WHERE id = '70000000-0000-4000-8000-000000000016';   -- hemograma
+UPDATE procedures SET sigtap_code = '0205020046', sus_instrument = 'bpa_i' WHERE id = '70000000-0000-4000-8000-000000000013';   -- US abdome total
+UPDATE procedures SET sigtap_code = '0206020031', sus_instrument = 'bpa_i' WHERE id = '70000000-0000-4000-8000-000000000011';   -- TC de tórax
+UPDATE procedures SET sigtap_code = '0304050016', sus_instrument = 'apac'  WHERE id IN ('70000000-0000-4000-8000-000000000030',
+                                                                                         '70000000-0000-4000-8000-000000000031'); -- quimioterapia (APAC)
+UPDATE procedures SET sigtap_code = '0304010286', sus_instrument = 'apac'  WHERE id = '70000000-0000-4000-8000-000000000017';   -- radioterapia (APAC)
+UPDATE professionals SET cbo = '225121' WHERE id = '30000000-0000-4000-8000-000000000001';   -- Dra. Ana: médico oncologista clínico
+UPDATE professionals SET cbo = '225255' WHERE id = '30000000-0000-4000-8000-000000000003';   -- Dra. Carla: médico mastologista

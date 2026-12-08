@@ -568,6 +568,70 @@ async function main() {
   const audT = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${dt[0].id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do título (lançamento do pedido, pagamento)', audT.join() === 'lancamento_pedido,pagamento', audT);
 
+  section('11k. SUS BPA: produção ambulatorial, pendências de cadastro e fechamento da competência');
+  const SUS = '50000000-0000-4000-8000-000000000004', BRUNO = '30000000-0000-4000-8000-000000000002', DRA_ANA = '30000000-0000-4000-8000-000000000001';
+  const COMP = today().slice(0, 7);
+  check('recepção não acessa o BPA', (await call('recepcao', 'GET', `/api/v1/bpa?competencia=${COMP}`)).status === 403);
+  const setup = (await call('faturamento', 'GET', '/api/v1/bpa/setup')).body;
+  check('cadastro SUS: consulta com SIGTAP e BPA-I; médica com CBO', setup?.procedimentos?.find((p: any) => p.codigo === '10101012-ONC1')?.sigtap_formatado === '03.01.01.007-2'
+        && setup.procedimentos.find((p: any) => p.codigo === '10101012-ONC1').instrumento === 'bpa_i' && setup.profissionais.find((p: any) => p.id === DRA_ANA)?.cbo === '225121', setup?.procedimentos?.[0]);
+  check('SIGTAP sem instrumento → 400', (await call('faturamento', 'PATCH', '/api/v1/bpa/setup/procedures/70000000-0000-4000-8000-000000000012', { sigtap: '0207030014', instrumento: null })).status === 400);
+  check('paciente com CNS inválido → 400', (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(901), convenio_id: SUS, cns: '123456789012345' })).status === 400);
+  const pSus = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(901), cpf: '31415926590', nome: 'Rosa SUS Teste', data_nascimento: '1960-05-10', convenio_id: SUS });
+  check('paciente SUS cadastrado sem CNS', pSus.status === 201 && pSus.body.convenio === 'SUS' && pSus.body.cns === null, pSus.body);
+  const DS = weekday(7);
+  const bk = (proc: string, hora: string, sala: string, prof?: string) => call('recepcao', 'POST', '/api/v1/appointments',
+    { procedimento_id: proc, inicio: `${DS}T${hora}:00-03:00`, sala_id: sala, profissional_id: prof, paciente: { cpf: pSus.body.cpf }, convenio_id: SUS });
+  const susAg = [await bk('10101012-ONC1', '14:00', '40000000-0000-4000-8000-000000000001', DRA_ANA), await bk('10101012-HEM1', '15:00', '40000000-0000-4000-8000-000000000002', BRUNO),
+                 await bk('40304361-LAB', '16:00', '40000000-0000-4000-8000-000000000015'), await bk('40304361-LAB', '16:30', '40000000-0000-4000-8000-000000000015')];
+  check('4 atendimentos SUS agendados (consultas e coletas)', susAg.every((a) => a.status === 201), susAg.map((a) => a.body?.erro ?? a.body?.financeiro));
+  // simula atendimentos feitos no início do mês corrente (não se agenda no passado): realiza e traz as datas para o dia 1º
+  const paraOInicioDoMes = async (ids: string[]) => {
+    for (const id of ids) await call('recepcao', 'PATCH', `/api/v1/appointments/${id}/status`, { status: 'realizado' });
+    const dias = Math.round((Date.parse(DS) - Date.parse(`${COMP}-01`)) / 864e5);
+    const cl = await pool.connect();
+    await cl.query('BEGIN'); await cl.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+    await cl.query(`UPDATE appointments SET start_at = start_at - $2 * interval '1 day', end_at = end_at - $2 * interval '1 day' WHERE id = ANY($1)`, [ids, dias]);
+    await cl.query('COMMIT'); cl.release();
+  };
+  await paraOInicioDoMes(susAg.map((a) => a.body.id));
+  const bpa1 = (await call('faturamento', 'GET', `/api/v1/bpa?competencia=${COMP}`)).body;
+  const cods = (bpa1?.pendencias ?? []).map((p: any) => p.codigo).sort().join();
+  check('pendências: CNS da paciente (2 consultas), CBO e CNS do médico sem cadastro', cods === 'SEM_CBO,SEM_CNS_PACIENTE,SEM_CNS_PACIENTE,SEM_CNS_PROFISSIONAL', bpa1?.pendencias);
+  check('BPA-C: 2 coletas consolidadas no CBO padrão do procedimento', bpa1?.consolidado?.length === 1 && bpa1.consolidado[0].quantidade === 2
+        && bpa1.consolidado[0].cbo === '221205' && bpa1.consolidado[0].sigtap === '0202020380' && bpa1.individualizado.length === 0 && bpa1.situacao === 'aberta', bpa1);
+  check('fechar com pendências → 422', (await call('faturamento', 'POST', '/api/v1/bpa/close', { competencia: COMP })).body?.erro?.codigo === 'BPA_COM_PENDENCIAS');
+  check('fechar competência futura → 422', (await call('faturamento', 'POST', '/api/v1/bpa/close', { competencia: '2999-01' })).body?.erro?.codigo === 'COMPETENCIA_FUTURA');
+  const prev = await fetch(`${BASE}/api/v1/bpa/export?competencia=${COMP}&tipo=consolidado`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+  const prevTxt = await prev.text();
+  check('CSV do BPA-C sai como prévia enquanto a competência está aberta', /-previa\.csv/.test(prev.headers.get('content-disposition') ?? '') && prevTxt.includes('02.02.02.038-0;'), prevTxt);
+  check('recepção grava o CNS no cadastro do paciente', (await call('recepcao', 'PATCH', `/api/v1/patients/${pSus.body.id}`, { cns: '700000000000013' })).body?.cns === '700000000000013');
+  check('faturamento completa o CNS pela aba BPA (CNS inválido → 400)', (await call('faturamento', 'PATCH', `/api/v1/bpa/setup/patients/${pSus.body.id}`, { cns: '700000000000014' })).status === 400
+        && (await call('faturamento', 'PATCH', `/api/v1/bpa/setup/patients/${pSus.body.id}`, { cns: '700 0000 0000 0013' })).body?.cns === '700000000000013');
+  const prof = await call('faturamento', 'PATCH', `/api/v1/bpa/setup/professionals/${BRUNO}`, { cbo: '225185', cns: '7000 0000 0000 021' });
+  check('faturamento completa CBO e CNS do médico', prof.body?.cbo === '225185' && prof.body.cns === '700000000000021', prof.body);
+  const bpa2 = (await call('faturamento', 'GET', `/api/v1/bpa?competencia=${COMP}`)).body;
+  check('sem pendências: 2 linhas de BPA-I e total 4', bpa2?.pendencias?.length === 0 && bpa2.individualizado.length === 2 && bpa2.resumo.total === 4
+        && bpa2.individualizado.every((i: any) => i.cns_paciente === '700000000000013'), bpa2?.resumo);
+  const fch = await call('faturamento', 'POST', '/api/v1/bpa/close', { competencia: COMP });
+  check('competência fechada com o total apresentado', fch.body?.situacao === 'fechada' && fch.body.fechamento?.quantidade === 4, fch.body);
+  check('fechar de novo → 409', (await call('faturamento', 'POST', '/api/v1/bpa/close', { competencia: COMP })).body?.erro?.codigo === 'BPA_JA_FECHADO');
+  const tarde = await bk('40304361-LAB', '17:00', '40000000-0000-4000-8000-000000000015');
+  await paraOInicioDoMes([tarde.body.id]);
+  const bpa3 = (await call('faturamento', 'GET', `/api/v1/bpa?competencia=${COMP}`)).body;
+  check('atendimento lançado depois do fechamento aparece como divergência (retrato mantido)', bpa3?.situacao === 'fechada' && bpa3.consolidado[0].quantidade === 2
+        && bpa3.divergencias?.novos?.join() === tarde.body.protocolo, bpa3?.divergencias);
+  const fin = await fetch(`${BASE}/api/v1/bpa/export?competencia=${COMP}&tipo=individualizado`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+  const finTxt = await fin.text();
+  check('CSV do BPA-I da competência fechada (CNS formatado)', !/previa/.test(fin.headers.get('content-disposition') ?? '') && finTxt.split('\r\n').length === 4
+        && finTxt.includes('700 0000 0000 0013'), finTxt);
+  check('faturamento não reabre → 403', (await call('faturamento', 'POST', '/api/v1/bpa/reopen', { competencia: COMP, motivo: 'Coleta esquecida' })).status === 403);
+  const reab = await call('admin', 'POST', '/api/v1/bpa/reopen', { competencia: COMP, motivo: 'Coleta esquecida' });
+  check('admin reabre: produção volta a ser a atual (3 coletas)', reab.body?.situacao === 'reaberta' && reab.body.consolidado[0].quantidade === 3 && reab.body.fechamento?.reaberta?.motivo === 'Coleta esquecida', reab.body);
+  check('fecha de novo com o total corrigido', (await call('faturamento', 'POST', '/api/v1/bpa/close', { competencia: COMP })).body?.fechamento?.quantidade === 5);
+  const audB = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${BRUNO}`)).body?.eventos ?? []).map((e: any) => e.acao);
+  check('cadastro SUS do profissional auditado', audB.includes('cadastro_sus'), audB);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

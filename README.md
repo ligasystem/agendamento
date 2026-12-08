@@ -76,6 +76,7 @@ db/migrations/014_laudos.sql      gestão de laudos: fila, prazo, achado crític
 db/migrations/015_glosas.sql      glosas de convênio e recursos
 db/migrations/016_compras.sql     compras: fornecedores e pedidos com entrada no estoque
 db/migrations/017_contas_pagar.sql contas a pagar: títulos do pedido recebido e avulsos
+db/migrations/018_bpa.sql          SUS BPA: SIGTAP/instrumento, CBO e fechamento da competência
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
 src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos, glosas, compras
@@ -139,6 +140,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
   (o arquivo oficial do DATASUS não é gerado aqui). Exige o CNS do paciente. Ver ADR-011.
+- **SUS BPA:** produção ambulatorial do SUS (consultas e exames realizados com o SUS como pagador) por competência,
+  em BPA-C (por SIGTAP, CBO e idade) e BPA-I (por atendimento, com CNS). Sessões cobertas por APAC ficam fora. Pendências
+  de cadastro (SIGTAP, CBO, CNS, nascimento) são corrigidas na própria aba e impedem o fechamento. O fechamento guarda o
+  retrato apresentado e aponta o que mudou depois; só o admin reabre. CSV de BPA-C e BPA-I. Ver ADR-017.
 - **Leitos:** mapa do dia por unidade (livre, reservado, ocupado), com filtro por tipo (enfermaria, apartamento, UTI). A recepção interna (reservado → ocupado) e dá alta ou
   libera a reserva com motivo; tudo auditado.
 - **Indicadores:** por período, ocupação da grade por agenda (na infusão, por poltrona), ocupação de leitos, absenteísmo,

@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, glosas: loadDenials, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -400,6 +400,7 @@ function patientForm(p = null) {
       <label>Carteirinha <input name="carteirinha" value="${v('carteirinha')}"></label>
       <label>Validade <input name="carteirinha_validade" type="date" value="${v('carteirinha_validade')}"></label>
     </div>
+    <label>CNS: Cartão Nacional de Saúde (obrigatório para faturar pelo SUS) <input name="cns" inputmode="numeric" maxlength="18" value="${v('cns')}"></label>
     <p class="error" id="pfErr"></p>`;
   const body = $('#modalBody');
   const conv = body.querySelector('[name=convenio_id]');
@@ -657,6 +658,100 @@ $('#apExport').onclick = run(async () => {
   Object.assign(document.createElement('a'), { href: url, download: `ligasystem-apac-${comp}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
   toast(`Competência ${fmtComp(comp)}: ${r.headers.get('x-total-linhas') ?? '?'} APAC(s)`);
+});
+
+// ------------------------------------------------------------------ SUS BPA
+const fmtSig = (c) => (c ? `${c.slice(0, 2)}.${c.slice(2, 4)}.${c.slice(4, 6)}.${c.slice(6, 9)}-${c.slice(9)}` : '—');
+const INSTR_SUS = [['', '— (não fatura pelo SUS)'], ['bpa_i', 'BPA-I (individualizado)'], ['bpa_c', 'BPA-C (consolidado)'], ['apac', 'APAC']];
+let bpCache = null;
+const loadBpa = run(async () => {
+  if (!$('#bpComp').value) $('#bpComp').value = today().slice(0, 7);
+  const r = bpCache = await api('GET', `/bpa?competencia=${$('#bpComp').value}`);
+  const s = r.resumo;
+  $('#bpResumo').innerHTML = `<div><b>${badge(r.situacao)}</b>${r.fechamento && r.situacao === 'fechada' ? `por ${esc(r.fechamento.por)}` : 'competência'}</div>
+    <div><b>${s.bpa_c}</b>no BPA-C</div><div><b>${s.bpa_i}</b>no BPA-I</div><div><b>${s.na_apac}</b>na APAC</div>
+    <div class="${s.sem_apac ? 'err' : ''}"><b>${s.sem_apac}</b>sem APAC</div><div class="${s.pendencias ? 'err' : ''}"><b>${s.pendencias}</b>pendência(s)</div>`;
+  $('#bpFechar').hidden = r.situacao === 'fechada';
+  $('#bpReabrir').hidden = r.situacao !== 'fechada' || state.me?.papel !== 'admin';
+  const div = r.divergencias && (r.divergencias.novos.length || r.divergencias.removidos.length)
+    ? `<p class="error">⚠ Mudou depois do fechamento: ${r.divergencias.novos.length ? `entraram ${r.divergencias.novos.map(esc).join(', ')}` : ''}${
+        r.divergencias.removidos.length ? ` · saíram ${r.divergencias.removidos.map(esc).join(', ')}` : ''}. Reabra (admin) e feche de novo para reapresentar.</p>` : '';
+  const acaoPend = (p) => p.procedimento_id ? `<button class="sm" data-bp-proc="${p.procedimento_id}">Corrigir procedimento</button>`
+    : p.profissional_id ? `<button class="sm" data-bp-prof="${p.profissional_id}">Corrigir profissional</button>`
+    : p.paciente_id && p.codigo === 'SEM_CNS_PACIENTE' ? `<button class="sm" data-bp-pac="${p.paciente_id}">Informar CNS</button>` : '';
+  $('#bpAlertas').innerHTML = div + (r.pendencias.length ? `<h3 class="mn-h">Pendências (impedem o fechamento)</h3>` + table([
+      ['Atendimento', (p) => `${esc(p.paciente)}<div class="sub">${esc(p.protocolo)}</div>`], ['Pendência', (p) => esc(p.mensagem)], ['', acaoPend]], r.pendencias) : '')
+    + (r.avisos.length ? `<h3 class="mn-h">Sem APAC autorizada (não entram no BPA)</h3>` + table([
+      ['Atendimento', (p) => `${esc(p.paciente)}<div class="sub">${esc(p.protocolo)}</div>`], ['Aviso', (p) => esc(p.mensagem)]], r.avisos) : '');
+  $('#bpC').innerHTML = table([['SIGTAP', (c) => fmtSig(c.sigtap)], ['Procedimento', (c) => esc(c.procedimento)], ['CBO', (c) => esc(c.cbo)],
+    ['Idade', (c) => c.idade], ['Quantidade', (c) => `<b>${c.quantidade}</b>`]], r.consolidado);
+  $('#bpI').innerHTML = table([['Data', (i) => diaBR(i.data)], ['Paciente', (i) => `${esc(i.paciente)}<div class="sub">CNS ${esc(i.cns_paciente)} · ${i.idade} anos</div>`],
+    ['Procedimento', (i) => `${esc(i.procedimento)}<div class="sub">${fmtSig(i.sigtap)}</div>`],
+    ['Profissional', (i) => `${esc(i.profissional)}<div class="sub">CBO ${esc(i.cbo)} · CNS ${esc(i.cns_profissional)}</div>`]], r.individualizado);
+
+  const acao = (attr, fn) => document.querySelectorAll(`#bpAlertas [${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadBpa(); }));
+  acao('data-bp-proc', editarProcSus);
+  acao('data-bp-prof', editarProfSus);
+  acao('data-bp-pac', async (id) => {
+    const f = await ask('CNS do paciente', '<p class="muted">Cartão Nacional de Saúde, 15 dígitos.</p>', [{ name: 'cns', label: 'CNS', required: true }]);
+    if (!f) return false;
+    await api('PATCH', `/bpa/setup/patients/${id}`, { cns: f.cns }); toast('CNS gravado'); return true;
+  });
+});
+async function editarProcSus(id) {
+  const p = (await api('GET', '/bpa/setup')).procedimentos.find((x) => x.id === id);
+  const pr = ask(`SUS: ${p.nome}`, `<p class="muted">${esc(p.codigo)}. Confira o código na tabela SIGTAP vigente.</p>`, [
+    { name: 'instrumento', label: 'Instrumento de registro', options: INSTR_SUS },
+    { name: 'sigtap', label: 'Código SIGTAP (10 dígitos)', value: p.sigtap ?? '' },
+    { name: 'cbo_padrao', label: 'CBO padrão, quando não há profissional no atendimento (opcional)', value: p.cbo_padrao ?? '' }]);
+  $('#modalBody [name=instrumento]').value = p.instrumento ?? '';   // o ask() abre com a 1ª opção
+  const f = await pr;
+  if (!f) return false;
+  await api('PATCH', `/bpa/setup/procedures/${id}`, { instrumento: f.instrumento || null, sigtap: f.instrumento ? f.sigtap : null, cbo_padrao: f.cbo_padrao || null });
+  toast('Procedimento atualizado'); return true;
+}
+async function editarProfSus(id) {
+  const p = (await api('GET', '/bpa/setup')).profissionais.find((x) => x.id === id);
+  const f = await ask(`SUS: ${p.nome}`, `<p class="muted">${esc(p.conselho ?? '')}</p>`, [
+    { name: 'cbo', label: 'CBO (6 dígitos)', value: p.cbo ?? '' }, { name: 'cns', label: 'CNS do profissional (15 dígitos)', value: p.cns ?? '' }]);
+  if (!f) return false;
+  await api('PATCH', `/bpa/setup/professionals/${id}`, { cbo: f.cbo || null, cns: f.cns || null });
+  toast('Profissional atualizado'); return true;
+}
+$('#bpComp').onchange = loadBpa; $('#bpRefresh').onclick = loadBpa;
+const baixarBpa = (tipo) => run(async () => {
+  const comp = $('#bpComp').value;
+  const r = await fetch(`/api/v1/bpa/export?competencia=${comp}&tipo=${tipo}`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? `ligasystem-bpa-${comp}.csv`;
+  const url = URL.createObjectURL(await r.blob());
+  Object.assign(document.createElement('a'), { href: url, download: nome }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  toast(`${nome.includes('previa') ? 'Prévia' : 'Competência fechada'}: ${r.headers.get('x-total-linhas') ?? '?'} linha(s)`);
+});
+$('#bpExpC').onclick = baixarBpa('consolidado'); $('#bpExpI').onclick = baixarBpa('individualizado');
+$('#bpFechar').onclick = run(async () => {
+  const f = await ask('Fechar competência', `<p class="muted">Guarda o retrato de ${fmtComp($('#bpComp').value)} apresentado ao SUS. Depois, só o admin reabre.</p>`, []);
+  if (!f) return;
+  await api('POST', '/bpa/close', { competencia: $('#bpComp').value }); toast('Competência fechada'); loadBpa();
+});
+$('#bpReabrir').onclick = run(async () => {
+  const f = await ask('Reabrir competência', '<p class="muted">A produção volta a ser a atual. Feche de novo para reapresentar.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+  if (!f?.motivo) return;
+  await api('POST', '/bpa/reopen', { competencia: $('#bpComp').value, motivo: f.motivo }); toast('Competência reaberta'); loadBpa();
+});
+$('#bpCadastro').onclick = run(async () => {
+  const c = await api('GET', '/bpa/setup');
+  $('#modalBody').innerHTML = `<h2>Cadastro SUS</h2><p class="muted">SIGTAP e instrumento dos procedimentos; CBO e CNS dos profissionais.</p>
+    <h3>Procedimentos</h3>${table([['Procedimento', (p) => `${esc(p.nome)}<div class="sub">${esc(p.codigo)}</div>`],
+      ['SIGTAP', (p) => fmtSig(p.sigtap)], ['Instrumento', (p) => esc(p.instrumento_nome ?? '—')],
+      ['', (p) => `<button class="sm" data-bp-proc="${p.id}">Editar</button>`]], c.procedimentos)}
+    <h3>Profissionais</h3>${table([['Profissional', (p) => `${esc(p.nome)}<div class="sub">${esc(p.conselho ?? '')}</div>`],
+      ['CBO', (p) => esc(p.cbo ?? '—')], ['CNS', (p) => esc(p.cns ?? '—')], ['', (p) => `<button class="sm" data-bp-prof="${p.id}">Editar</button>`]], c.profissionais)}`;
+  $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+  const reabrir = () => setTimeout(() => { $('#bpCadastro').click(); loadBpa(); }, 0);
+  $('#modalBody').querySelectorAll('[data-bp-proc]').forEach((b) => b.onclick = run(async () => { $('#modal').close(); if (await editarProcSus(b.dataset.bpProc)) reabrir(); }));
+  $('#modalBody').querySelectorAll('[data-bp-prof]').forEach((b) => b.onclick = run(async () => { $('#modal').close(); if (await editarProfSus(b.dataset.bpProf)) reabrir(); }));
 });
 
 // ------------------------------------------------------------------ compras
