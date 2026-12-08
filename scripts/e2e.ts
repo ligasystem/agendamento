@@ -1938,10 +1938,85 @@ async function main() {
   check('restrição encerrada: só a pessoa impedida continua', vs_fim.body?.restricoes?.length === 1 && vs_fim.body.restricoes[0].tipo === 'pessoa', vs_fim.body?.restricoes);
   for (const id of [vs_pc.body?.id, vs_pp.body?.id]) if (id) await call('admin', 'POST', `/api/v1/ccih/precautions/${id}/end`, { motivo: 'Fim do teste da portaria' });
   const vs_pn = (await call('farmacia', 'GET', '/api/v1/visits')).body;
-  await pool.query(`UPDATE appointments SET status = 'realizado' WHERE id = $1`, [vs_at?.id]);
   check('painel: dentro (acompanhante e 1 visitante orientado), saídas do dia, restrições ativas', vs_pn?.totais?.dentro === 2 && vs_pn.totais.acompanhantes === 1
         && vs_pn.saidas_hoje.length === 2 && vs_pn.dentro.some((v: any) => v.orientado_precaucao) && vs_pn.restricoes.length === 1 && vs_pn.totais.entradas_hoje === 4
         && vs_pn.dentro.every((v: any) => v.doc_final.startsWith('…')), vs_pn?.totais);
+
+  section('11zj. SAC / Ouvidoria: manifestações com prazo em dias úteis, fluxo de resposta, reabertura e pesquisa de satisfação (NPS)');
+  const ov_sql = async (q: string, args: unknown[] = []) => {
+    const c = await pool.connect();
+    try { await c.query('BEGIN'); await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+          const r = await c.query(q, args); await c.query('COMMIT'); return r; } finally { c.release(); }
+  };
+  await ov_sql(`UPDATE appointments SET status = 'realizado' WHERE protocol = 'VIS-E2E-000001'`);
+  const ov_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => call(role, 'POST', `/api/v1/ombudsman${path}`, b);
+  check('identificada sem nome → 400', (await ov_post('', { tipo: 'reclamacao', canal: 'presencial', area: 'recepcao', descricao: 'Demora no atendimento da recepção' })).status === 400);
+  check('anônima com nome → 400', (await ov_post('', { tipo: 'reclamacao', canal: 'site', anonimo: true, nome: 'Fulano', area: 'recepcao', descricao: 'Demora no atendimento da recepção' })).status === 400);
+  check('atendimento inexistente → 404', (await ov_post('', { tipo: 'elogio', canal: 'presencial', nome: 'Ana Souza', atendimento: 'XX-0000', area: 'medica', descricao: 'Ótimo atendimento do médico' })).status === 404);
+  const ov_r1 = await ov_post('', { tipo: 'reclamacao', canal: 'whatsapp', nome: 'Ana Souza', contato: '(11) 98888-7777', atendimento: 'VIS-E2E-000001',
+    area: 'recepcao', descricao: 'Esperei 2 horas na recepção sem nenhuma informação' });
+  const ov_c1 = ov_r1.body;
+  check('reclamação registrada: protocolo OUV, paciente pelo atendimento, prazo de 10 dias úteis', ov_r1.status === 201 && /^OUV-\d{4}-\d{6}$/.test(ov_c1.protocolo)
+        && ov_c1.paciente?.prontuario === 'PR-000102' && ov_c1.situacao === 'aberta' && ov_c1.prazo > addD(today(), 13) && ov_c1.prazo <= addD(today(), 18)
+        && ov_c1.historico.length === 1, ov_c1);
+  const ov_r2 = await ov_post('', { tipo: 'denuncia', canal: 'site', anonimo: true, area: 'enfermagem', descricao: 'Profissional usando celular durante o preparo de medicação' });
+  check('denúncia anônima: prioridade alta e prazo de 5 dias úteis', ov_r2.status === 201 && ov_r2.body.prioridade === 'alta' && ov_r2.body.nome === null
+        && ov_r2.body.prazo < ov_c1.prazo && ov_r2.body.prazo > addD(today(), 6), ov_r2.body);
+  check('responder antes de encaminhar → 409', (await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Pedimos desculpas pela demora no atendimento.', meio: 'whatsapp' })).body?.erro?.codigo === 'ENCAMINHE_ANTES');
+  check('parecer antes de encaminhar → 409', (await ov_post(`/${ov_c1.id}/opinion`, { texto: 'A recepção estava com uma pessoa a menos.' })).body?.erro?.codigo === 'SITUACAO_INVALIDA');
+  const ov_e1 = await ov_post(`/${ov_c1.id}/forward`, { responsavel: 'Coordenação da recepção', observacao: 'Verificar escala do dia' });
+  check('encaminhada: em análise com responsável', ov_e1.body?.situacao === 'em_analise' && ov_e1.body.responsavel === 'Coordenação da recepção', ov_e1.body);
+  check('reclamação sem parecer não é respondida → 422', (await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Pedimos desculpas pela demora no atendimento.', meio: 'whatsapp' })).body?.erro?.codigo === 'PARECER_OBRIGATORIO');
+  await ov_post(`/${ov_c1.id}/opinion`, { texto: 'A recepção estava com uma pessoa a menos; escala revista.' });
+  check('resposta curta → 400; quem deixou contato precisa de retorno → 422',
+        (await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Desculpe.', meio: 'whatsapp' })).status === 400
+        && (await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Pedimos desculpas pela demora no atendimento.', meio: 'sem_retorno' })).body?.erro?.codigo === 'RETORNO_OBRIGATORIO');
+  const ov_a1 = await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Pedimos desculpas pela demora; a escala da recepção foi reforçada.', meio: 'whatsapp' });
+  check('respondida no prazo', ov_a1.body?.situacao === 'respondida' && ov_a1.body.resposta?.no_prazo === true && ov_a1.body.historico.length === 4, ov_a1.body);
+  check('encerrar com avaliação 6 → 400', (await ov_post(`/${ov_c1.id}/close`, { satisfacao: 6 })).status === 400);
+  const ov_f1 = await ov_post(`/${ov_c1.id}/close`, { satisfacao: 2, resolvida: false });
+  check('encerrada com avaliação', ov_f1.body?.situacao === 'encerrada' && ov_f1.body.encerramento?.satisfacao === 2 && ov_f1.body.encerramento.resolvida === false, ov_f1.body);
+  check('reabrir sem motivo → 400', (await ov_post(`/${ov_c1.id}/reopen`, {})).status === 400);
+  const ov_ro = await ov_post(`/${ov_c1.id}/reopen`, { motivo: 'A paciente voltou e esperou de novo' });
+  check('reaberta: em análise, novo prazo de 5 dias úteis, resposta limpa', ov_ro.body?.situacao === 'em_analise' && ov_ro.body.reaberturas === 1 && ov_ro.body.resposta === null
+        && ov_ro.body.prazo < ov_c1.prazo && ov_ro.body.historico.at(-1)?.tipo === 'reabertura', ov_ro.body);
+  await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Conversamos com a equipe e ajustamos o fluxo de chamada.', meio: 'telefone' });
+  await ov_post(`/${ov_c1.id}/close`, { satisfacao: 4, resolvida: true });
+  await ov_sql(`UPDATE ombudsman_cases SET closed_at = now() - interval '31 days' WHERE id = $1`, [ov_c1.id]);
+  check('reabrir depois de 30 dias → 422', (await ov_post(`/${ov_c1.id}/reopen`, { motivo: 'Mais uma tentativa de reabrir' })).body?.erro?.codigo === 'PRAZO_REABERTURA_VENCIDO');
+  const ov_d = ov_r2.body;
+  await ov_post(`/${ov_d.id}/forward`, { area: 'farmacia', responsavel: 'Farmacêutica responsável' });
+  await ov_post(`/${ov_d.id}/opinion`, { texto: 'Apurado; a equipe foi orientada sobre o uso do celular.' });
+  check('anônima só tem resposta "sem retorno"', (await ov_post(`/${ov_d.id}/answer`, { resposta: 'A equipe foi orientada e o caso apurado.', meio: 'email' })).body?.erro?.codigo === 'ANONIMO_SEM_RETORNO'
+        && (await ov_post(`/${ov_d.id}/answer`, { resposta: 'A equipe foi orientada e o caso apurado.', meio: 'sem_retorno' })).body?.situacao === 'respondida');
+  const ov_r3 = await ov_post('', { tipo: 'sugestao', canal: 'caixa_sugestoes', nome: 'Carlos Lima', area: 'estrutura', descricao: 'Colocar mais cadeiras na sala de espera' });
+  await ov_sql(`UPDATE ombudsman_cases SET due_on = current_date - 1 WHERE id = $1`, [ov_r3.body?.id]);
+  const ov_l = (await call('farmacia', 'GET', '/api/v1/ombudsman?vencidas=1')).body;
+  check('lista de vencidas', ov_l?.manifestacoes?.length === 1 && ov_l.manifestacoes[0].id === ov_r3.body?.id && ov_l.manifestacoes[0].vencida === true, ov_l);
+  check('busca por protocolo em todas', (await call('recepcao', 'GET', `/api/v1/ombudsman?situacao=todas&busca=${ov_c1.protocolo}`)).body?.manifestacoes?.length === 1);
+  // pesquisa de satisfação
+  check('nota 11 → 400', (await ov_post('/surveys', { atendimento: 'VIS-E2E-000001', nota: 11, canal: 'whatsapp' })).status === 400);
+  const ov_ag = (await ov_sql(`SELECT protocol FROM appointments WHERE status <> 'realizado' ORDER BY protocol LIMIT 1`)).rows[0];
+  check('atendimento não realizado → 422', (await ov_post('/surveys', { atendimento: ov_ag?.protocol, nota: 9, canal: 'whatsapp' })).body?.erro?.codigo === 'ATENDIMENTO_NAO_REALIZADO');
+  const ov_s1 = await ov_post('/surveys', { atendimento: 'vis-e2e-000001', nota: 4, comentario: 'Demorou muito para ser chamado', canal: 'whatsapp' });
+  check('pesquisa registrada (detrator); segunda do mesmo atendimento → 409', ov_s1.status === 201 && ov_s1.body.classificacao === 'detrator'
+        && (await ov_post('/surveys', { atendimento: 'VIS-E2E-000001', nota: 10, canal: 'telefone' })).body?.erro?.codigo === 'PESQUISA_JA_RESPONDIDA', ov_s1.body);
+  const ov_n1 = (await call('recepcao', 'GET', '/api/v1/ombudsman/nps')).body;
+  check('NPS -100 com 1 detrator sem manifestação', ov_n1?.respostas === 1 && ov_n1.nps === -100 && ov_n1.lista_detratores[0]?.manifestacao === null && ov_n1.por_tipo[0]?.tipo === 'consulta', ov_n1);
+  const ov_m = await ov_post(`/surveys/${ov_s1.body?.id}/case`, { area: 'recepcao' });
+  check('detrator vira reclamação pelo canal pesquisa, com o paciente; de novo → 409', ov_m.status === 201 && ov_m.body.canal === 'pesquisa' && ov_m.body.origem_pesquisa
+        && ov_m.body.paciente?.prontuario === 'PR-000102' && ov_m.body.descricao.includes('4/10')
+        && (await ov_post(`/surveys/${ov_s1.body?.id}/case`, { area: 'recepcao' })).body?.erro?.codigo === 'MANIFESTACAO_JA_ABERTA', ov_m.body);
+  const ov_pn = (await call('admin', 'GET', '/api/v1/ombudsman/dashboard')).body;
+  check('painel: pendentes, vencidas, por tipo e área, respostas e NPS', ov_pn?.pendentes === 2 && ov_pn.vencidas === 1 && ov_pn.aguardando_encerramento === 1
+        && ov_pn.por_tipo.length === 3 && ov_pn.por_area[0]?.area === 'recepcao' && ov_pn.respostas.quantidade === 2 && ov_pn.respostas.no_prazo_pct === 100
+        && ov_pn.respostas.satisfacao_media === 4 && ov_pn.respostas.resolvidas_pct === 100 && ov_pn.nps.lista_detratores[0]?.manifestacao === ov_m.body.protocolo, ov_pn);
+  const ov_cl = await pool.connect();
+  await ov_cl.query('BEGIN'); await ov_cl.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const { rows: [ov_au] } = await ov_cl.query(`SELECT count(*) FILTER (WHERE action = 'reabertura')::int AS reab, count(*) FILTER (WHERE entity = 'satisfaction_survey')::int AS pesq
+    FROM audit_logs WHERE entity IN ('ombudsman_case','satisfaction_survey')`);
+  await ov_cl.query('COMMIT'); ov_cl.release();
+  check('auditoria da reabertura e da pesquisa', ov_au?.reab === 1 && ov_au.pesq === 1, ov_au);
 
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',

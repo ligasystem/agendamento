@@ -75,6 +75,7 @@ import * as orc from '../services/orcamento.js';
 import * as pat from '../services/patrimonio.js';
 import * as bco from '../services/banco.js';
 import * as vis from '../services/visitas.js';
+import * as ouv from '../services/ouvidoria.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -843,6 +844,45 @@ api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res)
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
 }));
+
+// SAC / Ouvidoria e pesquisa de satisfação
+api.get('/ombudsman', allow(...STAFF), h(async (req, res) => {
+  const q = ouv.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => ouv.listar(db, req.ctx, q)));
+}));
+api.get('/ombudsman/dashboard', allow(...STAFF), h(async (req, res) => {
+  const q = ouv.periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ouv.painel(db, req.ctx, q)));
+}));
+api.get('/ombudsman/nps', allow(...STAFF), h(async (req, res) => {
+  const q = ouv.periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ouv.nps(db, req.ctx, q)));
+}));
+api.post('/ombudsman/surveys', allow(...STAFF), h(async (req, res) => {
+  const b = ouv.pesquisaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ouv.registrarPesquisa(db, req.ctx, b)));
+}));
+api.post('/ombudsman/surveys/:id/case', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = ouv.daPesquisaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ouv.manifestacaoDaPesquisa(db, req.ctx, id, b)));
+}));
+api.post('/ombudsman', allow(...STAFF), h(async (req, res) => {
+  const b = ouv.manifestacaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ouv.registrar(db, req.ctx, b)));
+}));
+api.get('/ombudsman/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ouv.obter(db, req.ctx, id)));
+}));
+for (const [rota, schema, fn] of [
+  ['forward', ouv.encaminharSchema, ouv.encaminhar], ['opinion', ouv.parecerSchema, ouv.parecer], ['answer', ouv.respostaSchema, ouv.responder],
+  ['close', ouv.encerrarSchema, ouv.encerrar], ['reopen', ouv.reabrirSchema, ouv.reabrir],
+] as const) {
+  api.post(`/ombudsman/:id/${rota}`, allow(...STAFF), h(async (req, res) => {
+    const id = uuidParam(req); const b = (schema as z.ZodTypeAny).parse(req.body);
+    res.json(await tx(req, (db) => (fn as any)(db, req.ctx, id, b)));
+  }));
+}
 
 // Visitas: visitantes e acompanhantes na portaria
 api.get('/visits', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => vis.painel(db, req.ctx))); }));

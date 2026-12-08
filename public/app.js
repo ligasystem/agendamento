@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,113 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ SAC / Ouvidoria e pesquisa de satisfação
+const OV_TIPO = { reclamacao: 'Reclamação', elogio: 'Elogio', sugestao: 'Sugestão', solicitacao: 'Solicitação', denuncia: 'Denúncia', informacao: 'Informação' };
+const OV_CANAL = { presencial: 'Presencial', telefone: 'Telefone', whatsapp: 'WhatsApp', email: 'E-mail', site: 'Site', caixa_sugestoes: 'Caixa de sugestões', pesquisa: 'Pesquisa de satisfação' };
+const OV_AREA = { recepcao: 'Recepção', enfermagem: 'Enfermagem', medica: 'Equipe médica', farmacia: 'Farmácia', faturamento: 'Faturamento', higienizacao: 'Higienização',
+  nutricao: 'Nutrição', estrutura: 'Estrutura / conforto', agendamento: 'Agendamento', outros: 'Outros' };
+const OV_SIT = { aberta: 'Aberta', em_analise: 'Em análise', respondida: 'Respondida', encerrada: 'Encerrada' };
+const OV_MEIO = { telefone: 'Telefone', whatsapp: 'WhatsApp', email: 'E-mail', presencial: 'Presencial', carta: 'Carta', sem_retorno: 'Sem retorno (anônimo)' };
+const OV_EV = { registro: 'Registro', encaminhamento: 'Encaminhamento', parecer: 'Parecer da área', resposta: 'Resposta', encerramento: 'Encerramento', reabertura: 'Reabertura' };
+const ovOpt = (m) => Object.entries(m);
+const ovData = (d) => d.split('-').reverse().join('/');
+const loadOmbudsman = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#ovSituacao').value });
+  if ($('#ovTipo').value) qs.set('tipo', $('#ovTipo').value);
+  if ($('#ovVencidas').checked) qs.set('vencidas', '1');
+  if ($('#ovBusca').value.trim()) qs.set('busca', $('#ovBusca').value.trim());
+  const [l, p] = await Promise.all([api('GET', `/ombudsman?${qs}`), api('GET', '/ombudsman/dashboard')]);
+  const r = p.respostas, n = p.nps;
+  $('#ovResumo').innerHTML = `<div><b>${p.pendentes}</b>pendentes</div><div class="${p.vencidas ? 'err' : ''}"><b>${p.vencidas}</b>vencidas</div>
+    <div><b>${p.aguardando_encerramento}</b>respondidas a encerrar</div><div><b>${r.no_prazo_pct ?? '—'}${r.no_prazo_pct != null ? '%' : ''}</b>respondidas no prazo (mês)</div>
+    <div><b>${r.satisfacao_media ?? '—'}</b>avaliação média (1–5)</div><div class="${n.nps != null && n.nps < 0 ? 'err' : ''}"><b>${n.nps ?? '—'}</b>NPS do mês (${n.respostas} resp.)</div>`;
+  $('#ovLista').innerHTML = table([
+    ['Protocolo', (c) => `<b>${esc(c.protocolo)}</b><div class="sub">${dataHora(c.registrada_em)}</div>`],
+    ['Tipo', (c) => `${esc(OV_TIPO[c.tipo])}${c.prioridade === 'alta' ? ' <span class="ps-alerta">alta</span>' : ''}<div class="sub">${esc(OV_CANAL[c.canal])}</div>`],
+    ['Manifestante', (c) => (c.anonimo ? '<i>anônimo</i>' : `${esc(c.nome ?? '')}${c.paciente ? `<div class="sub">${esc(c.paciente.prontuario)}</div>` : ''}`)],
+    ['Área', (c) => `${esc(OV_AREA[c.area])}${c.responsavel ? `<div class="sub">${esc(c.responsavel)}</div>` : ''}`],
+    ['Descrição', (c) => esc(c.descricao.length > 90 ? `${c.descricao.slice(0, 90)}…` : c.descricao)],
+    ['Situação', (c) => badge(c.situacao, OV_SIT[c.situacao])],
+    ['Prazo', (c) => `${ovData(c.prazo)}${c.vencida ? '<div class="ps-alerta">vencida</div>' : c.dias_restantes != null ? `<div class="sub">${c.dias_restantes} dia(s)</div>` : ''}`],
+    ['', (c) => `<button class="sm" data-ov-det="${c.id}">Abrir</button>`],
+  ], l.manifestacoes);
+  document.querySelectorAll('#tab-sac [data-ov-det]').forEach((b) => b.onclick = () => ovDetalhe(b.dataset.ovDet));
+  $('#ovPorArea').innerHTML = table([['Área', (a) => esc(OV_AREA[a.area])], ['Manifestações', (a) => a.quantidade], ['Reclamações/denúncias', (a) => a.reclamacoes], ['Elogios', (a) => a.elogios]], p.por_area);
+  $('#ovNps').innerHTML = `<p class="small">Promotores (9–10): ${n.promotores} · neutros (7–8): ${n.neutros} · detratores (0–6): ${n.detratores}${n.media != null ? ` · nota média ${n.media}` : ''}</p>`
+    + (n.por_tipo.length ? table([['Tipo de atendimento', (t) => esc(t.tipo)], ['Respostas', (t) => t.respostas], ['NPS', (t) => t.nps]], n.por_tipo) : '')
+    + (n.lista_detratores.length ? `<h4>Detratores</h4>${table([
+      ['Nota', (d) => `<b>${d.nota}</b>`], ['Paciente', (d) => `${esc(d.paciente)}<div class="sub">${esc(d.atendimento)} · ${esc(d.procedimento)}</div>`],
+      ['Comentário', (d) => esc(d.comentario ?? '—')],
+      ['', (d) => (d.manifestacao ? esc(d.manifestacao) : `<button class="sm" data-ov-pesq="${d.id}">Abrir reclamação</button>`)],
+    ], n.lista_detratores)}` : '');
+  document.querySelectorAll('#tab-sac [data-ov-pesq]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Abrir reclamação a partir da pesquisa', '', [{ name: 'area', label: 'Área envolvida', options: ovOpt(OV_AREA) }]);
+    if (!f) return;
+    const c = await api('POST', `/ombudsman/surveys/${b.dataset.ovPesq}/case`, f); toast(`Manifestação ${c.protocolo} aberta`); loadOmbudsman(); ovDetalhe(c.id);
+  }));
+});
+const ovDetalhe = run(async (id) => {
+  const c = await api('GET', `/ombudsman/${id}`);
+  const bt = [];
+  if (['aberta', 'em_analise'].includes(c.situacao)) bt.push(['forward', c.situacao === 'aberta' ? 'Encaminhar à área' : 'Reencaminhar']);
+  if (c.situacao === 'em_analise') bt.push(['opinion', 'Registrar parecer'], ['answer', 'Responder ao manifestante']);
+  if (c.situacao === 'respondida') bt.push(['close', 'Encerrar']);
+  if (c.situacao === 'encerrada') bt.push(['reopen', 'Reabrir']);
+  $('#ovDet').hidden = false;
+  $('#ovDet').innerHTML = `<h3>${esc(c.protocolo)} · ${esc(OV_TIPO[c.tipo])} ${badge(c.situacao, OV_SIT[c.situacao])}</h3>
+    <p class="small">${esc(OV_CANAL[c.canal])} · ${esc(OV_AREA[c.area])} · prazo ${ovData(c.prazo)}${c.vencida ? ' <span class="ps-alerta">vencida</span>' : ''}${c.reaberturas ? ` · reaberta ${c.reaberturas}×` : ''}</p>
+    <p class="small">${c.anonimo ? '<i>Manifestação anônima</i>' : `${esc(c.nome ?? '')}${c.contato ? ` · ${esc(c.contato)}` : ''}`}${c.paciente ? ` · paciente ${esc(c.paciente.nome)} (${esc(c.paciente.prontuario)})` : ''}${c.atendimento ? ` · atendimento ${esc(c.atendimento)}` : ''}</p>
+    <p>${esc(c.descricao)}</p>
+    ${c.resposta ? `<p class="small"><b>Resposta (${esc(OV_MEIO[c.resposta.meio])}${c.resposta.no_prazo ? ', no prazo' : ', fora do prazo'}):</b> ${esc(c.resposta.texto)}</p>` : ''}
+    ${c.encerramento ? `<p class="small">Encerrada por ${esc(c.encerramento.por)}${c.encerramento.satisfacao ? ` · avaliação ${c.encerramento.satisfacao}/5` : ''}${c.encerramento.resolvida != null ? ` · ${c.encerramento.resolvida ? 'resolvida' : 'não resolvida'}` : ''}</p>` : ''}
+    <div class="toolbar">${bt.map(([a, t]) => `<button class="sm" data-ov-acao="${a}">${t}</button>`).join('')}<button class="sm" id="ovFechar">Fechar</button></div>
+    <h4>Histórico</h4>${table([['Quando', (e) => dataHora(e.em)], ['Etapa', (e) => esc(OV_EV[e.tipo])], ['Por', (e) => esc(e.por)], ['Nota', (e) => esc(e.nota ?? '')]], c.historico)}`;
+  $('#ovFechar').onclick = () => { $('#ovDet').hidden = true; };
+  document.querySelectorAll('#ovDet [data-ov-acao]').forEach((b) => b.onclick = run(async () => {
+    const a = b.dataset.ovAcao;
+    const campos = {
+      forward: [{ name: 'area', label: 'Área', options: ovOpt(OV_AREA), value: c.area }, { name: 'responsavel', label: 'Responsável pela análise', required: true, value: c.responsavel ?? '' },
+        { name: 'observacao', label: 'Observação' }],
+      opinion: [{ name: 'texto', label: 'Parecer da área (apuração e providências)', required: true }],
+      answer: [{ name: 'resposta', label: 'Resposta ao manifestante (mín. 20 caracteres)', required: true },
+        { name: 'meio', label: 'Meio', options: c.anonimo ? [['sem_retorno', OV_MEIO.sem_retorno]] : ovOpt(OV_MEIO).filter(([k]) => k !== 'sem_retorno' || !c.contato) }],
+      close: [{ name: 'satisfacao', label: 'Avaliação do manifestante', options: [['', 'Não avaliou'], ['5', '5 — muito satisfeito'], ['4', '4'], ['3', '3'], ['2', '2'], ['1', '1 — muito insatisfeito']] },
+        { name: 'resolvida', label: 'Considerou resolvida?', options: [['', 'Não informou'], ['sim', 'Sim'], ['nao', 'Não']] }],
+      reopen: [{ name: 'motivo', label: 'Motivo da reabertura', required: true }],
+    }[a];
+    const f = await ask(b.textContent, '', campos);
+    if (!f) return;
+    const body = { ...f };
+    if (a === 'forward' && !body.observacao) delete body.observacao;
+    if (a === 'close') { body.satisfacao = f.satisfacao ? Number(f.satisfacao) : undefined; body.resolvida = f.resolvida ? f.resolvida === 'sim' : undefined; }
+    await api('POST', `/ombudsman/${c.id}/${a}`, body); toast('Registrado'); loadOmbudsman(); ovDetalhe(c.id);
+  }));
+  $('#ovDet').scrollIntoView({ behavior: 'smooth' });
+});
+$('#ovNova').onclick = run(async () => {
+  const f = await ask('Nova manifestação', '<p class="muted small">Deixe o nome em branco para registrar como anônima (sem retorno).</p>', [
+    { name: 'tipo', label: 'Tipo', options: ovOpt(OV_TIPO) }, { name: 'canal', label: 'Canal', options: ovOpt(OV_CANAL).filter(([k]) => k !== 'pesquisa') },
+    { name: 'area', label: 'Área envolvida', options: ovOpt(OV_AREA) }, { name: 'descricao', label: 'Descrição', required: true },
+    { name: 'nome', label: 'Nome do manifestante' }, { name: 'contato', label: 'Telefone ou e-mail para retorno' },
+    { name: 'prontuario', label: 'Prontuário do paciente (opcional)' }, { name: 'atendimento', label: 'Protocolo do atendimento (opcional)' },
+    { name: 'prioridade', label: 'Prioridade', options: [['normal', 'Normal (10 dias úteis)'], ['alta', 'Alta (5 dias úteis)']] }]);
+  if (!f) return;
+  const b = { tipo: f.tipo, canal: f.canal, area: f.area, descricao: f.descricao, prioridade: f.prioridade, anonimo: !f.nome };
+  if (f.nome) for (const k of ['nome', 'contato', 'prontuario', 'atendimento']) if (f[k]) b[k] = f[k];
+  const c = await api('POST', '/ombudsman', b); toast(`Manifestação ${c.protocolo} registrada · prazo ${ovData(c.prazo)}`); loadOmbudsman(); ovDetalhe(c.id);
+});
+$('#ovPesquisa').onclick = run(async () => {
+  const f = await ask('Pesquisa de satisfação', '<p class="muted small">De 0 a 10, quanto recomendaria o hospital a um amigo ou familiar?</p>', [
+    { name: 'atendimento', label: 'Protocolo do atendimento realizado', required: true }, { name: 'nota', label: 'Nota (0 a 10)', type: 'number', required: true },
+    { name: 'comentario', label: 'Comentário' }, { name: 'canal', label: 'Canal', options: ovOpt(OV_CANAL).filter(([k]) => !['caixa_sugestoes', 'pesquisa'].includes(k)) }]);
+  if (!f) return;
+  const r = await api('POST', '/ombudsman/surveys', { atendimento: f.atendimento, nota: Number(f.nota), canal: f.canal, ...(f.comentario ? { comentario: f.comentario } : {}) });
+  toast(`Pesquisa registrada (${r.classificacao})`); loadOmbudsman();
+});
+$('#ovRefresh').onclick = () => loadOmbudsman();
+for (const s of ['#ovSituacao', '#ovTipo', '#ovVencidas']) $(s).onchange = () => loadOmbudsman();
+$('#ovBusca').onkeydown = (e) => { if (e.key === 'Enter') loadOmbudsman(); };
 
 // ------------------------------------------------------------------ Visitas (portaria)
 const VS_TIPO = { visitante: 'Visitante', acompanhante: 'Acompanhante' };

@@ -212,6 +212,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Visitas:** portaria pelo prontuário do paciente com atendimento do dia ou leito ocupado; crachá, entrada e saída; limites de
   1 acompanhante e 2 visitantes, mesma pessoa não entra duas vezes; orientação obrigatória em paciente com precaução da CCIH e só
   acompanhante na protetora; regras de idade; visitas suspensas e pessoa impedida pelo documento. Ver ADR-040.
+- **SAC / Ouvidoria:** manifestações com protocolo (reclamação, elogio, sugestão, solicitação, denúncia, informação),
+  identificadas ou anônimas, prazo em dias úteis (10, ou 5 na prioridade alta e na denúncia); encaminhamento à área, parecer
+  obrigatório em reclamação e denúncia, resposta, encerramento com avaliação e reabertura em até 30 dias; pesquisa de
+  satisfação por atendimento com NPS, e o detrator vira reclamação com um clique. Ver ADR-041.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
