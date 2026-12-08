@@ -137,13 +137,15 @@ async function boot() {
 
 // ------------------------------------------------------------------ menu Liga System (tela inicial)
 let hubPronto = false;
-/** Leva a um submódulo integrado: { tab, agType?, finStatus? } (ver public/modules.js). */
+/** Leva a um submódulo integrado: { tab, agType?, finStatus?, bedKind?, stockCat? } (ver public/modules.js). */
 function irPara(ir) {
   const botao = document.querySelector(`#tabs button[data-tab="${ir?.tab}"]`);
   if (!botao) return toast('Esta tela ainda não existe no sistema', true);
   if (botao.hidden) return toast('Seu perfil não tem acesso a esta tela. Fale com o administrador do hospital.', true);
   if (ir.tab === 'agenda') $('#agType').value = ir.agType ?? '';
   if (ir.tab === 'financeiro') $('#finStatus').value = ir.finStatus ?? '';
+  if (ir.tab === 'leitos') $('#ltKind').value = ir.bedKind ?? '';
+  if (ir.tab === 'estoque') $('#stockCat').value = ir.stockCat ?? '';
   botao.click();
   window.scrollTo({ top: 0 });
 }
@@ -478,7 +480,8 @@ const table = (cols, rows) => `<table><thead><tr>${cols.map((c) => `<th>${c[0]}<
   rows.map((r) => `<tr>${cols.map((c) => `<td>${c[1](r)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">Nada aqui.</td></tr>`}</tbody></table>`;
 
 const loadStock = run(async () => {
-  const { itens } = await api('GET', '/inventory');
+  const cat = $('#stockCat').value;
+  const itens = (await api('GET', '/inventory')).itens.filter((i) => !cat || i.categoria === cat);
   $('#stockList').innerHTML = table([
     ['Item', (i) => `${esc(i.nome)}<div class="sub">${esc(i.codigo)} · lote ${esc(i.lote ?? '—')}${i.validade ? ' · val. ' + esc(i.validade) : ''}</div>`],
     ['Categoria', (i) => esc(i.categoria)], ['Saldo', (i) => `${i.saldo} ${esc(i.unidade)}`], ['Reservado', (i) => i.reservado],
@@ -492,6 +495,7 @@ const loadStock = run(async () => {
     toast('Entrada registrada'); loadStock();
   }));
 });
+$('#stockCat').onchange = loadStock; $('#stockRefresh').onclick = loadStock;
 
 const loadFin = run(async () => {
   const { registros } = await api('GET', `/financial?status=${$('#finStatus').value}`);
@@ -563,7 +567,10 @@ $('#ccDate').onchange = loadCC; $('#ccRefresh').onclick = loadCC;
 // ------------------------------------------------------------------ gestão de leitos
 const TIPO_LEITO = { enfermaria: 'Enfermaria', apartamento: 'Apartamento', uti: 'UTI' };
 const loadBeds = run(async () => {
-  const { resumo, leitos } = await api('GET', `/beds/map?data=${$('#ltDate').value}`);
+  const kind = $('#ltKind').value;
+  const leitos = (await api('GET', `/beds/map?data=${$('#ltDate').value}`)).leitos.filter((b) => !kind || b.tipo === kind);
+  const conta = (s) => leitos.filter((b) => b.situacao === s).length;
+  const resumo = { total: leitos.length, livres: conta('livre'), reservados: conta('reservado'), ocupados: conta('ocupado') };
   const front = isFront();
   $('#ltSummary').textContent = `${resumo.total} leito(s): ${resumo.livres} livre(s), ${resumo.reservados} reservado(s), ${resumo.ocupados} ocupado(s)`;
   const unidades = {};
@@ -588,7 +595,7 @@ const loadBeds = run(async () => {
     toast(b.dataset.st === 'ocupado' ? 'Paciente internado' : 'Leito liberado'); loadBeds();
   }));
 });
-$('#ltDate').onchange = loadBeds; $('#ltRefresh').onclick = loadBeds;
+$('#ltDate').onchange = loadBeds; $('#ltKind').onchange = loadBeds; $('#ltRefresh').onclick = loadBeds;
 
 // ------------------------------------------------------------------ indicadores hospitalares
 const fmtPct = (v) => (v === null || v === undefined ? '—' : `${String(v).replace('.', ',')}%`);
@@ -630,6 +637,7 @@ const RELATORIOS = [
   ['faltas', 'Faltas (absenteísmo)', 'Pacientes que não compareceram, para busca ativa e remarcação.'],
   ['financeiro', 'Financeiro', 'Guias, senhas, valores previstos e coparticipação por atendimento.'],
   ['estoque', 'Movimentações de estoque', 'Entradas, reservas, baixas e estornos, com responsável e agendamento.'],
+  ['producao', 'Produção por profissional', 'Atendimentos realizados por profissional e procedimento (inclui a equipe cirúrgica), base para os repasses.'],
 ];
 function renderReports() {
   $('#repList').innerHTML = RELATORIOS.map(([id, nome, desc]) => `<div class="card"><h3>${esc(nome)}</h3>

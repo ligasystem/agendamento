@@ -26,7 +26,9 @@ O custo precisa continuar zero ([[ADR-006 Infraestrutura 100% gratuita]]).
 
 ## Atualização (dez/2026): quatro submódulos ligados
 Centro Cirúrgico, Gestão de Leitos, Indicadores Hospitalares e Relatórios ganharam telas próprias (abas `cirurgico`,
-`leitos`, `indicadores` e `relatorios`), com serviço em `src/services/gestao.ts`. 20 dos 71 submódulos estão integrados.
+`leitos`, `indicadores` e `relatorios`), com serviço em `src/services/gestao.ts`. Também passaram a integrados, reaproveitando essas telas com filtro:
+UTI (Leitos, tipo `uti`), Consignados / OPME (Estoque, categoria `opme`), EIS (Indicadores) e Repasses a Terceiros /
+Médicos (relatório CSV de produção por profissional). 24 dos 71 submódulos estão integrados.
 - Só leitura, exceto duas transições auditadas da recepção: cirurgia `em_sala → rpa` e reserva de leito
   `reservado → ocupado → liberado`. Nenhuma tabela nova nem migration.
 - Indicadores calculados na hora, sobre o período pedido (até 366 dias): não há tabela de agregados para manter.

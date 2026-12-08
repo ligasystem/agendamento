@@ -151,7 +151,18 @@
         </div>
       </section>
 
-      <section id="tab-estoque" class="tab" hidden><div id="stockList"></div></section>
+      <section id="tab-estoque" class="tab" hidden>
+        <div class="toolbar">
+          <select id="stockCat">
+            <option value="">Todas as categorias</option><option value="medicamento">Medicamentos</option>
+            <option value="quimioterapico">Quimioterápicos</option><option value="contraste">Contrastes</option>
+            <option value="radiofarmaco">Radiofármacos</option><option value="insumo">Insumos</option>
+            <option value="opme">OPME (órteses, próteses e materiais especiais)</option><option value="kit">Kits</option>
+          </select>
+          <button id="stockRefresh">Atualizar</button>
+        </div>
+        <div id="stockList"></div>
+      </section>
       <section id="tab-financeiro" class="tab" hidden>
         <div class="toolbar">
           <select id="finStatus">
@@ -174,7 +185,10 @@
       <!-- GESTÃO DE LEITOS: mapa do dia (livre, reservado, ocupado), internação e liberação -->
       <section id="tab-leitos" class="tab" hidden>
         <div class="toolbar">
-          <input type="date" id="ltDate"> <button id="ltRefresh">Atualizar</button>
+          <input type="date" id="ltDate">
+          <select id="ltKind"><option value="">Todos os leitos</option><option value="enfermaria">Enfermaria</option>
+            <option value="apartamento">Apartamento</option><option value="uti">UTI</option></select>
+          <button id="ltRefresh">Atualizar</button>
           <span id="ltSummary" class="muted"></span>
         </div>
         <div id="ltList"></div>

@@ -166,7 +166,7 @@ export async function enviarRpa(db: Db, ctx: Ctx, id: string) {
 // =====================================================================================
 // Relatórios (CSV)
 // =====================================================================================
-export const RELATORIOS = ['agenda', 'faltas', 'financeiro', 'estoque'] as const;
+export const RELATORIOS = ['agenda', 'faltas', 'financeiro', 'estoque', 'producao'] as const;
 export const relatorioSchema = periodoSchema;
 
 const local = (col: string) => `to_char(${col} AT TIME ZONE $3, 'DD/MM/YYYY HH24:MI')`;
@@ -199,6 +199,24 @@ const SQL: Record<(typeof RELATORIOS)[number], string> = {
     LEFT JOIN appointments ap ON ap.id = m.appointment_id
    WHERE (m.created_at AT TIME ZONE $3)::date BETWEEN $1::date AND $2::date
    ORDER BY m.created_at`,
+  // Base para repasse de honorários: o responsável pelo atendimento e, nas cirurgias, os demais membros da equipe
+  producao: `
+  WITH feitos AS (
+    SELECT a.id, a.professional_id, a.procedure_id, f.amount_expected FROM appointments a
+      LEFT JOIN financial_records f ON f.appointment_id = a.id
+     WHERE a.status = 'realizado' AND (a.start_at AT TIME ZONE $3)::date BETWEEN $1::date AND $2::date),
+  participacao AS (
+    SELECT professional_id, CASE WHEN EXISTS (SELECT 1 FROM surgeries s WHERE s.appointment_id = feitos.id) THEN 'cirurgiao' ELSE 'responsavel' END AS papel,
+           procedure_id, amount_expected FROM feitos WHERE professional_id IS NOT NULL
+    UNION ALL
+    SELECT st.professional_id, st.role, feitos.procedure_id, feitos.amount_expected FROM feitos
+      JOIN surgeries s ON s.appointment_id = feitos.id JOIN surgery_team st ON st.surgery_id = s.id
+     WHERE st.role <> 'cirurgiao')
+  SELECT pf.name AS profissional, pf.council AS conselho, x.papel, pr.code AS codigo_tuss, pr.name AS procedimento,
+         count(*)::int AS atendimentos, sum(x.amount_expected) AS valor_atendimentos
+    FROM participacao x JOIN professionals pf ON pf.id = x.professional_id JOIN procedures pr ON pr.id = x.procedure_id
+   GROUP BY pf.name, pf.council, x.papel, pr.code, pr.name
+   ORDER BY pf.name, x.papel, pr.name`,
 };
 
 /** Célula CSV (separador ";", padrão do Excel em pt-BR). Neutraliza fórmulas (=, +, -, @) contra CSV injection. */

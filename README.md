@@ -61,7 +61,7 @@ Abra http://localhost:3000 e entre com `ls_recesp01_demoRecepcao2026` (Recepçã
 ```bash
 npm run e2e
 ```
-O teste recria o banco e executa 96 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria, entrega dos webhooks e as telas de gestão (centro cirúrgico, leitos, indicadores e relatórios CSV).
+O teste recria o banco e executa 97 verificações: o fluxo completo do bot, 6 conversas disputando o mesmo horário (exatamente 1 vence), esgotamento de radiofármaco, regras financeiras, infusão com validação farmacêutica, mapa cirúrgico com leito, encaixe, reagendamento, isolamento entre tenants, auditoria, entrega dos webhooks e as telas de gestão (centro cirúrgico, leitos, indicadores e relatórios CSV).
 
 ## Estrutura
 ```
@@ -95,23 +95,24 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Liga System (tela inicial):** menu radial com os 10 macro-módulos de gestão hospitalar (Assistencial, SADT, Hotelaria,
   Apoio, Suprimentos, Faturamento, Financeiro, Controladoria, Gerencial e Atendimento). Passe o mouse para ver o resumo
   no centro, clique para abrir os submódulos e use a busca (sem acento) para achar qualquer função. Submódulos
-  **integrados** abrem a tela certa, já filtrada (ex.: Quimioterapia → Agenda da central de infusão); os demais aparecem
+  **integrados** abrem a tela certa, já filtrada (ex.: Quimioterapia → Agenda da central de infusão; UTI → Leitos de UTI; OPME → Estoque de OPME); os demais aparecem
   como **em breve**. No celular, o menu vira grade. Para incluir ou ligar um submódulo, edite só `public/modules.js`.
 - **Pacientes:** busca por nome, CPF, telefone ou prontuário; cadastro completo (convênio, plano, carteirinha) e edição, ambos auditados.
 - **Novo agendamento:** escolhe o paciente, busca horários já checando cobertura, carteirinha, estoque e preparo, e agenda. Encaixe usa o fuso do hospital.
 - **Agenda do dia**, estoque, financeiro, fila de espera, auditoria e webhooks (admin).
 - **Centro cirúrgico:** mapa do dia por sala, com equipe (cirurgião primeiro), anestesia, lateralidade, OPME, RPA e leito
   pós-operatório. A recepção faz check-in (paciente em sala), envia à RPA e marca como realizado.
-- **Leitos:** mapa do dia por unidade (livre, reservado, ocupado). A recepção interna (reservado → ocupado) e dá alta ou
+- **Leitos:** mapa do dia por unidade (livre, reservado, ocupado), com filtro por tipo (enfermaria, apartamento, UTI). A recepção interna (reservado → ocupado) e dá alta ou
   libera a reserva com motivo; tudo auditado.
 - **Indicadores:** por período, ocupação da grade por agenda (na infusão, por poltrona), ocupação de leitos, absenteísmo,
   cancelamentos, reagendamentos, confirmação, antecedência média e participação do WhatsApp (IA) × recepção.
-- **Relatórios:** agenda, faltas, financeiro e movimentações de estoque por período, em CSV (`;`, UTF-8 com BOM, abre no
+- **Relatórios:** agenda, faltas, financeiro, movimentações de estoque e produção por profissional (base dos repasses:
+  responsável pelo atendimento e, nas cirurgias, cada membro da equipe) por período, em CSV (`;`, UTF-8 com BOM, abre no
   Excel). Células que começam com `=`, `+`, `-` ou `@` são neutralizadas, e cada exportação fica na auditoria (LGPD).
 
 Rotas usadas só pelo painel: `GET /patients?busca=`, `GET /patients/:id`, `POST /patients`, `PATCH /patients/:id`,
 `GET /surgeries/map?data=`, `PATCH /surgeries/:id/rpa`, `GET /beds/map?data=`, `PATCH /bed-reservations/:id`,
-`GET /indicators?de=&ate=` e `GET /reports/{agenda|faltas|financeiro|estoque}?de=&ate=` (período de até 366 dias).
+`GET /indicators?de=&ate=` e `GET /reports/{agenda|faltas|financeiro|estoque|producao}?de=&ate=` (período de até 366 dias).
 
 ## Cadastrar um hospital real
 

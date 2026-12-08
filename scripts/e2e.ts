@@ -227,6 +227,10 @@ async function main() {
   check('relatório CSV do estoque traz as movimentações', csvE.status === 200 && /reserva/.test(await csvE.text()));
   check('relatório desconhecido → 404', (await call('faturamento', 'GET', `/api/v1/reports/senhas?de=${today()}&ate=${D2}`)).status === 404);
   check('bot não acessa relatórios', (await call('bot', 'GET', `/api/v1/reports/agenda?de=${today()}&ate=${D2}`)).status === 403);
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${cs.body?.id}/status`, { status: 'realizado' });
+  const prod = await (await fetch(`${BASE}/api/v1/reports/producao?de=${today()}&ate=${D2}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).text();
+  check('produção por profissional: cirurgião e anestesista da cirurgia realizada',
+        /;cirurgiao;30602238-MAST;Mastectomia[^;]*;1;/.test(prod) && /;anestesista;30602238-MAST;Mastectomia[^;]*;1;/.test(prod), prod.slice(0, 600));
   check('exportação fica na auditoria', (await call('admin', 'GET', '/api/v1/audit?entidade_id=agenda')).body?.eventos?.some((e: any) => e.acao === 'exportacao'));
 
   section('12. Encaixe (recepção) com justificativa obrigatória');

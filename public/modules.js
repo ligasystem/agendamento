@@ -22,7 +22,7 @@ export const MODULOS = [
       { nome: 'Prescrição Eletrônica', desc: 'Prescrição com checagem de alergias, interações e doses.', status: 'em_breve' },
       { nome: 'Pronto-Atendimento', desc: 'Fluxo de urgência: chegada, triagem e atendimento.', status: 'em_breve' },
       { nome: 'Prontuário Eletrônico (PEP)', desc: 'Histórico clínico único do paciente.', status: 'em_breve' },
-      { nome: 'UTI / Terapia Intensiva', desc: 'Leitos críticos, balanço hídrico e escores de gravidade.', status: 'em_breve' },
+      { nome: 'UTI / Terapia Intensiva', desc: 'Mapa dos leitos de UTI: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos', bedKind: 'uti' } },
     ],
   },
   {
@@ -76,7 +76,7 @@ export const MODULOS = [
       { nome: 'Estoque', desc: 'Saldo, reservas por agendamento e alertas de mínimo e validade.', status: 'integrado', ir: { tab: 'estoque' } },
       { nome: 'Farmácia (Central e Satélite)', desc: 'Validação farmacêutica das infusões agendadas.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
       { nome: 'Licitações', desc: 'Processos licitatórios e contratos com fornecedores.', status: 'em_breve' },
-      { nome: 'Consignados / OPME', desc: 'Órteses, próteses e materiais especiais consignados.', status: 'em_breve' },
+      { nome: 'Consignados / OPME', desc: 'Saldo, reservas por cirurgia, lote e validade de órteses, próteses e materiais especiais.', status: 'integrado', ir: { tab: 'estoque', stockCat: 'opme' } },
     ],
   },
   {
@@ -101,7 +101,7 @@ export const MODULOS = [
       { nome: 'Contas a Receber', desc: 'Cobranças de particular pendentes.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'particular_pendente' } },
       { nome: 'Controle Bancário', desc: 'Contas, conciliação e extratos.', status: 'em_breve' },
       { nome: 'Fluxo de Caixa', desc: 'Entradas e saídas previstas e realizadas.', status: 'em_breve' },
-      { nome: 'Repasses a Terceiros / Médicos', desc: 'Cálculo e pagamento de honorários.', status: 'em_breve' },
+      { nome: 'Repasses a Terceiros / Médicos', desc: 'Produção por profissional e procedimento (CSV), base para o cálculo dos honorários.', status: 'integrado', ir: { tab: 'relatorios' } },
       { nome: 'Retorno de Convênio', desc: 'Pagamentos recebidos e demonstrativos.', status: 'em_breve' },
       { nome: 'Tesouraria', desc: 'Caixa, aplicações e movimentações.', status: 'em_breve' },
     ],
@@ -122,7 +122,7 @@ export const MODULOS = [
     descricao: 'Visão de gestão: estratégia, indicadores e relatórios.',
     subs: [
       { nome: 'BSC - Balanced Scorecard', desc: 'Objetivos, metas e indicadores por perspectiva.', status: 'em_breve' },
-      { nome: 'EIS', desc: 'Painel executivo com os números do hospital.', status: 'em_breve' },
+      { nome: 'EIS', desc: 'Painel executivo: ocupação, absenteísmo, cancelamentos e canais de agendamento.', status: 'integrado', ir: { tab: 'indicadores' } },
       { nome: 'Planejamento Estratégico', desc: 'Planos de ação e acompanhamento.', status: 'em_breve' },
       { nome: 'Relatórios', desc: 'Agenda, faltas, financeiro e estoque por período, em CSV.', status: 'integrado', ir: { tab: 'relatorios' } },
       { nome: 'Indicadores Hospitalares', desc: 'Ocupação da grade e dos leitos, absenteísmo, cancelamentos e canal de origem.', status: 'integrado', ir: { tab: 'indicadores' } },
