@@ -70,6 +70,7 @@
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
         <button data-tab="higienizacao">Higienização</button>
+        <button data-tab="cme">CME</button>
         <button data-tab="seguranca">Segurança do paciente</button>
         <button data-tab="indicadores">Indicadores</button>
         <button data-tab="relatorios">Relatórios</button>
@@ -311,6 +312,22 @@
           </div>
           <div id="cvTabela"></div>
         </div>
+      </section>
+
+      <!-- CME -->
+      <section id="tab-cme" class="tab" hidden>
+        <div class="toolbar">
+          <button id="cmRefresh">Atualizar</button>
+          <button id="cmNovoKit">Novo kit</button>
+          <button id="cmNovaCarga" class="primary">Nova carga</button>
+        </div>
+        <p class="muted small">Kit sujo → carga (indicador químico libera; o biológico pode sair depois) → esterilizado com validade → usado no paciente → devolvido sujo. Biológico positivo recolhe a carga e abre notificação na Segurança do paciente para cada paciente exposto.</p>
+        <div id="cmResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Kits</h3>
+        <div id="cmKits"></div>
+        <h3 class="mn-h">Cargas (últimos 60 dias e pendências)</h3>
+        <div id="cmCargas"></div>
+        <div id="cmDet" class="sp-det" hidden></div>
       </section>
 
       <!-- HIGIENIZAÇÃO -->

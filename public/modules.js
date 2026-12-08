@@ -56,7 +56,7 @@ export const MODULOS = [
     id: 'apoio', nome: 'Apoio', cor: 262, icone: 'escudo',
     descricao: 'Serviços que sustentam a operação: esterilização, qualidade, segurança e integrações.',
     subs: [
-      { nome: 'CME (Material e Esterilização)', desc: 'Ciclos de esterilização e rastreio de kits.', status: 'em_breve' },
+      { nome: 'CME (Material e Esterilização)', desc: 'Cargas com indicador químico e biológico, validade, kit rastreado até o paciente e recolhimento.', status: 'integrado', ir: { tab: 'cme' } },
       { nome: 'Comunicação', desc: 'Integrações com outros sistemas por webhooks (ex.: LigaZap).', status: 'integrado', ir: { tab: 'webhooks' }, role: 'admin' },
       { nome: 'Controle de Infecção (CCIH)', desc: 'Vigilância de infecções e uso de antimicrobianos.', status: 'em_breve' },
       { nome: 'Manutenção', desc: 'Ordens de serviço e planos de preventiva; equipamento parado sai da agenda.', status: 'integrado', ir: { tab: 'manutencao' } },

@@ -2,7 +2,8 @@
 import { initHub } from './hub.js';
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(String(v).replaceAll('_', ' '))}</span>` : '');
+const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado' };
+const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
@@ -164,7 +165,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2056,4 +2057,106 @@ $('#hgNova').onclick = run(async () => {
   const [tipoLocal, id] = f.local.split(':');
   await api('POST', '/cleaning', { [tipoLocal === 'leito' ? 'leito_id' : 'sala_id']: id, tipo: f.tipo, isolamento: f.isolamento === 'sim', observacao: f.observacao || undefined });
   toast('Limpeza pedida'); loadCleaning();
+});
+
+// ------------------------------------------------------------------ CME
+const CM_METODO = { vapor: 'Vapor (autoclave)', peroxido: 'Peróxido de hidrogênio', oxido_etileno: 'Óxido de etileno' };
+let cmCache = null;
+const loadCme = run(async () => {
+  const r = cmCache = await api('GET', '/cme');
+  const s = r.resumo;
+  $('#cmResumo').innerHTML = `<div><b>${s.disponiveis}</b>kits disponíveis</div><div><b>${s.sujos}</b>sujos</div><div><b>${s.em_esterilizacao}</b>em esterilização</div>
+    <div><b>${s.em_uso}</b>em uso</div><div class="${s.vencidos ? 'err' : ''}"><b>${s.vencidos}</b>vencidos</div><div><b>${s.vencem_em_3_dias}</b>vencem em 3 dias</div>
+    <div><b>${s.cargas_em_processamento}</b>cargas em processamento</div><div class="${s.biologico_pendente ? 'err' : ''}"><b>${s.biologico_pendente}</b>biológico pendente</div>
+    <div class="${s.falhas_30_dias ? 'err' : ''}"><b>${s.falhas_30_dias}</b>falhas em 30 dias (de ${s.cargas_30_dias})</div>`;
+  $('#cmKits').innerHTML = table([
+    ['Kit', (k) => `<b>${esc(k.codigo)}</b><div class="sub">${esc(k.nome)}</div>`],
+    ['Situação', (k) => badge(k.situacao)],
+    ['Esterilização', (k) => k.esterilizacao && ['esterilizado', 'vencido'].includes(k.situacao)
+        ? `${esc(k.esterilizacao.carga)}<div class="sub">validade ${diaBR(k.esterilizacao.validade)}${k.esterilizacao.biologico === 'pendente' ? ' · biológico pendente' : ''}</div>` : '<span class="muted">—</span>'],
+    ['Em uso', (k) => k.uso ? `${esc(k.uso.paciente)}<div class="sub">${esc(k.uso.atendimento)} · ${dataHora(k.uso.em)}</div>` : '<span class="muted">—</span>'],
+    ['', (k) => `<div class="actions">${k.situacao === 'esterilizado' ? `<button class="sm" data-cm-usar="${k.id}">Usar no paciente</button>` : ''}
+      ${k.situacao === 'em_uso' ? `<button class="sm" data-cm-dev="${k.id}">Devolver à CME</button>` : ''}<button class="sm" data-cm-kit="${k.id}">Histórico</button></div>`],
+  ], r.kits);
+  $('#cmCargas').innerHTML = table([
+    ['Carga', (c) => `<b>${esc(c.codigo)}</b><div class="sub">${dataHora(c.inicio.em)} · ${esc(c.esterilizador)}</div>`],
+    ['Método', (c) => `${esc(CM_METODO[c.metodo])}<div class="sub">validade ${c.validade_dias} dias · ${c.itens} kit(s)</div>`],
+    ['Indicadores', (c) => c.situacao === 'em_processamento' ? '<span class="muted">aguardando fim do ciclo</span>'
+        : `químico ${c.indicador_quimico_ok ? 'conforme' : '<b style="color:var(--err)">não conforme</b>'}<div class="sub">biológico ${esc(c.indicador_biologico.replace('_', ' '))}</div>`],
+    ['Situação', (c) => badge(c.situacao)],
+    ['', (c) => `<div class="actions">${c.situacao === 'em_processamento' ? `<button class="sm primary" data-cm-res="${c.id}">Fim do ciclo</button>` : ''}
+      ${c.situacao === 'liberada' && c.indicador_biologico === 'pendente' ? `<button class="sm" data-cm-bio="${c.id}">Biológico</button>` : ''}
+      <button class="sm" data-cm-carga="${c.id}">Detalhes</button></div>`],
+  ], r.cargas);
+  const on = (attr, fn) => document.querySelectorAll(`#tab-cme [${attr}]`).forEach((b) => b.onclick = run(() => fn(b.getAttribute(attr))));
+  on('data-cm-usar', async (id) => {
+    const k = r.kits.find((x) => x.id === id);
+    const f = await ask(`Usar ${k.codigo}`, `<p class="muted small">Esterilizado na carga ${esc(k.esterilizacao.carga)}, válido até ${diaBR(k.esterilizacao.validade)}.</p>`,
+      [{ name: 'atendimento', label: 'Protocolo do atendimento (ex.: ONC-2026-000123)', required: true }]);
+    if (!f) return;
+    await api('POST', `/cme/kits/${id}/use`, f); toast(`${k.codigo} registrado no atendimento`); loadCme();
+  });
+  on('data-cm-dev', async (id) => { await api('POST', `/cme/kits/${id}/return`, {}); toast('Kit devolvido para reprocessamento'); loadCme(); });
+  on('data-cm-kit', async (id) => {
+    const k = await api('GET', `/cme/kits/${id}`);
+    $('#cmDet').hidden = false;
+    $('#cmDet').innerHTML = `<h3>${esc(k.codigo)} · ${esc(k.nome)} ${badge(k.situacao)}</h3>${table([
+      ['Carga', (h) => `${esc(h.carga)}<div class="sub">${dataHora(h.esterilizado_em)} · ${esc(CM_METODO[h.metodo])}</div>`],
+      ['Resultado', (h) => `${badge(h.situacao_carga)}<div class="sub">biológico ${esc(h.biologico.replace('_', ' '))}${h.validade ? ` · validade ${diaBR(h.validade)}` : ''}</div>`],
+      ['Paciente', (h) => h.paciente ? `${esc(h.paciente)}<div class="sub">${esc(h.atendimento)} · ${dataHora(h.usado_em)}</div>` : '<span class="muted">não usado</span>'],
+    ], k.historico)}`;
+    $('#cmDet').scrollIntoView({ behavior: 'smooth' });
+  });
+  on('data-cm-carga', async (id) => {
+    const c = await api('GET', `/cme/loads/${id}`);
+    $('#cmDet').hidden = false;
+    $('#cmDet').innerHTML = `<h3>${esc(c.codigo)} · ${esc(c.esterilizador)} ${badge(c.situacao)}</h3>
+      <p class="muted small">${esc(CM_METODO[c.metodo])} · aberta por ${esc(c.inicio.por)} em ${dataHora(c.inicio.em)}${c.observacao ? ` · ${esc(c.observacao)}` : ''}</p>${table([
+      ['Kit', (i) => `<b>${esc(i.codigo)}</b><div class="sub">${esc(i.nome)}</div>`], ['Validade', (i) => (i.validade ? diaBR(i.validade) : '—')],
+      ['Pacientes', (i) => i.usos.length ? i.usos.map((u) => `${esc(u.paciente)} <span class="sub">${esc(u.atendimento)}</span>`).join('<br>') : '<span class="muted">nenhum</span>'],
+    ], c.itens)}`;
+    $('#cmDet').scrollIntoView({ behavior: 'smooth' });
+  });
+  on('data-cm-res', async (id) => {
+    const p = ask('Fim do ciclo', '<p class="muted small">Indicador químico não conforme reprova a carga e os kits voltam a sujo.</p>', [
+      { name: 'quimico', label: 'Indicador químico', options: [['sim', 'Conforme (viragem completa)'], ['nao', 'Não conforme']] },
+      { name: 'biologico', label: 'Indicador biológico', options: [['pendente', 'Pendente (incubando)'], ['negativo', 'Negativo'], ['positivo', 'Positivo'], ['nao_realizado', 'Não realizado nesta carga']] },
+      { name: 'observacao', label: 'Observação' }]);
+    const f = await p;
+    if (!f) return;
+    const x = await api('POST', `/cme/loads/${id}/result`, { indicador_quimico_ok: f.quimico === 'sim', indicador_biologico: f.biologico, observacao: f.observacao || undefined });
+    toast(x.situacao === 'liberada' ? `Carga ${x.codigo} liberada` : `Carga ${x.codigo} reprovada: kits voltam a sujo`, x.situacao !== 'liberada'); loadCme();
+  });
+  on('data-cm-bio', async (id) => {
+    const f = await ask('Indicador biológico', '<p class="muted small">Positivo recolhe a carga: os kits guardados voltam a sujo e cada paciente em que um kit foi usado vira notificação na Segurança do paciente.</p>',
+      [{ name: 'resultado', label: 'Resultado', options: [['negativo', 'Negativo'], ['positivo', 'Positivo']] }, { name: 'observacao', label: 'Observação' }]);
+    if (!f) return;
+    const x = await api('POST', `/cme/loads/${id}/biological`, { resultado: f.resultado, observacao: f.observacao || undefined });
+    toast(x.situacao === 'recolhida' ? `Carga recolhida: ${x.kits_recolhidos.length} kit(s) recolhido(s), ${x.notificacoes_seguranca.length} notificação(ões) de segurança` : 'Biológico negativo registrado',
+          x.situacao === 'recolhida'); loadCme();
+  });
+});
+$('#cmRefresh').onclick = () => loadCme();
+$('#cmNovoKit').onclick = run(async () => {
+  const f = await ask('Novo kit', '', [{ name: 'codigo', label: 'Código da etiqueta (ex.: CX-MAMA-03)', required: true }, { name: 'nome', label: 'Nome', required: true },
+    { name: 'tipo', label: 'Tipo', options: [['caixa', 'Caixa'], ['pacote', 'Pacote'], ['avulso', 'Avulso']] }]);
+  if (!f) return;
+  await api('POST', '/cme/kits', f); toast('Kit cadastrado'); loadCme();
+});
+$('#cmNovaCarga').onclick = run(async () => {
+  const r = cmCache ?? await api('GET', '/cme');
+  const aptos = r.kits.filter((k) => ['sujo', 'vencido'].includes(k.situacao));
+  if (!aptos.length) return toast('Nenhum kit sujo ou vencido para esterilizar', true);
+  const html = `<p class="muted small">Kits para a carga</p><div class="hg-check">${aptos.map((k) =>
+    `<label><input type="checkbox" name="kit" value="${k.id}" checked>${esc(k.codigo)}${k.situacao === 'vencido' ? ' (vencido)' : ''}</label>`).join('')}</div>`;
+  const p = ask('Nova carga', html, [{ name: 'esterilizador', label: 'Esterilizador', required: true, value: 'Autoclave 1' },
+    { name: 'metodo', label: 'Método', options: Object.entries(CM_METODO) }, { name: 'validade', label: 'Validade em dias (vazio = padrão do método)', type: 'number', step: '1' }]);
+  let marcados = aptos.map((k) => k.id);
+  document.querySelectorAll('#modalBody [name=kit]').forEach((x) => x.onchange = () => {
+    marcados = [...document.querySelectorAll('#modalBody [name=kit]:checked')].map((y) => y.value); });
+  const f = await p;
+  if (!f) return;
+  if (!marcados.length) return toast('Selecione ao menos um kit', true);
+  const c = await api('POST', '/cme/loads', { esterilizador: f.esterilizador, metodo: f.metodo, validade_dias: f.validade ? Number(f.validade) : undefined, kits: marcados });
+  toast(`Carga ${c.codigo} aberta com ${c.itens.length} kit(s)`); loadCme();
 });

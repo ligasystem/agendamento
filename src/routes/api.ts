@@ -50,6 +50,8 @@ import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvent
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
   listarLimpezas, pedirLimpeza, pedirLimpezaSchema } from '../services/higienizacao.js';
+import { abrirCarga, atualizarKit, biologicoSchema, cargaSchema, criarKit, devolverKit, kitSchema, kitUpdateSchema, obterCarga, obterKit,
+  painelCme, registrarBiologico, registrarResultado, resultadoCargaSchema, usarKit, usoKitSchema } from '../services/cme.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -735,6 +737,45 @@ api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = coberturaSchema.parse(req.body);
   res.json(await tx(req, (db) => salvarCobertura(db, req.ctx, id, b)));
+}));
+
+// CME: kits, cargas de esterilização (indicadores químico e biológico), uso no paciente e recolhimento
+api.get('/cme', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => painelCme(db, req.ctx))); }));
+api.post('/cme/kits', allow(...STAFF), h(async (req, res) => {
+  const b = kitSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarKit(db, req.ctx, b)));
+}));
+api.get('/cme/kits/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterKit(db, req.ctx, id)));
+}));
+api.patch('/cme/kits/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = kitUpdateSchema.parse(req.body);
+  res.json(await tx(req, (db) => atualizarKit(db, req.ctx, id, b)));
+}));
+api.post('/cme/kits/:id/use', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = usoKitSchema.parse(req.body);
+  res.json(await tx(req, (db) => usarKit(db, req.ctx, id, b)));
+}));
+api.post('/cme/kits/:id/return', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => devolverKit(db, req.ctx, id)));
+}));
+api.post('/cme/loads', allow(...STAFF), h(async (req, res) => {
+  const b = cargaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => abrirCarga(db, req.ctx, b)));
+}));
+api.get('/cme/loads/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterCarga(db, req.ctx, id)));
+}));
+api.post('/cme/loads/:id/result', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = resultadoCargaSchema.parse(req.body);
+  res.json(await tx(req, (db) => registrarResultado(db, req.ctx, id, b)));
+}));
+api.post('/cme/loads/:id/biological', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = biologicoSchema.parse(req.body);
+  res.json(await tx(req, (db) => registrarBiologico(db, req.ctx, id, b)));
 }));
 
 // Higienização: terminal (alta) e concorrente (rotina), com checklist; leito com terminal aberta não interna
