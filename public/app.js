@@ -133,6 +133,7 @@ async function boot() {
   $('#agDate').value = today(); $('#nvIni').value = addDays(today(), 1); $('#nvFim').value = addDays(today(), 14);
   $('#ccDate').value = today(); $('#ltDate').value = today();
   $('#apComp').value = today().slice(0, 7);
+  $('#ldDe').value = addDays(today(), -30); $('#ldAte').value = today();
   $('#blDe').value = today(); $('#blAte').value = addDays(today(), 90);
   $('#kpiDe').value = addDays(today(), -30); $('#kpiAte').value = addDays(today(), 30);
   $('#repDe').value = addDays(today(), -30); $('#repAte').value = today();
@@ -161,7 +162,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -655,6 +656,69 @@ $('#apExport').onclick = run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
   toast(`Competência ${fmtComp(comp)}: ${r.headers.get('x-total-linhas') ?? '?'} APAC(s)`);
 });
+
+// ------------------------------------------------------------------ gestão de laudos
+const MODALIDADE = { pet_ct: 'PET-CT', tomografia: 'Tomografia', ressonancia: 'Ressonância', ultrassom: 'Ultrassom', mamografia: 'Mamografia',
+                     biopsia: 'Biópsia', laboratorio: 'Laboratório', outros: 'Outros' };
+const CANAL = [['retirada', 'Retirada na recepção'], ['whatsapp', 'WhatsApp'], ['email', 'E-mail'], ['portal', 'Portal do paciente'], ['correio', 'Correio']];
+const diaBR = (d) => d.split('-').reverse().join('/');
+const loadReports = run(async () => {
+  const sit = $('#ldSituacao').value, aberta = ['abertos', 'atrasados', 'pendentes', 'em_laudo'].includes(sit);
+  $('#ldPeriodo').hidden = aberta;
+  const qs = new URLSearchParams({ situacao: sit });
+  if ($('#ldModalidade').value) qs.set('modalidade', $('#ldModalidade').value);
+  if (!aberta) { qs.set('de', $('#ldDe').value); qs.set('ate', $('#ldAte').value); }
+  const r = await api('GET', `/reports?${qs}`);
+  if ($('#ldModalidade').options.length === 1) {
+    $('#ldModalidade').insertAdjacentHTML('beforeend', Object.entries(r.prazos_dias_uteis)
+      .map(([k, d]) => `<option value="${esc(k)}">${esc(MODALIDADE[k] ?? k)} (${d} dia${d > 1 ? 's' : ''} úteis)</option>`).join(''));
+  }
+  $('#ldResumo').innerHTML = r.resumo ? `<div><b>${r.resumo.pendentes}</b>pendente(s)</div><div><b>${r.resumo.em_laudo}</b>em laudo</div>
+    <div class="${r.resumo.atrasados ? 'err' : ''}"><b>${r.resumo.atrasados}</b>atrasado(s)</div>` : '';
+  const front = isFront();
+  $('#ldList').innerHTML = table([
+    ['Exame', (l) => `${esc(l.exame.inicio_local)}<div class="sub">${esc(l.exame.procedimento)} · ${esc(l.exame.sala)}</div><div class="sub">${esc(l.protocolo)}</div>`],
+    ['Paciente', (l) => `${esc(l.paciente.nome)}<div class="sub">${esc(l.paciente.prontuario ?? '')}${l.solicitante ? ` · solicitante ${esc(l.solicitante)}` : ''}</div>`],
+    ['Prazo', (l) => `${diaBR(l.prazo)}${l.atrasado ? ` ${badge('atrasado')}` : ''}${l.dias_para_prazo !== null && !l.atrasado
+      ? `<div class="sub">${l.dias_para_prazo === 0 ? 'vence hoje' : `em ${l.dias_para_prazo} dia(s)`}</div>` : ''}`],
+    ['Situação', (l) => `${badge(l.situacao)}${l.laudador ? `<div class="sub">${esc(l.laudador.nome)}</div>` : ''}
+      ${l.liberado_em ? `<div class="sub">liberado ${esc(l.liberado_em)}</div>` : ''}
+      ${l.achado_critico ? `<div>${badge('achado_critico')}<div class="sub">comunicado a ${esc(l.achado_critico.comunicado_a)} · ${esc(l.achado_critico.em)}</div></div>` : ''}
+      ${l.entrega ? `<div class="sub">${esc(CANAL.find((c) => c[0] === l.entrega.canal)?.[1] ?? l.entrega.canal)} · ${esc(l.entrega.em)}${l.entrega.retirado_por ? ` · ${esc(l.entrega.retirado_por)}` : ''}</div>` : ''}`],
+    ['', (l) => front ? `<div class="actions">${l.situacao === 'pendente' ? `<button class="sm" data-ld-ini="${l.agendamento_id}">Iniciar</button>` : ''}${
+      ['pendente', 'em_laudo'].includes(l.situacao) ? `<button class="sm" data-ld-lib="${l.agendamento_id}">Liberar</button>` : ''}${
+      l.situacao === 'liberado' ? `<button class="sm" data-ld-ent="${l.agendamento_id}">Entregar</button>` : ''}</div>` : ''],
+  ], r.laudos);
+
+  const medicos = () => state.catalog.profissionais.filter((p) => p.categoria === 'medico');
+  const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadReports(); }));
+  acao('data-ld-ini', async (id) => {
+    const f = await ask('Iniciar laudo', '', [{ name: 'profissional_id', label: 'Médico laudador', options: [['', '—'], ...medicos().map((p) => [p.id, p.nome])] }]);
+    if (!f) return false;
+    await api('POST', `/reports/${id}/start`, { profissional_id: f.profissional_id || undefined }); toast('Laudo em andamento'); return true;
+  });
+  acao('data-ld-lib', async (id) => {
+    const l = r.laudos.find((x) => x.agendamento_id === id);
+    const f = await ask('Liberar laudo', `<p>${esc(l.paciente.nome)} · ${esc(l.exame.procedimento)}</p><p class="muted small">Sem achado crítico, é gerado o aviso de laudo pronto (evento <code>report.ready</code>, com a mensagem para o WhatsApp).</p>`, [
+      { name: 'profissional_id', label: 'Médico laudador', options: [[l.laudador?.id ?? '', l.laudador?.nome ?? '—'], ...medicos().filter((p) => p.id !== l.laudador?.id).map((p) => [p.id, p.nome])] },
+      { name: 'achado_critico', label: 'Achado crítico?', options: [['nao', 'Não'], ['sim', 'Sim: já comuniquei o médico responsável']] },
+      { name: 'comunicado_a', label: 'Comunicado a (nome, função e meio), se crítico' },
+      { name: 'observacao', label: 'Observação (opcional)' }]);
+    if (!f) return false;
+    const critico = f.achado_critico === 'sim';
+    if (critico && f.comunicado_a.length < 3) { toast('Achado crítico: informe a quem foi comunicado', true); return false; }
+    await api('POST', `/reports/${id}/release`, { profissional_id: f.profissional_id || undefined, achado_critico: critico,
+      comunicado_a: critico ? f.comunicado_a : undefined, observacao: f.observacao || undefined });
+    toast(critico ? 'Laudo liberado (achado crítico: paciente não avisado automaticamente)' : 'Laudo liberado; aviso de laudo pronto gerado'); return true;
+  });
+  acao('data-ld-ent', async (id) => {
+    const f = await ask('Entregar laudo', '', [{ name: 'canal', label: 'Como foi entregue', options: CANAL },
+      { name: 'retirado_por', label: 'Quem retirou (nome e documento), se retirada' }]);
+    if (!f) return false;
+    await api('POST', `/reports/${id}/deliver`, { canal: f.canal, retirado_por: f.retirado_por || undefined }); toast('Entrega registrada'); return true;
+  });
+});
+['#ldSituacao', '#ldModalidade', '#ldDe', '#ldAte'].forEach((s) => $(s).onchange = loadReports); $('#ldRefresh').onclick = loadReports;
 
 // ------------------------------------------------------------------ manutenção de equipamentos
 const TIPO_OS = { corretiva: 'Corretiva', preventiva: 'Preventiva', calibracao: 'Calibração' };

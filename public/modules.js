@@ -38,7 +38,7 @@ export const MODULOS = [
       { nome: 'Quimioterapia', desc: 'Central de infusão: poltronas, protocolos e validação farmacêutica.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
       { nome: 'Radioterapia', desc: 'Planos de tratamento (dose, frações, CID) com as sessões no acelerador em dias úteis.', status: 'integrado', ir: { tab: 'radioterapia' } },
       { nome: 'Transplantes', desc: 'Lista de espera, captação e acompanhamento.', status: 'em_breve' },
-      { nome: 'Gestão de Laudos', desc: 'Emissão, assinatura e entrega de laudos.', status: 'em_breve' },
+      { nome: 'Gestão de Laudos', desc: 'Fila dos exames realizados, prazo por modalidade, achado crítico e entrega ao paciente.', status: 'integrado', ir: { tab: 'laudos' } },
     ],
   },
   {

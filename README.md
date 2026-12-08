@@ -72,9 +72,10 @@ db/migrations/003_scheduling_functions.sql  slot_conflicts() e free_bed()
 db/migrations/011_radioterapia.sql   planos de radioterapia (frações ligadas aos agendamentos)
 db/migrations/012_apac.sql        SUS APAC de oncologia e CNS de pacientes e profissionais
 db/migrations/013_manutencao.sql  manutenção de equipamentos: planos de preventiva e ordens de serviço
+db/migrations/014_laudos.sql      gestão de laudos: fila, prazo, achado crítico e entrega
 db/seeds/001_demo.sql             2 tenants, agendas, procedimentos TUSS, protocolos QT, estoque, convênios
 src/middleware/                   auth + RBAC, idempotência, mapeamento de erros
-src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao
+src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox, gestao, radioterapia, bloqueios, apac, manutencao, laudos
 src/routes/api.ts                 /api/v1 (bot + backoffice)
 src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
 public/                           Web UI (index.html, app.js, style.css)
@@ -114,6 +115,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   Valem para a busca de horários, o WhatsApp (bot e LigaZap), o encaixe e a radioterapia. Agendamentos já marcados no
   período não são cancelados: a tela lista quem precisa ser remarcado. Remover não apaga: o bloqueio deixa de valer
   e o histórico fica na auditoria.
+- **Laudos:** fila dos exames realizados com prazo em dias úteis por modalidade (atrasados em destaque), início do laudo
+  com o médico laudador, liberação e entrega ao paciente (retirada, WhatsApp, e-mail…). Achado crítico exige registrar
+  a quem foi comunicado e não gera aviso automático ao paciente; sem ele, a liberação gera `report.ready` com a mensagem
+  para o WhatsApp. O texto do laudo fica no RIS/PACS. Ver ADR-013.
 - **Manutenção:** situação de cada equipamento (operando, parado, parada programada), ordens de serviço e planos de
   preventiva/calibração com vencimento. OS com parada tira o equipamento da agenda; prorrogar estende, concluir devolve
   o restante e cancelar devolve tudo. Concluir a OS de um plano renova a preventiva. Ver ADR-012.

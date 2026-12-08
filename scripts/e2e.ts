@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app.js';
 import { pool } from '../src/db.js';
+import { somaDiasUteis } from '../src/services/laudos.js';
 import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
 
 const KEYS = {
@@ -415,6 +416,47 @@ async function main() {
   check('admin desativa plano', (await call('admin', 'PATCH', `/api/v1/maintenance/plans/${pl.body.id}`, { ativo: false })).body?.situacao === 'inativo');
   const audOs = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${os1.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria da OS (abertura, prorrogação, início, cancelamento)', audOs.join() === 'abertura,prorrogacao,inicio,cancelamento', audOs);
+
+  section('11g. Gestão de laudos: fila, prazo, achado crítico e entrega');
+  check('prazo em dias úteis pula o fim de semana (sex + 2 = ter)', somaDiasUteis('2026-12-11', 2) === '2026-12-15' && somaDiasUteis('2026-12-14', 1) === '2026-12-15');
+  const D5 = weekday(15);
+  const tcL = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41001095-TC', data_inicio: D5, data_fim: D5, limite: 5 })).body.resultados[0];
+  const ex: any[] = [];
+  for (let i = 0; i < 2; i++) ex.push((await call('bot', 'POST', '/api/v1/appointments', { slot_token: tcL.slots[i].slot_token, paciente: newPatient(910 + i) }, { 'idempotency-key': `laudo-${i}` })).body);
+  check('exame ainda não realizado → 422', (await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/start`, {})).body?.erro?.codigo === 'EXAME_NAO_REALIZADO');
+  for (const e of ex) {
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${e.id}/status`, { status: 'em_atendimento' });
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${e.id}/status`, { status: 'realizado' });
+  }
+  const fila = await call('farmacia', 'GET', '/api/v1/reports');
+  const l0 = fila.body?.laudos?.find((l: any) => l.agendamento_id === ex[0].id);
+  check('exame realizado entra pendente, com prazo de 2 dias úteis (tomografia)', fila.status === 200 && l0?.situacao === 'pendente'
+        && l0.prazo === somaDiasUteis(D5, 2) && l0.exame.modalidade === 'tomografia' && fila.body.resumo.pendentes >= 2, l0);
+  check('frações de radioterapia não entram na fila', !(await call('recepcao', 'GET', '/api/v1/reports?situacao=todos&de=2026-01-01&ate=2030-12-31')).body?.laudos?.some((l: any) => l.exame.modalidade === 'radioterapia'));
+  check('farmácia não inicia laudo', (await call('farmacia', 'POST', `/api/v1/reports/${ex[0].id}/start`, {})).status === 403);
+  const st = await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/start`, { profissional_id: '30000000-0000-4000-8000-000000000002' });
+  check('laudo iniciado com o médico laudador', st.body?.situacao === 'em_laudo' && st.body.laudador?.nome === 'Dr. Bruno Lima', st.body);
+  check('iniciar de novo → 409', (await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/start`, {})).body?.erro?.codigo === 'LAUDO_JA_INICIADO');
+  check('laudador que não é médico → 404', (await call('recepcao', 'POST', `/api/v1/reports/${ex[1].id}/start`, { profissional_id: '30000000-0000-4000-8000-000000000006' })).status === 404);
+  check('achado crítico sem dizer a quem foi comunicado → 400', (await call('recepcao', 'POST', `/api/v1/reports/${ex[1].id}/release`, { achado_critico: true })).status === 400);
+  const lb0 = await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/release`, {});
+  check('laudo liberado', lb0.body?.situacao === 'liberado' && !!lb0.body.liberado_em && lb0.body.achado_critico === null, lb0.body);
+  const lb1 = await call('recepcao', 'POST', `/api/v1/reports/${ex[1].id}/release`, { achado_critico: true, comunicado_a: 'Dra. Ana Souza (oncologista), por telefone' });
+  check('achado crítico liberado direto da fila, com a comunicação registrada', lb1.body?.situacao === 'liberado' && lb1.body.achado_critico?.comunicado_a?.startsWith('Dra. Ana'), lb1.body);
+  const obL = await pool.connect();
+  await obL.query('BEGIN'); await obL.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const rr = (await obL.query(`SELECT payload->>'agendamento_id' AS id, payload->>'mensagem_whatsapp' AS msg FROM webhook_outbox WHERE event_type = 'report.ready'`)).rows;
+  await obL.query('ROLLBACK'); obL.release();
+  check('report.ready só do laudo sem achado crítico, com a mensagem para o WhatsApp', rr.length === 1 && rr[0].id === ex[0].id && /Laudo pronto/.test(rr[0].msg), rr);
+  check('retirada sem dizer quem retirou → 400', (await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/deliver`, { canal: 'retirada' })).status === 400);
+  check('iniciar laudo já liberado → 409', (await call('recepcao', 'POST', `/api/v1/reports/${ex[1].id}/start`, {})).status === 409);
+  const en = await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/deliver`, { canal: 'retirada', retirado_por: 'Paciente Teste 910 (RG)' });
+  check('laudo entregue', en.body?.situacao === 'entregue' && en.body.entrega?.canal === 'retirada', en.body);
+  check('entregar de novo → 409', (await call('recepcao', 'POST', `/api/v1/reports/${ex[0].id}/deliver`, { canal: 'whatsapp' })).body?.erro?.codigo === 'LAUDO_JA_ENTREGUE');
+  const ent = await call('recepcao', 'GET', `/api/v1/reports?situacao=entregues&de=${D5}&ate=${D5}`);
+  check('lista de entregues do dia', ent.body?.laudos?.length === 1 && ent.body.laudos[0].agendamento_id === ex[0].id && ent.body.resumo === undefined, ent.body);
+  const audL = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${ex[0].id}`)).body?.eventos ?? []).filter((e: any) => e.entidade === 'exam_report').map((e: any) => e.acao).reverse();
+  check('auditoria do laudo (início, liberação, entrega)', audL.join() === 'inicio_laudo,liberacao,entrega', audL);
 
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',

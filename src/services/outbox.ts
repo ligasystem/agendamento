@@ -4,7 +4,7 @@ export type EventType =
   | 'appointment.created' | 'appointment.preparo' | 'appointment.confirmed' | 'appointment.cancelled'
   | 'appointment.rescheduled' | 'appointment.no_show' | 'appointment.completed' | 'appointment.reminder'
   | 'appointment.pharma_validated' | 'appointment.authorization_updated' | 'waitlist.slot_available'
-  | 'waitlist.added' | 'inventory.low_stock';
+  | 'waitlist.added' | 'inventory.low_stock' | 'report.ready';
 
 /**
  * Transactional outbox: o evento é gravado na MESMA transação da mudança de estado.
