@@ -1028,6 +1028,81 @@ async function main() {
   const audAp = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${xp1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do exame', audAp.join() === 'coleta,envio,laudo,comunicacao,inicio_tratamento', audAp);
 
+  section('11t. Agência transfusional: tipagem, compatibilidade, prova cruzada, conferência à beira do leito e reação');
+  const BU = (n: number) => `45000000-0000-4000-8000-00000000000${n}`;
+  const stBase = { atendimento: cA.body?.protocolo, componente: 'hemacias', quantidade: 2, urgencia: 'urgente', indicacao: 'Anemia sintomática pós-quimioterapia', exame: 'Hb 6,9 g/dL' };
+  check('sem tipagem fora da emergência → 422', (await call('recepcao', 'POST', '/api/v1/blood-bank/requests', stBase)).body?.erro?.codigo === 'TIPAGEM_OBRIGATORIA');
+  check('ABO sem Rh → 400', (await call('recepcao', 'POST', '/api/v1/blood-bank/requests', { ...stBase, abo: 'A' })).status === 400);
+  const st1 = await call('recepcao', 'POST', '/api/v1/blood-bank/requests', { ...stBase, abo: 'A', rh: 'pos', irradiada: true });
+  check('solicitação aberta: código ST, tipagem e 2 bolsas a reservar', st1.status === 201 && /^ST-\d{4}-\d{6}$/.test(st1.body.codigo) && st1.body.tipagem === 'A+'
+        && st1.body.faltam_reservar === 2 && st1.body.paciente.nome === 'Elisa Auditoria Teste', st1.body);
+  check('tipagem diferente da anterior → 422', (await call('recepcao', 'POST', '/api/v1/blood-bank/requests', { ...stBase, abo: 'B', rh: 'pos' })).body?.erro?.codigo === 'TIPAGEM_DIVERGENTE');
+  const rsv = (sid: string, body: any) => call('recepcao', 'POST', `/api/v1/blood-bank/requests/${sid}/reserve`, body);
+  check('hemácias sem prova cruzada → 422', (await rsv(st1.body?.id, { bolsas: [BU(3)] })).body?.erro?.codigo === 'PROVA_CRUZADA_OBRIGATORIA');
+  check('prova cruzada dispensada fora da emergência → 422', (await rsv(st1.body?.id, { bolsas: [BU(3)], prova_cruzada: 'dispensada' })).body?.erro?.codigo === 'PROVA_CRUZADA_OBRIGATORIA');
+  check('B+ para paciente A+ → ABO incompatível', (await rsv(st1.body?.id, { bolsas: [BU(4)], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'ABO_INCOMPATIVEL');
+  check('paciente exige irradiada → bolsa comum recusada', (await rsv(st1.body?.id, { bolsas: [BU(2)], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'BOLSA_NAO_IRRADIADA');
+  check('plaquetas numa solicitação de hemácias → 422', (await rsv(st1.body?.id, { bolsas: [BU(5)], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'COMPONENTE_DIFERENTE');
+  const r1 = await rsv(st1.body?.id, { bolsas: [BU(3)], prova_cruzada: 'compativel' });
+  check('A+ irradiada reservada com prova cruzada compatível', r1.body?.reservadas === 1 && r1.body.transfusoes[0]?.prova_cruzada === 'compativel', r1.body);
+  check('reservar além da quantidade → 422', (await rsv(st1.body?.id, { bolsas: [BU(1), BU(2)], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'QUANTIDADE_EXCEDIDA');
+  check('bolsa já reservada → 422', (await rsv(st1.body?.id, { bolsas: [BU(3)], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'BOLSA_INDISPONIVEL');
+  const r2 = await rsv(st1.body?.id, { bolsas: [BU(1)], prova_cruzada: 'compativel' });
+  check('O- é compatível com A+', r2.body?.reservadas === 2 && r2.body.faltam_reservar === 0, r2.body);
+  const tA = r2.body?.transfusoes?.find((t: any) => t.bolsa === 'HC-26-100003')?.id, tO = r2.body?.transfusoes?.find((t: any) => t.bolsa === 'HC-26-100001')?.id;
+  const trf = (tid: string, acao: string, body: any) => call('recepcao', 'POST', `/api/v1/blood-bank/transfusions/${tid}/${acao}`, body);
+  check('número da bolsa não confere à beira do leito → 422', (await trf(tA, 'start', { bolsa: 'HC-26-100001', sinais_vitais: 'PA 120x80, FC 88, T 36,5' })).body?.erro?.codigo === 'CONFERENCIA_DIVERGENTE');
+  const iniA = await trf(tA, 'start', { bolsa: 'hc-26-100003', sinais_vitais: 'PA 120x80, FC 88, T 36,5' });
+  check('transfusão instalada após conferência', iniA.body?.transfusoes?.find((t: any) => t.id === tA)?.situacao === 'em_andamento', iniA.body);
+  check('instalar de novo → 422', (await trf(tA, 'start', { bolsa: 'HC-26-100003', sinais_vitais: 'PA 120x80' })).body?.erro?.codigo === 'TRANSFUSAO_JA_INICIADA');
+  check('cancelar com transfusão iniciada → 422', (await call('recepcao', 'POST', `/api/v1/blood-bank/requests/${st1.body?.id}/cancel`, { motivo: 'Teste de recusa' })).body?.erro?.codigo === 'TRANSFUSAO_INICIADA');
+  const fimA = await trf(tA, 'finish', { sinais_vitais: 'PA 118x76, FC 84, T 36,6' });
+  check('primeira bolsa concluída; solicitação segue aberta', fimA.body?.transfundidas === 1 && fimA.body.situacao === 'aberta' && fimA.body.notificacao_seguranca === null, fimA.body);
+  const devO = await trf(tO, 'return', { motivo: 'Paciente com febre antes da instalação' });
+  check('bolsa reservada devolvida volta ao estoque', devO.body?.reservadas === 1 && devO.body.faltam_reservar === 1, devO.body);
+  const r3 = await rsv(st1.body?.id, { bolsas: [BU(1)], prova_cruzada: 'compativel' });
+  const tO2 = r3.body?.transfusoes?.find((t: any) => t.bolsa === 'HC-26-100001' && t.situacao === 'reservada')?.id;
+  check('a mesma bolsa pode ser reservada de novo depois da devolução', !!tO2, r3.body);
+  await trf(tO2, 'start', { bolsa: 'HC-26-100001', sinais_vitais: 'PA 120x80, FC 90, T 36,8' });
+  check('reação sem tipo → 400', (await trf(tO2, 'finish', { sinais_vitais: 'PA 110x70, FC 110, T 38,4', reacao: true })).status === 400);
+  const reac = await trf(tO2, 'finish', { sinais_vitais: 'PA 110x70, FC 110, T 38,4', reacao: true, tipo_reacao: 'febril_nao_hemolitica', gravidade: 'leve',
+                                          descricao: 'Febre 38,4 e calafrios aos 20 minutos', interrompida: true });
+  check('reação: transfusão interrompida, notificação gerada, solicitação concluída', reac.body?.situacao === 'concluida' && /^EV-/.test(reac.body.notificacao_seguranca ?? '')
+        && reac.body.transfusoes.find((t: any) => t.id === tO2)?.situacao === 'interrompida', reac.body);
+  const evT = ((await call('admin', 'GET', '/api/v1/safety-events?situacao=abertos&categoria=transfusao')).body?.eventos ?? []).find((e: any) => e.codigo === reac.body?.notificacao_seguranca);
+  check('hemovigilância: evento adverso leve do paciente na Segurança do Paciente', evT?.paciente?.nome === 'Elisa Auditoria Teste' && evT.tipo === 'evento_adverso'
+        && evT.dano === 'leve' && /HC-26-100001/.test(evT.descricao), evT);
+  check('solicitação concluída não recebe reserva → 422', (await rsv(st1.body?.id, { bolsas: [BU(2)], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'SOLICITACAO_ENCERRADA');
+  const st2 = await call('recepcao', 'POST', '/api/v1/blood-bank/requests', { ...stBase, quantidade: 1, urgencia: 'emergencia', indicacao: 'Sangramento ativo com instabilidade' });
+  check('emergência sem tipagem é aceita', st2.status === 201 && st2.body.tipagem === null, st2.body);
+  check('emergência sem tipagem: só hemácias O', (await rsv(st2.body?.id, { bolsas: [BU(4)], prova_cruzada: 'dispensada' })).body?.erro?.codigo === 'ABO_INCOMPATIVEL');
+  const r4 = await rsv(st2.body?.id, { bolsas: [BU(2)], prova_cruzada: 'dispensada' });
+  check('O+ com prova cruzada dispensada, com aviso', r4.body?.transfusoes?.[0]?.prova_cruzada === 'dispensada' && r4.body.avisos?.length === 1, r4.body);
+  check('bolsa vencida não é recebida → 422', (await call('recepcao', 'POST', '/api/v1/blood-bank/units', { numero: 'HC-E2E-0001', componente: 'hemacias', abo: 'O', rh: 'pos',
+        volume_ml: 300, validade: new Date(Date.now() - 3600_000).toISOString(), hemocentro: 'Hemocentro Regional' })).body?.erro?.codigo === 'BOLSA_VENCIDA');
+  const nb = await call('recepcao', 'POST', '/api/v1/blood-bank/units', { numero: 'hc-e2e-0001', componente: 'hemacias', abo: 'O', rh: 'pos', volume_ml: 300,
+                                                                          validade: new Date(Date.now() + 20 * 864e5).toISOString(), hemocentro: 'Hemocentro Regional' });
+  check('bolsa recebida', nb.status === 201 && nb.body.numero === 'HC-E2E-0001' && nb.body.tipo === 'O+' && nb.body.situacao === 'disponivel', nb.body);
+  check('bolsa repetida → 409', (await call('recepcao', 'POST', '/api/v1/blood-bank/units', { numero: 'HC-E2E-0001', componente: 'hemacias', abo: 'O', rh: 'pos', volume_ml: 300,
+        validade: new Date(Date.now() + 20 * 864e5).toISOString(), hemocentro: 'Hemocentro Regional' })).status === 409);
+  const st4 = await call('recepcao', 'POST', '/api/v1/blood-bank/requests', { ...stBase, atendimento: ci.body?.protocolo, quantidade: 1, abo: 'O', rh: 'neg', urgencia: 'rotina' });
+  check('O+ para paciente O- → Rh incompatível', (await rsv(st4.body?.id, { bolsas: [nb.body?.id], prova_cruzada: 'compativel' })).body?.erro?.codigo === 'RH_INCOMPATIVEL');
+  check('solicitação cancelada com motivo', (await call('recepcao', 'POST', `/api/v1/blood-bank/requests/${st4.body?.id}/cancel`, { motivo: 'Hb de controle 8,2 g/dL' })).body?.situacao === 'cancelada');
+  check('cancelar de novo → 422', (await call('recepcao', 'POST', `/api/v1/blood-bank/requests/${st4.body?.id}/cancel`, { motivo: 'Teste de recusa' })).body?.erro?.codigo === 'SOLICITACAO_ENCERRADA');
+  const st5 = await call('recepcao', 'POST', '/api/v1/blood-bank/requests', { ...stBase, atendimento: ci.body?.protocolo, componente: 'plaquetas', quantidade: 1, abo: 'O', rh: 'neg',
+                                                                                indicacao: 'Plaquetopenia grave pós-quimioterapia', exame: 'Plaquetas 8.000' });
+  const r5 = await rsv(st5.body?.id, { bolsas: [BU(5)] });
+  check('plaquetas A+ para O-: aceitas com avisos de ABO e anti-D, sem prova cruzada', r5.body?.reservadas === 1 && r5.body.avisos?.length === 2
+        && r5.body.transfusoes[0].prova_cruzada === 'nao_aplicavel', r5.body);
+  check('bolsa descartada com motivo', (await call('recepcao', 'POST', `/api/v1/blood-bank/units/${BU(6)}/discard`, { motivo: 'Grumos na inspeção visual' })).body?.situacao === 'descartada');
+  check('bolsa reservada não é descartada → 422', (await call('recepcao', 'POST', `/api/v1/blood-bank/units/${BU(5)}/discard`, { motivo: 'Teste de recusa' })).body?.erro?.codigo === 'BOLSA_NAO_DESCARTAVEL');
+  const pBB = (await call('recepcao', 'GET', '/api/v1/blood-bank')).body;
+  check('painel: estoque por tipo, reservas, reação e descarte no mês', pBB?.estoque?.hemacias?.['O+'] === 1 && pBB.estoque.hemacias['B+'] === 1 && pBB.estoque.hemacias['O-'] === 0
+        && pBB.resumo.reservadas === 2 && pBB.resumo.reacoes_30_dias === 1 && pBB.resumo.descartes_30_dias === 1 && pBB.resumo.emergencias_abertas === 1
+        && pBB.solicitacoes[0]?.urgencia === 'emergencia', { estoque: pBB?.estoque?.hemacias, resumo: pBB?.resumo });
+  const audSt = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${st1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da solicitação', audSt.join() === 'solicitacao,reserva,reserva,inicio_transfusao,fim_transfusao,devolucao,reserva,inicio_transfusao,reacao_transfusional', audSt);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

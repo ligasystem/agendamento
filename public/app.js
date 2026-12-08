@@ -3,7 +3,8 @@ import { initHub } from './hub.js';
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
-  iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido' };
+  iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido', disponivel: 'disponível',
+  concluida: 'concluída', emergencia: 'emergência' };
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -166,7 +167,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2058,6 +2059,152 @@ $('#hgNova').onclick = run(async () => {
   const [tipoLocal, id] = f.local.split(':');
   await api('POST', '/cleaning', { [tipoLocal === 'leito' ? 'leito_id' : 'sala_id']: id, tipo: f.tipo, isolamento: f.isolamento === 'sim', observacao: f.observacao || undefined });
   toast('Limpeza pedida'); loadCleaning();
+});
+
+// ------------------------------------------------------------------ Agência transfusional
+const BS_COMP = { hemacias: 'Concentrado de hemácias', plaquetas: 'Plaquetas', plasma: 'Plasma fresco congelado', crioprecipitado: 'Crioprecipitado' };
+const BS_TIPOS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const BS_REACAO = { febril_nao_hemolitica: 'Febril não hemolítica', alergica: 'Alérgica', anafilatica: 'Anafilática', hemolitica_aguda: 'Hemolítica aguda',
+  sobrecarga_volemica: 'Sobrecarga volêmica (TACO)', trali: 'TRALI', contaminacao_bacteriana: 'Contaminação bacteriana', hipotensiva: 'Hipotensiva', outra: 'Outra' };
+let bsCache = null;
+const bsPac = (s) => `${esc(s.paciente.nome)}<div class="sub">${s.paciente.prontuario ? `pront. ${esc(s.paciente.prontuario)}` : ''}${s.atendimento ? ` · ${esc(s.atendimento)}` : ''}</div>`;
+const bsReq = (s) => [s.irradiada && 'irradiada', s.filtrada && 'filtrada'].filter(Boolean).join(' e ');
+const loadBloodBank = run(async () => {
+  const r = bsCache = await api('GET', '/blood-bank');
+  const s = r.resumo;
+  $('#bsResumo').innerHTML = `<div><b>${s.bolsas_disponiveis}</b>bolsas disponíveis</div><div class="${s.vencem_48h ? 'err' : ''}"><b>${s.vencem_48h}</b>vencem em 48 h</div>
+    <div class="${s.vencidas_para_descarte ? 'err' : ''}"><b>${s.vencidas_para_descarte}</b>vencidas para descarte</div>
+    <div><b>${s.solicitacoes_abertas}</b>solicitações abertas</div><div class="${s.aguardando_reserva ? 'err' : ''}"><b>${s.aguardando_reserva}</b>aguardando reserva</div>
+    <div class="${s.emergencias_abertas ? 'err' : ''}"><b>${s.emergencias_abertas}</b>emergências abertas</div><div><b>${s.reservadas}</b>bolsas reservadas</div>
+    <div><b>${s.em_andamento}</b>transfusões em andamento</div><div><b>${s.transfusoes_30_dias}</b>transfusões em 30 dias</div>
+    <div class="${s.reacoes_30_dias ? 'err' : ''}"><b>${s.reacoes_30_dias}</b>reações em 30 dias</div><div><b>${s.descartes_30_dias}</b>descartes em 30 dias</div>`;
+  $('#bsEstoque').innerHTML = `<table class="bs-estoque"><thead><tr><th>Componente</th>${BS_TIPOS.map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody>${
+    Object.entries(BS_COMP).map(([c, n]) => `<tr><td>${esc(n)}</td>${BS_TIPOS.map((t) => `<td class="${r.estoque[c][t] ? '' : 'zero'}">${r.estoque[c][t]}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  $('#bsSols').innerHTML = r.solicitacoes.length ? table([
+    ['Solicitação', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${dataHora(x.solicitada.em)}</div>`],
+    ['Paciente', bsPac],
+    ['Pedido', (x) => `${x.quantidade}× ${esc(BS_COMP[x.componente])}<div class="sub">${x.tipagem ? `paciente ${esc(x.tipagem)}` : '<b>sem tipagem</b>'}${bsReq(x) ? ` · ${bsReq(x)}` : ''}${x.exame ? ` · ${esc(x.exame)}` : ''}</div>`],
+    ['Urgência', (x) => badge(x.urgencia)],
+    ['Bolsas', (x) => `${x.reservadas} reservada(s) · ${x.transfundidas} transfundida(s)${x.transfusoes.some((t) => t.reacao) ? '<div class="sub" style="color:var(--err)">reação transfusional</div>' : ''}`],
+    ['Situação', (x) => badge(x.situacao)],
+    ['', (x) => `<div class="actions">${x.situacao === 'aberta' && x.faltam_reservar ? `<button class="sm primary" data-bs-res="${x.id}">Reservar</button>` : ''}
+      <button class="sm" data-bs-det="${x.id}">Transfusões</button>${x.situacao === 'aberta' ? `<button class="sm" data-bs-canc="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.solicitacoes) : '<p class="muted">Nenhuma solicitação nos últimos 30 dias.</p>';
+  $('#bsBolsas').innerHTML = table([
+    ['Bolsa', (b) => `<b>${esc(b.numero)}</b><div class="sub">${esc(b.hemocentro)}</div>`],
+    ['Componente', (b) => `${esc(BS_COMP[b.componente])}<div class="sub">${b.volume_ml} mL${b.irradiada ? ' · irradiada' : ''}${b.filtrada ? ' · filtrada' : ''}</div>`],
+    ['Tipo', (b) => `<b>${esc(b.tipo)}</b>`],
+    ['Validade', (b) => dataHora(b.validade)],
+    ['Situação', (b) => badge(b.situacao)],
+    ['', (b) => (['disponivel', 'vencida'].includes(b.situacao) ? `<button class="sm" data-bs-desc="${b.id}">Descartar</button>` : '')],
+  ], r.bolsas);
+  const on = (attr, fn) => document.querySelectorAll(`#tab-sangue [${attr}]`).forEach((b) => b.onclick = run(() => fn(b.getAttribute(attr))));
+  on('data-bs-res', (id) => bsReservar(r.solicitacoes.find((x) => x.id === id)));
+  on('data-bs-det', (id) => bsDetalhe(id));
+  on('data-bs-canc', async (id) => {
+    const x = r.solicitacoes.find((y) => y.id === id);
+    const f = await ask(`Cancelar ${x.codigo}`, '<p class="muted small">Bolsas reservadas voltam ao estoque.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/blood-bank/requests/${id}/cancel`, f); toast('Solicitação cancelada'); loadBloodBank();
+  });
+  on('data-bs-desc', async (id) => {
+    const b = r.bolsas.find((y) => y.id === id);
+    const f = await ask(`Descartar ${b.numero}`, '', [{ name: 'motivo', label: 'Motivo (vencimento, hemólise, grumos, violação etc.)', required: true, value: b.situacao === 'vencida' ? 'Validade vencida' : '' }]);
+    if (!f) return;
+    await api('POST', `/blood-bank/units/${id}/discard`, f); toast(`${b.numero} descartada`); loadBloodBank();
+  });
+});
+async function bsReservar(x) {
+  const r = bsCache;
+  const aptas = r.bolsas.filter((b) => b.situacao === 'disponivel' && b.componente === x.componente);
+  if (!aptas.length) return toast(`Sem ${BS_COMP[x.componente].toLowerCase()} disponível em estoque`, true);
+  const html = `<p class="muted small">${esc(x.paciente.nome)} · ${x.tipagem ? `tipagem ${esc(x.tipagem)}` : '<b>sem tipagem (emergência)</b>'}${bsReq(x) ? ` · exige ${bsReq(x)}` : ''}. Faltam ${x.faltam_reservar} bolsa(s). A compatibilidade é conferida ao reservar.</p>
+    <div class="hg-check">${aptas.map((b) => `<label><input type="checkbox" name="bolsa" value="${b.id}">${esc(b.numero)} · ${esc(b.tipo)}${b.irradiada ? ' · irr.' : ''}${b.filtrada ? ' · filt.' : ''} · vence ${diaBR(b.validade.slice(0, 10))}</label>`).join('')}</div>`;
+  const campos = x.componente === 'hemacias'
+    ? [{ name: 'prova_cruzada', label: 'Prova cruzada', options: [['compativel', 'Compatível'], ...(x.urgencia === 'emergencia' ? [['dispensada', 'Dispensada (emergência, com termo do médico)']] : [])] }] : [];
+  const p = ask(`Reservar para ${x.codigo}`, html, campos);
+  let marcadas = [];
+  document.querySelectorAll('#modalBody [name=bolsa]').forEach((c) => c.onchange = () => { marcadas = [...document.querySelectorAll('#modalBody [name=bolsa]:checked')].map((y) => y.value); });
+  const f = await p;
+  if (!f) return;
+  if (!marcadas.length) return toast('Selecione ao menos uma bolsa', true);
+  const y = await api('POST', `/blood-bank/requests/${x.id}/reserve`, { bolsas: marcadas, prova_cruzada: f.prova_cruzada || undefined });
+  toast(y.avisos.length ? `Reservada(s). Atenção: ${y.avisos.join(' ')}` : `${marcadas.length} bolsa(s) reservada(s)`, y.avisos.length > 0);
+  await loadBloodBank(); bsDetalhe(x.id);
+}
+async function bsDetalhe(id) {
+  const x = await api('GET', `/blood-bank/requests/${id}`);
+  $('#bsDet').hidden = false;
+  $('#bsDet').innerHTML = `<h3>${esc(x.codigo)} · ${esc(x.paciente.nome)} ${badge(x.situacao)}</h3>
+    <p class="muted small">${x.quantidade}× ${esc(BS_COMP[x.componente])} · ${esc(x.urgencia)} · ${x.tipagem ? `tipagem ${esc(x.tipagem)}` : 'sem tipagem'}${bsReq(x) ? ` · exige ${bsReq(x)}` : ''}
+      · ${esc(x.indicacao)}${x.solicitante ? ` · ${esc(x.solicitante)}` : ''} · pedido por ${esc(x.solicitada.por)}${x.cancelamento ? ` · cancelada: ${esc(x.cancelamento)}` : ''}</p>
+    ${x.transfusoes.length ? table([
+      ['Bolsa', (t) => `<b>${esc(t.bolsa)}</b> ${esc(t.tipo)}<div class="sub">prova cruzada ${({ compativel: 'compatível', nao_aplicavel: 'não se aplica', dispensada: 'dispensada' })[t.prova_cruzada]}${t.irradiada ? ' · irradiada' : ''}</div>`],
+      ['Situação', (t) => badge(t.situacao)],
+      ['Início', (t) => t.inicio ? `${dataHora(t.inicio.em)}<div class="sub">${esc(t.inicio.sinais_vitais)}</div>` : '—'],
+      ['Fim', (t) => t.fim ? `${dataHora(t.fim.em)}<div class="sub">${esc(t.fim.sinais_vitais)}</div>` : t.devolucao ? `<span class="sub">devolvida: ${esc(t.devolucao)}</span>` : '—'],
+      ['Reação', (t) => t.reacao ? `<b style="color:var(--err)">${esc(BS_REACAO[t.reacao.tipo])}</b> (${esc(t.reacao.gravidade)})<div class="sub">${esc(t.reacao.notificacao ?? '')}</div>` : '—'],
+      ['', (t) => `<div class="actions">${t.situacao === 'reservada' ? `<button class="sm primary" data-bs-ini="${t.id}">Instalar</button><button class="sm" data-bs-dev="${t.id}">Devolver</button>` : ''}
+        ${t.situacao === 'em_andamento' ? `<button class="sm primary" data-bs-fim="${t.id}">Finalizar</button>` : ''}</div>`],
+    ], x.transfusoes) : '<p class="muted">Nenhuma bolsa reservada ainda.</p>'}`;
+  const on = (attr, fn) => document.querySelectorAll(`#bsDet [${attr}]`).forEach((b) => b.onclick = run(() => fn(b.getAttribute(attr))));
+  const fim = async (msg, err) => { toast(msg, err); await loadBloodBank(); bsDetalhe(id); };
+  on('data-bs-ini', async (tid) => {
+    const f = await ask('Instalar a bolsa', `<p class="muted small">Confira à beira do leito a identificação do paciente (${esc(x.paciente.nome)}) e digite o número lido na etiqueta da bolsa.</p>`,
+      [{ name: 'bolsa', label: 'Número da bolsa (lido na etiqueta)', required: true }, { name: 'sinais_vitais', label: 'Sinais vitais antes (PA, FC, T)', required: true }]);
+    if (!f) return;
+    await api('POST', `/blood-bank/transfusions/${tid}/start`, f); fim('Transfusão instalada');
+  });
+  on('data-bs-dev', async (tid) => {
+    const f = await ask('Devolver a bolsa à agência', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/blood-bank/transfusions/${tid}/return`, f); fim('Bolsa devolvida ao estoque');
+  });
+  on('data-bs-fim', async (tid) => {
+    const f = await ask('Finalizar a transfusão', '<p class="muted small">Com reação, a transfusão vira notificação na Segurança do paciente (hemovigilância).</p>', [
+      { name: 'sinais_vitais', label: 'Sinais vitais ao final (PA, FC, T)', required: true },
+      { name: 'reacao', label: 'Reação transfusional', options: [['nao', 'Não'], ['sim', 'Sim']] },
+      { name: 'tipo_reacao', label: 'Tipo de reação', options: [['', '—'], ...Object.entries(BS_REACAO)] },
+      { name: 'gravidade', label: 'Gravidade', options: [['', '—'], ['leve', 'Leve'], ['moderado', 'Moderada'], ['grave', 'Grave'], ['obito', 'Óbito']] },
+      { name: 'interrompida', label: 'Transfusão', options: [['nao', 'Concluída (volume total)'], ['sim', 'Interrompida']] },
+      { name: 'descricao', label: 'Descrição (reação ou motivo da interrupção)' }]);
+    if (!f) return;
+    const y = await api('POST', `/blood-bank/transfusions/${tid}/finish`, { sinais_vitais: f.sinais_vitais, reacao: f.reacao === 'sim', tipo_reacao: f.tipo_reacao || undefined,
+      gravidade: f.gravidade || undefined, interrompida: f.interrompida === 'sim', descricao: f.descricao || undefined });
+    fim(y.notificacao_seguranca ? `Reação registrada: notificação ${y.notificacao_seguranca}` : 'Transfusão finalizada', !!y.notificacao_seguranca);
+  });
+  $('#bsDet').scrollIntoView({ behavior: 'smooth' });
+}
+$('#bsRefresh').onclick = () => loadBloodBank();
+$('#bsBolsa').onclick = run(async () => {
+  const vence = new Date(Date.now() + 35 * 864e5 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const f = await ask('Receber bolsa do hemocentro', '', [
+    { name: 'numero', label: 'Número da bolsa', required: true }, { name: 'componente', label: 'Componente', options: Object.entries(BS_COMP) },
+    { name: 'tipo', label: 'ABO/Rh', options: BS_TIPOS.map((t) => [t, t]) }, { name: 'volume_ml', label: 'Volume (mL)', type: 'number', step: '1', required: true },
+    { name: 'irradiada', label: 'Irradiada', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'filtrada', label: 'Filtrada (leucorreduzida)', options: [['nao', 'Não'], ['sim', 'Sim']] },
+    { name: 'validade', label: 'Validade', type: 'datetime-local', required: true, value: vence }, { name: 'hemocentro', label: 'Hemocentro', required: true, value: 'Hemocentro Regional' }]);
+  if (!f) return;
+  const abo = f.tipo.slice(0, -1), rh = f.tipo.endsWith('+') ? 'pos' : 'neg';
+  const b = await api('POST', '/blood-bank/units', { numero: f.numero, componente: f.componente, abo, rh, volume_ml: Number(f.volume_ml), irradiada: f.irradiada === 'sim',
+    filtrada: f.filtrada === 'sim', validade: new Date(f.validade).toISOString(), hemocentro: f.hemocentro });
+  toast(`Bolsa ${b.numero} (${b.tipo}) em estoque`); loadBloodBank();
+});
+$('#bsSolicitar').onclick = run(async () => {
+  const medicos = (state.catalog?.profissionais ?? []).filter((p) => p.categoria === 'medico');
+  const f = await ask('Solicitar transfusão', '<p class="muted small">A tipagem é obrigatória, exceto na emergência. Tipagem diferente de uma anterior do paciente é recusada: colha nova amostra.</p>', [
+    { name: 'atendimento', label: 'Protocolo do atendimento' }, { name: 'paciente_cpf', label: 'ou CPF do paciente' },
+    { name: 'profissional_id', label: 'Médico solicitante', options: [['', '—'], ...medicos.map((m) => [m.id, m.nome])] },
+    { name: 'componente', label: 'Componente', options: Object.entries(BS_COMP) }, { name: 'quantidade', label: 'Quantidade de bolsas', type: 'number', step: '1', value: '1' },
+    { name: 'urgencia', label: 'Urgência', options: [['rotina', 'Rotina'], ['urgente', 'Urgente'], ['emergencia', 'Emergência'], ['programada', 'Programada (reserva cirúrgica)']] },
+    { name: 'tipo', label: 'Tipagem do paciente', options: [['', 'Sem tipagem (só emergência)'], ...BS_TIPOS.map((t) => [t, t])] },
+    { name: 'indicacao', label: 'Indicação', required: true }, { name: 'exame', label: 'Exame que justifica (ex.: Hb 6,8 g/dL)' },
+    { name: 'irradiada', label: 'Exige irradiada', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'filtrada', label: 'Exige filtrada', options: [['nao', 'Não'], ['sim', 'Sim']] }]);
+  if (!f) return;
+  const x = await api('POST', '/blood-bank/requests', { atendimento: f.atendimento || undefined, paciente_cpf: f.paciente_cpf.replace(/\D/g, '') || undefined,
+    profissional_id: f.profissional_id || undefined, componente: f.componente, quantidade: Number(f.quantidade || 1), urgencia: f.urgencia,
+    abo: f.tipo ? f.tipo.slice(0, -1) : undefined, rh: f.tipo ? (f.tipo.endsWith('+') ? 'pos' : 'neg') : undefined,
+    indicacao: f.indicacao, exame: f.exame || undefined, irradiada: f.irradiada === 'sim', filtrada: f.filtrada === 'sim' });
+  toast(`Solicitação ${x.codigo} aberta`); await loadBloodBank(); bsReservar(bsCache.solicitacoes.find((y) => y.id === x.id) ?? x);
 });
 
 // ------------------------------------------------------------------ Anatomia patológica

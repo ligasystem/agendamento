@@ -165,6 +165,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   ao laboratório, ao laudo (malignidade, CID-10, CID-O) e à comunicação ao médico. Controla o prazo de 30 dias até o laudo
   (Lei 13.896/2019) e o de 60 dias do diagnóstico ao início do tratamento (Lei 12.732/2012), reconhecendo sozinho a primeira
   quimioterapia, cirurgia ou radioterapia realizada. Ver ADR-025.
+- **Agência transfusional:** bolsas recebidas do hemocentro (ABO/Rh, irradiada, filtrada, validade), solicitação com tipagem
+  do paciente (divergência com a anterior é recusada), reserva com compatibilidade ABO/Rh e prova cruzada conferidas,
+  conferência do número da bolsa à beira do leito e reação transfusional virando notificação na Segurança do paciente. Ver ADR-026.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
