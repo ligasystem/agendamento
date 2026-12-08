@@ -60,6 +60,7 @@
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
+        <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="custos" data-apac-fat>Custos</button>
         <button data-tab="orcamento" data-apac-fat>Orçamento</button>
         <button data-tab="patrimonio" data-apac-fat>Patrimônio</button>
@@ -653,6 +654,29 @@
         <div id="pmBens"></div>
         <h3 class="mn-h">Inventários anteriores</h3>
         <div id="pmInvs"></div>
+      </section>
+
+      <section id="tab-banco" class="tab" hidden>
+        <div class="toolbar">
+          <select id="bcConta"></select>
+          <label class="small">De <input type="date" id="bcDe"></label>
+          <label class="small">Até <input type="date" id="bcAte"></label>
+          <select id="bcSit"><option value="todos">Todos</option><option value="pendentes">Pendentes</option><option value="conciliados">Conciliados</option></select>
+          <button id="bcRefresh">Atualizar</button>
+          <button id="bcImport" class="primary">Importar extrato (OFX/CSV)</button>
+          <input type="file" id="bcArquivo" accept=".ofx,.csv,.txt" hidden>
+          <button id="bcAuto">Conciliar automaticamente</button>
+          <button id="bcManual">Lançamento manual</button>
+          <button id="bcNovaConta">Nova conta</button>
+        </div>
+        <p class="muted small">Importe o extrato do banco em OFX ou CSV (data;descrição;valor). Reimportar o mesmo período não duplica. A conciliação automática só liga o lançamento ao título do sistema (conta paga, repasse de convênio ou particular) quando há um único par de mesmo valor em até 5 dias; o resto fica para conciliar à mão ou classificar como ajuste.</p>
+        <div id="bcResumo" class="ld-resumo"></div>
+        <div id="bcSemConta"></div>
+        <h3 class="mn-h">Extrato</h3>
+        <div id="bcExtrato" class="ld-resumo"></div>
+        <div id="bcLinhas"></div>
+        <h3 class="mn-h">Contas</h3>
+        <div id="bcContas"></div>
       </section>
 
       <section id="tab-pa" class="tab" hidden>

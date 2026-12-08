@@ -73,6 +73,7 @@ import * as sos from '../services/sos.js';
 import * as cst from '../services/custos.js';
 import * as orc from '../services/orcamento.js';
 import * as pat from '../services/patrimonio.js';
+import * as bco from '../services/banco.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -840,6 +841,45 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Controle bancário: contas, extrato (OFX/CSV) e conciliação
+api.get('/bank/accounts', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => bco.listarContas(db, req.ctx))); }));
+api.post('/bank/accounts', allow('admin'), h(async (req, res) => {
+  const b = bco.contaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => bco.incluirConta(db, req.ctx, b)));
+}));
+api.post('/bank/accounts/:id/deactivate', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => bco.desativarConta(db, req.ctx, id)));
+}));
+api.get('/bank/accounts/:id/statement', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const q = bco.extratoSchema.parse(req.query);
+  res.json(await tx(req, (db) => bco.extrato(db, req.ctx, id, q)));
+}));
+api.post('/bank/accounts/:id/import', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bco.importSchema.parse(req.body);
+  res.json(await tx(req, (db) => bco.importar(db, req.ctx, id, b)));
+}));
+api.post('/bank/accounts/:id/lines', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bco.lancamentoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => bco.lancar(db, req.ctx, id, b)));
+}));
+api.post('/bank/accounts/:id/auto-match', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => bco.automatico(db, req.ctx, id)));
+}));
+api.get('/bank/lines/:id/suggestions', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => bco.sugestoes(db, req.ctx, id)));
+}));
+api.post('/bank/lines/:id/match', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bco.conciliacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => bco.conciliar(db, req.ctx, id, b)));
+}));
+api.post('/bank/lines/:id/unmatch', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bco.desfazerSchema.parse(req.body);
+  res.json(await tx(req, (db) => bco.desfazer(db, req.ctx, id, b)));
 }));
 
 // Patrimônio: bens, depreciação, transferência, baixa e inventário físico

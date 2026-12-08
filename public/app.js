@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,102 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Controle bancário
+const BC_AJ = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas', imposto: 'Imposto (IOF etc.)', estorno: 'Estorno', outros: 'Outros' };
+const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular' };
+const bcData = (d) => d.split('-').reverse().join('/');
+const bcValor = (v) => `<span class="${v < 0 ? 'ps-alerta' : ''}">${brl(v)}</span>`;
+const loadBank = run(async () => {
+  const admin = state.me?.papel === 'admin';
+  if (!$('#bcDe').value) { $('#bcDe').value = `${today().slice(0, 8)}01`; $('#bcAte').value = today(); }
+  $('#bcNovaConta').hidden = !admin;
+  const r = await api('GET', '/bank/accounts');
+  const ativas = r.contas.filter((c) => c.ativa);
+  const sel = $('#bcConta').value;
+  $('#bcConta').innerHTML = ativas.map((c) => `<option value="${c.id}">${esc(c.apelido)} · ${esc(c.banco_codigo)} ag. ${esc(c.agencia)} cc ${esc(c.numero)}</option>`).join('');
+  if (ativas.some((c) => c.id === sel)) $('#bcConta').value = sel;
+  const n = r.nao_encontrados;
+  $('#bcResumo').innerHTML = `<div><b>${brl(r.totais.saldo)}</b>saldo nas contas ativas</div>
+    <div class="${r.totais.pendentes ? 'err' : ''}"><b>${r.totais.pendentes}</b>lançamentos sem conciliação</div>
+    <div class="${n.contas_pagas ? 'err' : ''}"><b>${n.contas_pagas}</b>contas pagas fora do extrato (${brl(n.valor_contas_pagas)})</div>
+    <div class="${n.repasses ? 'err' : ''}"><b>${n.repasses}</b>repasses de convênio fora do extrato (${brl(n.valor_repasses)})</div>`;
+  $('#bcContas').innerHTML = table([
+    ['Conta', (c) => `<b>${esc(c.apelido)}</b><div class="sub">${esc(c.banco_codigo)} ${esc(c.banco_nome)} · ag. ${esc(c.agencia)} · cc ${esc(c.numero)}</div>`],
+    ['Abertura', (c) => `${brl(c.saldo_abertura)}<div class="sub">${bcData(c.data_abertura)}</div>`], ['Saldo', (c) => `<b>${bcValor(c.saldo)}</b>`],
+    ['Último lançamento', (c) => (c.ultimo_lancamento ? bcData(c.ultimo_lancamento) : '—')],
+    ['Pendentes', (c) => (c.pendentes ? `<span class="ps-alerta">${c.pendentes}</span>` : '0')],
+    ['', (c) => (!c.ativa ? badge('inativa') : admin ? `<button class="sm" data-bc-off="${c.id}">Desativar</button>` : '')],
+  ], r.contas);
+  document.querySelectorAll('#tab-banco [data-bc-off]').forEach((b) => b.onclick = run(async () => {
+    if (!await ask('Desativar conta bancária', '<p>Só é possível sem lançamentos pendentes de conciliação.</p>', [])) return;
+    await api('POST', `/bank/accounts/${b.dataset.bcOff}/deactivate`, {}); toast('Conta desativada'); loadBank();
+  }));
+  const conta = $('#bcConta').value;
+  $('#bcSemConta').innerHTML = conta ? '' : `<p class="ps-alerta">Nenhuma conta bancária ativa.${admin ? ' Cadastre a conta com o saldo de abertura.' : ' O administrador cadastra as contas.'}</p>`;
+  ['#bcImport', '#bcAuto', '#bcManual'].forEach((s) => { $(s).disabled = !conta; });
+  if (!conta) { $('#bcExtrato').innerHTML = ''; $('#bcLinhas').innerHTML = ''; return; }
+  const e = await api('GET', `/bank/accounts/${conta}/statement?de=${$('#bcDe').value}&ate=${$('#bcAte').value}&situacao=${$('#bcSit').value}`);
+  $('#bcExtrato').innerHTML = `<div><b>${brl(e.saldo_inicial)}</b>saldo em ${bcData(e.periodo.de)}</div><div><b>${brl(e.entradas)}</b>entradas</div>
+    <div><b>${brl(e.saidas)}</b>saídas</div><div><b>${bcValor(e.saldo_final)}</b>saldo em ${bcData(e.periodo.ate)}</div>
+    <div class="${e.pendentes ? 'err' : ''}"><b>${e.pendentes}</b>pendentes (${brl(e.valor_pendente)})</div><div><b>${e.conciliados}</b>conciliados</div>`;
+  $('#bcLinhas').innerHTML = table([
+    ['Data', (l) => bcData(l.data)], ['Descrição', (l) => `${esc(l.descricao)}<div class="sub">${esc(l.origem)}</div>`],
+    ['Valor', (l) => bcValor(l.valor)], ['Saldo', (l) => brl(l.saldo)],
+    ['Conciliação', (l) => (l.conciliacao ? `${esc(l.conciliacao.referencia)}<div class="sub">${esc(l.conciliacao.por)}</div>` : '<span class="ps-alerta">pendente</span>')],
+    ['', (l) => (l.conciliacao ? `<button class="sm" data-bc-un="${l.id}">Desfazer</button>` : `<button class="sm primary" data-bc-m="${l.id}">Conciliar</button>`)],
+  ], e.linhas);
+  document.querySelectorAll('#tab-banco [data-bc-m]').forEach((b) => b.onclick = run(async () => {
+    const s = await api('GET', `/bank/lines/${b.dataset.bcM}/suggestions`);
+    const l = s.lancamento;
+    const opcoes = [...s.candidatos.map((c) => [`c|${c.tipo}|${c.id}`, `${BC_TIPO[c.tipo]}: ${c.descricao} · ${bcData(c.data)}${c.dias ? ` (${c.dias} dia(s) de diferença)` : ''}`]),
+      ...Object.entries(BC_AJ).map(([k, v]) => [`a|${k}`, `Ajuste: ${v}`])];
+    const f = await ask('Conciliar lançamento', `<p><b>${esc(l.descricao)}</b> · ${bcData(l.data)} · ${brl(l.valor)}</p><p class="muted small">${
+      s.candidatos.length ? `${s.candidatos.length} título(s) do sistema com o mesmo valor em até 5 dias.` : 'Nenhum título do sistema com o mesmo valor em até 5 dias: registre o pagamento ou classifique como ajuste.'}</p>`,
+      [{ name: 'opcao', label: 'Conciliar com', options: opcoes }, { name: 'observacao', label: 'Observação (obrigatória em "Outros")' }]);
+    if (!f) return;
+    const [k, tipo, id] = f.opcao.split('|');
+    await api('POST', `/bank/lines/${l.id}/match`, k === 'c' ? { tipo, id } : { tipo: 'ajuste', categoria: tipo, ...(f.observacao ? { observacao: f.observacao } : {}) });
+    toast('Lançamento conciliado'); loadBank();
+  }));
+  document.querySelectorAll('#tab-banco [data-bc-un]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Desfazer conciliação', '<p class="muted small">O motivo fica na auditoria.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/bank/lines/${b.dataset.bcUn}/unmatch`, f); toast('Conciliação desfeita'); loadBank();
+  }));
+});
+['#bcConta', '#bcDe', '#bcAte', '#bcSit'].forEach((s) => { $(s).onchange = () => loadBank(); });
+$('#bcRefresh').onclick = () => loadBank();
+$('#bcImport').onclick = () => $('#bcArquivo').click();
+$('#bcArquivo').onchange = run(async () => {
+  const file = $('#bcArquivo').files[0]; $('#bcArquivo').value = '';
+  if (!file) return;
+  if (file.size > 240_000) { toast('Arquivo grande demais: importe um período menor', 'err'); return; }
+  const conteudo = await file.text();
+  const formato = /\.ofx$/i.test(file.name) || /<OFX>/i.test(conteudo) ? 'ofx' : 'csv';
+  const r = await api('POST', `/bank/accounts/${$('#bcConta').value}/import`, { formato, conteudo });
+  toast(`${r.incluidos} lançamento(s) importado(s)${r.duplicados ? `, ${r.duplicados} já existiam` : ''}${r.ignorados_antes_da_abertura ? `, ${r.ignorados_antes_da_abertura} antes da abertura` : ''}`);
+  loadBank();
+});
+$('#bcAuto').onclick = run(async () => {
+  const r = await api('POST', `/bank/accounts/${$('#bcConta').value}/auto-match`, {});
+  toast(`${r.conciliados} conciliado(s) automaticamente${r.ambiguos ? `; ${r.ambiguos} com mais de um título possível` : ''}`); loadBank();
+});
+$('#bcManual').onclick = run(async () => {
+  const f = await ask('Lançamento manual', '<p class="muted small">Para o que não veio no arquivo do banco. Saída com valor negativo.</p>', [
+    { name: 'data', label: 'Data', type: 'date', value: today(), required: true }, { name: 'valor', label: 'Valor (R$, negativo para saída)', type: 'number', required: true },
+    { name: 'descricao', label: 'Descrição', required: true }]);
+  if (!f) return;
+  await api('POST', `/bank/accounts/${$('#bcConta').value}/lines`, { data: f.data, valor: Number(f.valor), descricao: f.descricao }); toast('Lançamento incluído'); loadBank();
+});
+$('#bcNovaConta').onclick = run(async () => {
+  const f = await ask('Nova conta bancária', '<p class="muted small">O saldo de abertura é o saldo do extrato no fim do dia anterior à data informada; lançamentos anteriores são ignorados na importação.</p>', [
+    { name: 'apelido', label: 'Apelido', required: true }, { name: 'banco_codigo', label: 'Código do banco (3 dígitos)', required: true },
+    { name: 'banco_nome', label: 'Banco', required: true }, { name: 'agencia', label: 'Agência', required: true }, { name: 'numero', label: 'Conta', required: true },
+    { name: 'saldo_abertura', label: 'Saldo de abertura (R$)', type: 'number', value: 0 }, { name: 'data_abertura', label: 'Data de abertura', type: 'date', value: today(), required: true }]);
+  if (!f) return;
+  await api('POST', '/bank/accounts', { ...f, saldo_abertura: Number(f.saldo_abertura || 0) }); toast('Conta cadastrada'); loadBank();
+});
 
 // ------------------------------------------------------------------ Patrimônio
 const PT_EST = { bom: 'Bom', regular: 'Regular', ruim: 'Ruim', inservivel: 'Inservível' };

@@ -205,6 +205,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Patrimônio:** tombamento com plaqueta, vida útil padrão por categoria (taxas da Receita Federal) e vínculo com o equipamento da
   agenda; depreciação linear mensal lançada no custo do centro do bem; transferência e baixa (venda, doação, sucata, perda, furto) com
   histórico e resultado; inventário físico por plaqueta com faltantes, bens em outra sala e em mau estado. Ver ADR-038.
+- **Controle bancário:** contas com saldo de abertura, extrato importado em OFX ou CSV sem duplicar (FITID ou hash), lançamento
+  manual; conciliação com contas pagas, repasses de convênio, particulares ou ajustes (tarifa, rendimento, transferência...), com
+  sugestões por valor e data, conciliação automática só dos pares únicos e desfazer com motivo; pendências do que não apareceu no
+  banco. Ver ADR-039.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

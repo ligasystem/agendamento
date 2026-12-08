@@ -1798,6 +1798,85 @@ async function main() {
   check('novo inventário encerrado sem conferir: os 2 bens faltantes; lista de inventários', pt_li.length === 2 && pt_li[0].faltantes === 2 && pt_li[1].faltantes === 0, pt_li);
   check('detalhe do bem: última conferência', (await call('faturamento', 'GET', `/api/v1/assets/${pt_vei.body?.id}`)).body?.ultima_conferencia?.estado === 'ruim');
 
+  section('11zh. Controle bancário: contas, extrato OFX/CSV sem duplicar, conciliação sugerida, automática e manual');
+  const bc_h = today(), bc_d = (n: number) => addD(bc_h, n);
+  const bc_ofxd = (d: string) => d.replaceAll('-', '') + '120000[-3:BRT]';
+  check('recepção não vê contas bancárias → 403', (await call('recepcao', 'GET', '/api/v1/bank/accounts')).status === 403);
+  const bc_nova = { banco_codigo: '001', banco_nome: 'Banco do Brasil', agencia: '1234-5', numero: '98765-0', apelido: 'Conta movimento', saldo_abertura: 50000, data_abertura: bc_d(-30) };
+  check('faturamento não cadastra conta → 403', (await call('faturamento', 'POST', '/api/v1/bank/accounts', bc_nova)).status === 403);
+  const bc_c = await call('admin', 'POST', '/api/v1/bank/accounts', bc_nova);
+  const bc_id = bc_c.body?.contas?.find((c: any) => c.apelido === 'Conta movimento')?.id;
+  check('conta cadastrada com saldo de abertura', bc_c.status === 201 && !!bc_id && bc_c.body.contas.find((c: any) => c.id === bc_id).saldo === 50000, bc_c.body);
+  check('mesma conta de novo → 409', (await call('admin', 'POST', '/api/v1/bank/accounts', bc_nova)).body?.erro?.codigo === 'CONTA_JA_EXISTE');
+  const bc_pag = async (descricao: string, valor: number, dias: number, forma = 'pix') => {
+    const t = await call('faturamento', 'POST', '/api/v1/payables', { descricao, categoria: 'servicos', valor, vencimento: bc_h });
+    const id = t.body?.titulos?.[0]?.id;
+    await call('faturamento', 'POST', `/api/v1/payables/${id}/pay`, { data_pagamento: bc_d(dias), forma });
+    return id as string;
+  };
+  const bc_pA = await bc_pag('Laudo terceirizado', 1234.56, -2), bc_pB = await bc_pag('Coleta de resíduos', 777.77, -1);
+  const bc_pC = await bc_pag('Dedetização bloco A', 300, -3), bc_pD = await bc_pag('Dedetização bloco B', 300, -3);
+  const bc_pE = await bc_pag('Chaveiro', 50, -10);
+  const bc_cl = await pool.connect();
+  await bc_cl.query('BEGIN'); await bc_cl.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const { rows: [bc_rep] } = await bc_cl.query(
+    `SELECT ip.id, ip.credit_date::text AS d, (SELECT sum(paid_amount) FROM insurer_payment_items x WHERE x.payment_id = ip.id)::float AS v
+       FROM insurer_payments ip WHERE ip.status = 'registrado' AND ip.credit_date >= $1 ORDER BY ip.created_at LIMIT 1`, [bc_d(-25)]);
+  const { rows: [bc_par] } = await bc_cl.query(
+    `SELECT id, (billed_at AT TIME ZONE 'America/Sao_Paulo')::date::text AS d, amount_expected::float AS v FROM financial_records
+      WHERE status = 'particular_pago' AND amount_expected > 0 ORDER BY billed_at DESC LIMIT 1`);
+  await bc_cl.query('COMMIT'); bc_cl.release();
+  check('base: repasse de convênio e particular pago já registrados', !!bc_rep?.v && !!bc_par?.v, { bc_rep, bc_par });
+  const bc_t = (fitid: string, d: string, v: number, memo: string) => `<STMTTRN>\n<TRNTYPE>${v < 0 ? 'DEBIT' : 'CREDIT'}\n<DTPOSTED>${bc_ofxd(d)}\n<TRNAMT>${v.toFixed(2)}\n<FITID>${fitid}\n<MEMO>${memo}\n</STMTTRN>`;
+  const bc_ofx = `OFXHEADER:100\nDATA:OFXSGML\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>\n${[
+    bc_t('A1', bc_d(-2), -1234.56, 'PIX ENVIADO LAUDOS LTDA'), bc_t('A2', bc_d(-1), -777.77, 'PAG BOLETO RESIDUOS'),
+    bc_t('A3', bc_d(-3), -300, 'PIX DEDETIZADORA'), bc_t('A4', bc_d(-3), -300, 'PIX DEDETIZADORA'),
+    bc_t('A5', bc_rep?.d ?? bc_h, bc_rep?.v ?? 1, 'TED CONVENIO'), bc_t('A6', bc_par?.d ?? bc_h, bc_par?.v ?? 1, 'PIX RECEBIDO PACIENTE'),
+    bc_t('A7', bc_d(-1), -12.9, 'TARIFA PACOTE SERVICOS'), bc_t('A8', bc_d(-1), 5.43, 'RENDE FACIL'), bc_t('A9', bc_d(-40), -99, 'ANTIGO')].join('\n')}\n</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+  const bc_imp = await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/import`, { formato: 'ofx', conteudo: bc_ofx });
+  check('OFX importado: 9 lidos, 8 incluídos, 1 anterior à abertura ignorado', bc_imp.body?.lidos === 9 && bc_imp.body.incluidos === 8 && bc_imp.body.ignorados_antes_da_abertura === 1, bc_imp.body);
+  check('mesmo OFX de novo não duplica', (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/import`, { formato: 'ofx', conteudo: bc_ofx })).body?.duplicados === 8);
+  const bc_br = bc_d(-1).split('-').reverse().join('/');
+  const bc_csv = `Data;Histórico;Valor\n${bc_br};TED RECEBIDA CONTA POUPANCA;1.500,00\nSaldo do dia;;51.000,00\n`;
+  const bc_ci = await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/import`, { formato: 'csv', conteudo: bc_csv });
+  check('CSV com data dd/mm/aaaa e valor 1.500,00; cabeçalho e saldo ignorados; reimportar não duplica', bc_ci.body?.incluidos === 1
+        && (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/import`, { formato: 'csv', conteudo: bc_csv })).body?.duplicados === 1, bc_ci.body);
+  check('arquivo sem lançamentos → 422', (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/import`, { formato: 'csv', conteudo: 'nada aqui de util' })).body?.erro?.codigo === 'ARQUIVO_SEM_LANCAMENTOS');
+  const bc_ext = async (q = '') => (await call('faturamento', 'GET', `/api/v1/bank/accounts/${bc_id}/statement?de=${bc_d(-30)}${q}`)).body;
+  const bc_e1 = await bc_ext();
+  const bc_l = (desc: string, n = 0) => bc_e1?.linhas?.filter((l: any) => l.descricao === desc)[n];
+  const bc_sug = (await call('faturamento', 'GET', `/api/v1/bank/lines/${bc_l('PIX ENVIADO LAUDOS LTDA')?.id}/suggestions`)).body;
+  check('sugestão: a conta paga de mesmo valor a 2 dias', bc_sug?.candidatos?.[0]?.tipo === 'conta_pagar' && bc_sug.candidatos[0].id === bc_pA && bc_sug.candidatos[0].dias === 0, bc_sug);
+  const bc_auto = (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/auto-match`, {})).body;
+  check('conciliação automática: 4 pares únicos (2 contas, repasse, particular); as duas de 300 ficam ambíguas', bc_auto?.conciliados === 4 && bc_auto.ambiguos === 2, bc_auto);
+  const bc_m = (id: string, b: unknown) => call('faturamento', 'POST', `/api/v1/bank/lines/${id}/match`, b);
+  const bc_3a = bc_l('PIX DEDETIZADORA', 0)?.id, bc_3b = bc_l('PIX DEDETIZADORA', 1)?.id;
+  check('conciliação manual da primeira de 300', (await bc_m(bc_3a, { tipo: 'conta_pagar', id: bc_pC })).body?.conciliacao?.referencia?.includes('Dedetização bloco A'));
+  check('o mesmo título em outro lançamento → 409', (await bc_m(bc_3b, { tipo: 'conta_pagar', id: bc_pC })).body?.erro?.codigo === 'TITULO_JA_CONCILIADO');
+  await bc_m(bc_3b, { tipo: 'conta_pagar', id: bc_pD });
+  check('valor diferente → 422; recebimento numa saída → 422', (await bc_m(bc_l('TARIFA PACOTE SERVICOS')?.id, { tipo: 'conta_pagar', id: bc_pE })).body?.erro?.codigo === 'VALOR_DIFERENTE'
+        && (await bc_m(bc_l('TARIFA PACOTE SERVICOS')?.id, { tipo: 'particular', id: bc_par?.id })).body?.erro?.codigo === 'SINAL_INCOMPATIVEL');
+  check('tarifa numa entrada → 422; "outros" sem observação → 400', (await bc_m(bc_l('RENDE FACIL')?.id, { tipo: 'ajuste', categoria: 'tarifa' })).body?.erro?.codigo === 'SINAL_INCOMPATIVEL'
+        && (await bc_m(bc_l('RENDE FACIL')?.id, { tipo: 'ajuste', categoria: 'outros' })).status === 400);
+  await bc_m(bc_l('TARIFA PACOTE SERVICOS')?.id, { tipo: 'ajuste', categoria: 'tarifa' });
+  await bc_m(bc_l('RENDE FACIL')?.id, { tipo: 'ajuste', categoria: 'rendimento' });
+  const bc_ted = bc_l('TED RECEBIDA CONTA POUPANCA');
+  check('ajuste de transferência entre contas', (await bc_m(bc_ted?.id, { tipo: 'ajuste', categoria: 'transferencia', observacao: 'Resgate da poupança' })).body?.conciliacao?.referencia === 'Transferência entre contas: Resgate da poupança');
+  check('lançamento já conciliado → 409', (await bc_m(bc_ted?.id, { tipo: 'ajuste', categoria: 'outros', observacao: 'teste de novo' })).body?.erro?.codigo === 'JA_CONCILIADO');
+  const bc_e2 = await bc_ext();
+  const bc_mov = -1234.56 - 777.77 - 600 + (bc_rep?.v ?? 0) + (bc_par?.v ?? 0) - 12.9 + 5.43 + 1500;
+  check('extrato: saldo inicial = abertura, final = abertura + lançamentos, tudo conciliado', bc_e2?.saldo_inicial === 50000 && Math.abs(bc_e2.saldo_final - (50000 + bc_mov)) < 0.01
+        && bc_e2.pendentes === 0 && bc_e2.conciliados === 9 && bc_e2.linhas.at(-1).saldo === bc_e2.saldo_final, { ini: bc_e2?.saldo_inicial, fim: bc_e2?.saldo_final, p: bc_e2?.pendentes });
+  check('desfazer sem motivo → 400', (await call('faturamento', 'POST', `/api/v1/bank/lines/${bc_ted?.id}/unmatch`, {})).status === 400);
+  const bc_un = await call('faturamento', 'POST', `/api/v1/bank/lines/${bc_ted?.id}/unmatch`, { motivo: 'Era aplicação, não poupança' });
+  check('conciliação desfeita: lançamento pendente de novo', bc_un.body?.conciliacao === null && (await bc_ext('&situacao=pendentes'))?.linhas?.length === 1, bc_un.body);
+  check('conta com pendências não é desativada → 409', (await call('admin', 'POST', `/api/v1/bank/accounts/${bc_id}/deactivate`, {})).body?.erro?.codigo === 'CONTA_COM_PENDENCIAS');
+  const bc_lc = (await call('faturamento', 'GET', '/api/v1/bank/accounts')).body;
+  check('contas: saldo e pendências; conta paga há 10 dias sem lançamento no extrato aparece', Math.abs(bc_lc?.contas?.find((c: any) => c.id === bc_id)?.saldo - (50000 + bc_mov)) < 0.01
+        && bc_lc.totais.pendentes === 1 && bc_lc.nao_encontrados.contas_pagas >= 1 && bc_lc.nao_encontrados.valor_contas_pagas >= 50, bc_lc?.nao_encontrados);
+  check('lançamento manual com data futura → 422; manual válido', (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/lines`, { data: bc_d(1), valor: -10, descricao: 'Futuro' })).body?.erro?.codigo === 'DATA_FUTURA'
+        && (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/lines`, { data: bc_h, valor: -8.5, descricao: 'Tarifa de TED' })).status === 201);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
