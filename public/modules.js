@@ -1,0 +1,144 @@
+// Mapa de módulos do Liga System: o menu radial da tela inicial (hub.js) é desenhado a partir daqui.
+//
+// Para manter:
+//  • status 'integrado' = já existe no sistema; "ir" diz para onde o clique leva:
+//      { tab }                    abre a aba (data-tab do index.html)
+//      { tab: 'agenda', agType }  abre a Agenda já filtrada (consulta | exame | cirurgia | medicacao)
+//      { tab: 'financeiro', finStatus }  abre o Financeiro já filtrado
+//  • status 'em_breve' = módulo de gestão previsto; o clique só mostra a descrição.
+//  • role: 'admin' = só aparece como disponível para quem tem esse papel (as abas também são restritas).
+//  • cor: matiz HSL (0–360) do macro-módulo; icone: chave de ICONES em hub.js.
+
+export const MODULOS = [
+  {
+    id: 'assistencial', nome: 'Assistencial', cor: 168, icone: 'coracao',
+    descricao: 'Cuidado direto ao paciente: atendimento médico, enfermagem, internação crítica e prontuário.',
+    subs: [
+      { nome: 'Enfermagem', desc: 'Sinais vitais, evolução, checagem de medicação e escalas.', status: 'em_breve' },
+      { nome: 'Centro Cirúrgico', desc: 'Mapa cirúrgico com sala, equipe e equipamentos.', status: 'integrado', ir: { tab: 'agenda', agType: 'cirurgia' } },
+      { nome: 'Check-up', desc: 'Pacotes de exames e consultas em um só fluxo.', status: 'em_breve' },
+      { nome: 'Consultório Médico', desc: 'Agenda de consultas por profissional e especialidade.', status: 'integrado', ir: { tab: 'agenda', agType: 'consulta' } },
+      { nome: 'Home Care', desc: 'Atendimento domiciliar: visitas, equipe e insumos.', status: 'em_breve' },
+      { nome: 'Prescrição Eletrônica', desc: 'Prescrição com checagem de alergias, interações e doses.', status: 'em_breve' },
+      { nome: 'Pronto-Atendimento', desc: 'Fluxo de urgência: chegada, triagem e atendimento.', status: 'em_breve' },
+      { nome: 'Prontuário Eletrônico (PEP)', desc: 'Histórico clínico único do paciente.', status: 'em_breve' },
+      { nome: 'UTI / Terapia Intensiva', desc: 'Leitos críticos, balanço hídrico e escores de gravidade.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'sadt', nome: 'SADT', cor: 200, icone: 'microscopio',
+    descricao: 'Serviços de apoio ao diagnóstico e terapia: exames, laboratório e terapias oncológicas.',
+    subs: [
+      { nome: 'Anatomia Patológica', desc: 'Biópsias, peças cirúrgicas e laudos histopatológicos.', status: 'em_breve' },
+      { nome: 'Banco de Sangue', desc: 'Estoque de hemocomponentes, tipagem e transfusões.', status: 'em_breve' },
+      { nome: 'Exames (Imagem e Análises Clínicas)', desc: 'Agenda de exames com preparo, sala e equipamento.', status: 'integrado', ir: { tab: 'agenda', agType: 'exame' } },
+      { nome: 'Hemodiálise', desc: 'Sessões, máquinas e acompanhamento do paciente renal.', status: 'em_breve' },
+      { nome: 'Imunização', desc: 'Vacinas, lotes e carteira de vacinação.', status: 'em_breve' },
+      { nome: 'Laboratório', desc: 'Coleta, processamento e resultados de análises clínicas.', status: 'em_breve' },
+      { nome: 'Quimioterapia', desc: 'Central de infusão: poltronas, protocolos e validação farmacêutica.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
+      { nome: 'Radioterapia', desc: 'Planejamento e sessões de radioterapia.', status: 'em_breve' },
+      { nome: 'Transplantes', desc: 'Lista de espera, captação e acompanhamento.', status: 'em_breve' },
+      { nome: 'Gestão de Laudos', desc: 'Emissão, assinatura e entrega de laudos.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'hotelaria', nome: 'Hotelaria', cor: 32, icone: 'cama',
+    descricao: 'Estrutura de acolhimento: leitos, limpeza, rouparia e alimentação.',
+    subs: [
+      { nome: 'Higienização', desc: 'Limpeza concorrente e terminal com liberação de leitos.', status: 'em_breve' },
+      { nome: 'Nutrição', desc: 'Avaliação nutricional e prescrição dietética.', status: 'em_breve' },
+      { nome: 'Rouparia', desc: 'Enxoval, lavanderia e distribuição por setor.', status: 'em_breve' },
+      { nome: 'Gestão de Leitos / Camas', desc: 'Mapa de leitos, reservas e altas previstas.', status: 'em_breve' },
+      { nome: 'Conforto e Dietas', desc: 'Cardápios, dietas especiais e acompanhantes.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'apoio', nome: 'Apoio', cor: 262, icone: 'escudo',
+    descricao: 'Serviços que sustentam a operação: esterilização, qualidade, segurança e integrações.',
+    subs: [
+      { nome: 'CME (Material e Esterilização)', desc: 'Ciclos de esterilização e rastreio de kits.', status: 'em_breve' },
+      { nome: 'Comunicação', desc: 'Integrações com outros sistemas por webhooks (ex.: LigaZap).', status: 'integrado', ir: { tab: 'webhooks' }, role: 'admin' },
+      { nome: 'Controle de Infecção (CCIH)', desc: 'Vigilância de infecções e uso de antimicrobianos.', status: 'em_breve' },
+      { nome: 'Manutenção', desc: 'Ordens de serviço e manutenção preventiva de equipamentos.', status: 'em_breve' },
+      { nome: 'Qualidade / Acreditação', desc: 'Trilha de auditoria de todas as ações do sistema.', status: 'integrado', ir: { tab: 'auditoria' } },
+      { nome: 'SAME', desc: 'Arquivo médico e estatística.', status: 'em_breve' },
+      { nome: 'SOS / Emergência Interna', desc: 'Códigos de emergência e times de resposta rápida.', status: 'em_breve' },
+      { nome: 'Segurança do Paciente', desc: 'Notificação de eventos adversos e protocolos.', status: 'em_breve' },
+      { nome: 'Usuários e Acessos', desc: 'Logins, papéis e redefinição de senha.', status: 'integrado', ir: { tab: 'usuarios' }, role: 'admin' },
+    ],
+  },
+  {
+    id: 'suprimentos', nome: 'Suprimentos', cor: 140, icone: 'caixa',
+    descricao: 'Abastecimento do hospital: estoque, farmácia, compras e OPME.',
+    subs: [
+      { nome: 'Almoxarifado', desc: 'Saldo de materiais por item e lote.', status: 'integrado', ir: { tab: 'estoque' } },
+      { nome: 'Compras', desc: 'Solicitações, cotações e pedidos de compra.', status: 'em_breve' },
+      { nome: 'Estoque', desc: 'Saldo, reservas por agendamento e alertas de mínimo e validade.', status: 'integrado', ir: { tab: 'estoque' } },
+      { nome: 'Farmácia (Central e Satélite)', desc: 'Validação farmacêutica das infusões agendadas.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
+      { nome: 'Licitações', desc: 'Processos licitatórios e contratos com fornecedores.', status: 'em_breve' },
+      { nome: 'Consignados / OPME', desc: 'Órteses, próteses e materiais especiais consignados.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'faturamento', nome: 'Faturamento', cor: 48, icone: 'recibo',
+    descricao: 'Da autorização à cobrança: convênios, particular, SUS e glosas.',
+    subs: [
+      { nome: 'Administração de Contratos', desc: 'Contratos, tabelas e regras por convênio.', status: 'em_breve' },
+      { nome: 'Auditoria (Médica e de Contas)', desc: 'Revisão de contas antes do envio.', status: 'em_breve' },
+      { nome: 'Convênio e Particular', desc: 'Situação financeira de cada agendamento.', status: 'integrado', ir: { tab: 'financeiro' } },
+      { nome: 'Gestão de Autorizações / Guias', desc: 'Agendamentos aguardando autorização do convênio.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'pendente_autorizacao' } },
+      { nome: 'SUS AIH', desc: 'Autorização de internação hospitalar.', status: 'em_breve' },
+      { nome: 'SUS APAC', desc: 'Procedimentos de alta complexidade (inclui oncologia).', status: 'em_breve' },
+      { nome: 'SUS BPA', desc: 'Boletim de produção ambulatorial.', status: 'em_breve' },
+      { nome: 'Glosas e Recursos', desc: 'Controle de glosas e prazos de recurso.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'financeiro', nome: 'Financeiro', cor: 120, icone: 'moedas',
+    descricao: 'Caixa do hospital: pagar, receber, bancos e repasses.',
+    subs: [
+      { nome: 'Contas a Pagar', desc: 'Títulos, vencimentos e aprovações.', status: 'em_breve' },
+      { nome: 'Contas a Receber', desc: 'Cobranças de particular pendentes.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'particular_pendente' } },
+      { nome: 'Controle Bancário', desc: 'Contas, conciliação e extratos.', status: 'em_breve' },
+      { nome: 'Fluxo de Caixa', desc: 'Entradas e saídas previstas e realizadas.', status: 'em_breve' },
+      { nome: 'Repasses a Terceiros / Médicos', desc: 'Cálculo e pagamento de honorários.', status: 'em_breve' },
+      { nome: 'Retorno de Convênio', desc: 'Pagamentos recebidos e demonstrativos.', status: 'em_breve' },
+      { nome: 'Tesouraria', desc: 'Caixa, aplicações e movimentações.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'controladoria', nome: 'Controladoria', cor: 220, icone: 'balanca',
+    descricao: 'Controle econômico: contabilidade, custos, orçamento e patrimônio.',
+    subs: [
+      { nome: 'Contabilidade', desc: 'Lançamentos, plano de contas e balancetes.', status: 'em_breve' },
+      { nome: 'Custos (Absorção / Centro de Custos)', desc: 'Custo por procedimento e por setor.', status: 'em_breve' },
+      { nome: 'Orçamento', desc: 'Planejado x realizado por centro de custo.', status: 'em_breve' },
+      { nome: 'Patrimônio', desc: 'Bens, depreciação e inventário.', status: 'em_breve' },
+      { nome: 'Projetos de Investimento', desc: 'Análise e acompanhamento de investimentos.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'gerencial', nome: 'Gerencial', cor: 290, icone: 'grafico',
+    descricao: 'Visão de gestão: estratégia, indicadores e relatórios.',
+    subs: [
+      { nome: 'BSC - Balanced Scorecard', desc: 'Objetivos, metas e indicadores por perspectiva.', status: 'em_breve' },
+      { nome: 'EIS', desc: 'Painel executivo com os números do hospital.', status: 'em_breve' },
+      { nome: 'Planejamento Estratégico', desc: 'Planos de ação e acompanhamento.', status: 'em_breve' },
+      { nome: 'Relatórios', desc: 'Relatórios operacionais e gerenciais.', status: 'em_breve' },
+      { nome: 'Indicadores Hospitalares', desc: 'Taxa de ocupação, giro de leitos e tempo médio de permanência.', status: 'em_breve' },
+    ],
+  },
+  {
+    id: 'atendimento', nome: 'Atendimento', cor: 186, icone: 'agenda',
+    descricao: 'Porta de entrada do paciente: agenda, recepção, fila e relacionamento.',
+    subs: [
+      { nome: 'Agenda', desc: 'Agenda do dia com confirmação, check-in, falta e cancelamento.', status: 'integrado', ir: { tab: 'agenda' } },
+      { nome: 'Recepção e Internação', desc: 'Cadastro e busca de pacientes.', status: 'integrado', ir: { tab: 'pacientes' } },
+      { nome: 'SAC', desc: 'Atendimento ao cliente; o WhatsApp do hospital já agenda pelo LigaZap.', status: 'em_breve' },
+      { nome: 'Visitas', desc: 'Controle de visitantes e acompanhantes.', status: 'em_breve' },
+      { nome: 'Classificação de Risco / Triagem', desc: 'Protocolo de prioridade por gravidade.', status: 'em_breve' },
+      { nome: 'Pré-Atendimento', desc: 'Novo agendamento com cobertura, estoque e preparo verificados.', status: 'integrado', ir: { tab: 'novo' } },
+      { nome: 'Fila de Espera', desc: 'Pacientes aguardando vaga, avisados quando um horário abre.', status: 'integrado', ir: { tab: 'fila' } },
+    ],
+  },
+];

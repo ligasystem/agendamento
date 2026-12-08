@@ -74,7 +74,8 @@ src/middleware/                   auth + RBAC, idempotência, mapeamento de erro
 src/services/                     availability, appointments, inventory, financial, patients, waitlist, audit, outbox
 src/routes/api.ts                 /api/v1 (bot + backoffice)
 src/worker.ts                     webhooks (retry/backoff, HMAC) + lembretes D-2/D-1
-public/                           Web UI
+public/                           Web UI (index.html, app.js, style.css)
+public/modules.js, hub.js, hub.css  menu radial Liga System (tela inicial)
 scripts/                          db-reset, mock do WhatsApp, e2e
 ```
 
@@ -91,6 +92,11 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 
 Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, `faturamento` ou `admin`.
 
+- **Liga System (tela inicial):** menu radial com os 10 macro-módulos de gestão hospitalar (Assistencial, SADT, Hotelaria,
+  Apoio, Suprimentos, Faturamento, Financeiro, Controladoria, Gerencial e Atendimento). Passe o mouse para ver o resumo
+  no centro, clique para abrir os submódulos e use a busca (sem acento) para achar qualquer função. Submódulos
+  **integrados** abrem a tela certa, já filtrada (ex.: Quimioterapia → Agenda da central de infusão); os demais aparecem
+  como **em breve**. No celular, o menu vira grade. Para incluir ou ligar um submódulo, edite só `public/modules.js`.
 - **Pacientes:** busca por nome, CPF, telefone ou prontuário; cadastro completo (convênio, plano, carteirinha) e edição, ambos auditados.
 - **Novo agendamento:** escolhe o paciente, busca horários já checando cobertura, carteirinha, estoque e preparo, e agenda. Encaixe usa o fuso do hospital.
 - **Agenda do dia**, estoque, financeiro, fila de espera, auditoria e webhooks (admin).
