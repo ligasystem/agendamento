@@ -83,7 +83,7 @@ export const MODULOS = [
     id: 'faturamento', nome: 'Faturamento', cor: 48, icone: 'recibo',
     descricao: 'Da autorização à cobrança: convênios, particular, SUS e glosas.',
     subs: [
-      { nome: 'Administração de Contratos', desc: 'Contratos, tabelas e regras por convênio.', status: 'em_breve' },
+      { nome: 'Administração de Contratos', desc: 'Convênios, planos e tabela de cobertura: o que cada um cobre, por quanto e com que autorização.', status: 'integrado', ir: { tab: 'convenios' } },
       { nome: 'Auditoria (Médica e de Contas)', desc: 'Revisão de contas antes do envio.', status: 'em_breve' },
       { nome: 'Convênio e Particular', desc: 'Situação financeira de cada agendamento.', status: 'integrado', ir: { tab: 'financeiro' } },
       { nome: 'Gestão de Autorizações / Guias', desc: 'Agendamentos aguardando autorização do convênio.', status: 'integrado', ir: { tab: 'financeiro', finStatus: 'pendente_autorizacao' } },

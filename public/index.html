@@ -57,6 +57,7 @@
         <button data-tab="bpa" data-apac-fat>SUS BPA</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
         <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
+        <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
@@ -288,6 +289,24 @@
         <div id="rcList"></div>
         <h3 class="mn-h">Demonstrativos registrados (este ano)</h3>
         <div id="rcDem"></div>
+      </section>
+
+      <!-- CADASTRO DE CONVÊNIOS -->
+      <section id="tab-convenios" class="tab" hidden>
+        <div class="toolbar">
+          <button id="cvNovo" class="primary">Novo convênio</button>
+          <button id="cvRefresh">Atualizar</button>
+        </div>
+        <div id="cvList"></div>
+        <div id="cvCob" hidden>
+          <h3 class="mn-h" id="cvCobTitulo"></h3>
+          <div class="toolbar">
+            <select id="cvPlano"></select>
+            <button id="cvSalvar" class="primary">Salvar cobertura</button>
+            <span class="muted small" id="cvDica"></span>
+          </div>
+          <div id="cvTabela"></div>
+        </div>
       </section>
 
       <!-- CONTAS A PAGAR -->

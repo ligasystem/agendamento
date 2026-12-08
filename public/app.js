@@ -164,7 +164,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1101,6 +1101,110 @@ $('#rcNovo').onclick = run(async () => {
   const x = await api('POST', '/insurer-payments', { convenio_id: f1.convenio_id, numero: f1.numero, data_demonstrativo: f1.data_demonstrativo,
     data_credito: f1.data_credito || undefined, itens });
   toast(`Demonstrativo registrado: ${brl(x.total_pago)} pago${x.total_glosado ? `, ${brl(x.total_glosado)} em glosa` : ''}`); loadReturns();
+});
+
+// ------------------------------------------------------------------ cadastro de convênios
+const TIPO_CONV = { particular: 'Particular', convenio: 'Convênio', sus: 'SUS' };
+let cvAtual = null;   // { convenio, cobertura }
+const loadInsurers = run(async () => {
+  const { convenios } = await api('GET', '/insurers');
+  $('#cvList').innerHTML = table([
+    ['Convênio', (c) => `<b>${esc(c.nome)}</b><div class="sub">${TIPO_CONV[c.tipo]}${c.ans ? ` · ANS ${esc(c.ans)}` : ''}</div>`],
+    ['Planos', (c) => c.planos.length ? c.planos.map((p) => esc(p.nome)).join(', ') : '<span class="muted">—</span>'],
+    ['Cobertos', (c) => c.tipo === 'particular' ? '<span class="muted">preço particular</span>' : `${c.procedimentos_cobertos} procedimento(s)`],
+    ['Pacientes', (c) => c.pacientes],
+    ['Situação', (c) => badge(c.ativo ? 'ativo' : 'inativo')],
+    ['', (c) => c.tipo === 'particular' ? '' : `<div class="actions"><button class="sm" data-cv-cob="${c.id}">Cobertura</button>
+      <button class="sm" data-cv-ed="${c.id}">Editar</button><button class="sm" data-cv-pl="${c.id}">Novo plano</button>
+      <button class="sm" data-cv-at="${c.id}" data-ativo="${c.ativo}">${c.ativo ? 'Desativar' : 'Reativar'}</button></div>`],
+  ], convenios);
+  const acao = (attr, fn) => document.querySelectorAll(`#cvList [${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr), b)) loadInsurers(); }));
+  const achar = (id) => convenios.find((c) => c.id === id);
+  acao('data-cv-cob', async (id) => { await abrirCobertura(achar(id), null); return false; });
+  acao('data-cv-ed', async (id) => {
+    const c = achar(id);
+    const f = await ask(`Editar ${c.nome}`, '', [{ name: 'nome', label: 'Nome', value: c.nome, required: true }, { name: 'ans', label: 'Registro ANS (6 dígitos, opcional)', value: c.ans ?? '' }]);
+    if (!f) return false;
+    await api('PATCH', `/insurers/${id}`, { nome: f.nome, ans: f.ans || null }); toast('Convênio atualizado'); return true;
+  });
+  acao('data-cv-pl', async (id) => {
+    const f = await ask(`Novo plano · ${achar(id).nome}`, '<p class="muted">O plano segue a regra geral do convênio até ganhar regra própria.</p>', [{ name: 'nome', label: 'Nome do plano', required: true }]);
+    if (!f) return false;
+    await api('POST', `/insurers/${id}/plans`, f); toast('Plano cadastrado'); return true;
+  });
+  acao('data-cv-at', async (id, b) => {
+    const ativo = b.dataset.ativo === 'true';
+    if (ativo && !(await ask(`Desativar ${achar(id).nome}?`, '<p class="muted">Novos agendamentos com esse convênio passam a ser recusados. O histórico continua.</p>', []))) return false;
+    const r = await api('PATCH', `/insurers/${id}`, { ativo: !ativo });
+    toast(r.avisos?.[0] ?? (ativo ? 'Convênio desativado' : 'Convênio reativado')); return true;
+  });
+  if (cvAtual) { const c = achar(cvAtual.convenio.id); if (c) cvAtual.convenio = c; }
+});
+
+async function abrirCobertura(conv, planoId) {
+  const cob = await api('GET', `/insurers/${conv.id}/coverage${planoId ? `?plano_id=${planoId}` : ''}`);
+  cvAtual = { convenio: conv, cobertura: cob };
+  $('#cvCob').hidden = false;
+  $('#cvCobTitulo').textContent = `Cobertura · ${conv.nome}`;
+  $('#cvPlano').innerHTML = `<option value="">Regra geral (todos os planos)</option>` + conv.planos.map((p) => `<option value="${p.id}" ${p.id === planoId ? 'selected' : ''}>Plano ${esc(p.nome)}</option>`).join('');
+  $('#cvDica').textContent = planoId ? 'Marque "Regra própria" para o plano ter valores diferentes da regra geral.' : 'Sem cobertura marcada = não coberto.';
+  const v = (x) => (x === null || x === undefined ? '' : String(x));
+  const linha = (p) => {
+    const r = planoId ? p.do_plano ?? p.geral : p.geral;
+    const propria = !!p.do_plano;
+    const off = planoId && !propria ? 'disabled' : '';
+    return `<tr data-proc="${p.id}" data-orig="${esc(JSON.stringify({ r: planoId ? p.do_plano : p.geral }))}">
+      <td>${esc(p.nome)}<div class="sub">${esc(p.codigo)} · particular ${brl(p.preco_particular)}</div></td>
+      ${planoId ? `<td><input type="checkbox" data-f="propria" ${propria ? 'checked' : ''}> <span class="sub">${propria ? 'própria' : p.geral ? 'segue a geral' : 'sem regra'}</span></td>` : ''}
+      <td><input type="checkbox" data-f="coberto" ${r?.coberto ? 'checked' : ''} ${off}></td>
+      <td><input type="checkbox" data-f="exige_autorizacao" ${r?.exige_autorizacao ? 'checked' : ''} ${off}></td>
+      <td><input type="number" min="0" max="60" step="1" style="width:4.5rem" data-f="prazo_autorizacao_dias" value="${v(r?.prazo_autorizacao_dias || '')}" ${off}></td>
+      <td><input type="number" min="0" step="0.01" style="width:7rem" data-f="valor" placeholder="particular" value="${v(r?.valor)}" ${off}></td>
+      <td><input type="number" min="0" step="0.01" style="width:6rem" data-f="coparticipacao" value="${v(r?.coparticipacao || '')}" ${off}></td>
+      <td>${p.efetiva ? (p.efetiva.coberto ? `<b>${brl(p.efetiva.valor_previsto)}</b>${p.efetiva.exige_autorizacao ? '<div class="sub">com autorização</div>' : ''}` : badge('nao_coberto')) : '<span class="muted">não coberto</span>'}</td>
+    </tr>`;
+  };
+  $('#cvTabela').innerHTML = `<table><thead><tr><th>Procedimento</th>${planoId ? '<th>Regra própria</th>' : ''}<th>Coberto</th><th>Autorização</th>
+    <th>Prazo (dias)</th><th>Valor (R$)</th><th>Coparticipação</th><th>Vale hoje</th></tr></thead><tbody>${cob.procedimentos.map(linha).join('')}</tbody></table>`;
+  $('#cvTabela').querySelectorAll('[data-f="propria"]').forEach((cb) => cb.onchange = () => {
+    cb.closest('tr').querySelectorAll('[data-f]:not([data-f="propria"])').forEach((el) => { el.disabled = !cb.checked; });
+  });
+  $('#cvCob').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('#cvPlano').onchange = run(async () => { if (cvAtual) await abrirCobertura(cvAtual.convenio, $('#cvPlano').value || null); });
+$('#cvSalvar').onclick = run(async () => {
+  if (!cvAtual) return;
+  const planoId = $('#cvPlano').value || null;
+  const regras = [];
+  for (const tr of $('#cvTabela').querySelectorAll('tbody tr')) {
+    const orig = JSON.parse(tr.dataset.orig).r;
+    const val = (f) => tr.querySelector(`[data-f="${f}"]`);
+    if (planoId && !val('propria').checked) { if (orig) regras.push({ procedimento_id: tr.dataset.proc, seguir_geral: true }); continue; }
+    const r = { procedimento_id: tr.dataset.proc, coberto: val('coberto').checked, exige_autorizacao: val('exige_autorizacao').checked,
+      prazo_autorizacao_dias: Number(val('prazo_autorizacao_dias').value || 0), coparticipacao: reaisCampo(val('coparticipacao').value || 0),
+      valor: val('valor').value === '' ? null : reaisCampo(val('valor').value) };
+    const antes = orig ? { coberto: orig.coberto, exige_autorizacao: orig.exige_autorizacao, prazo_autorizacao_dias: orig.prazo_autorizacao_dias,
+                           coparticipacao: orig.coparticipacao, valor: orig.valor } : null;
+    const mudou = antes ? ['coberto', 'exige_autorizacao', 'prazo_autorizacao_dias', 'coparticipacao', 'valor'].some((k) => r[k] !== antes[k])
+                        : (r.coberto || (planoId && val('propria').checked));
+    if (mudou) regras.push(r);
+  }
+  if (!regras.length) return toast('Nada mudou');
+  const out = await api('PUT', `/insurers/${cvAtual.convenio.id}/coverage`, { plano_id: planoId, regras });
+  toast(`Cobertura salva: ${out.gravadas} regra(s)${out.removidas ? `, ${out.removidas} voltou(aram) à regra geral` : ''}`);
+  await loadInsurers(); await abrirCobertura(cvAtual.convenio, planoId);
+});
+$('#cvRefresh').onclick = loadInsurers;
+$('#cvNovo').onclick = run(async () => {
+  const f = await ask('Novo convênio', '<p class="muted">Depois do cadastro, abra a Cobertura para dizer o que ele cobre e por quanto.</p>', [
+    { name: 'nome', label: 'Nome', required: true },
+    { name: 'tipo', label: 'Tipo', options: [['convenio', 'Convênio / operadora'], ['sus', 'SUS']] },
+    { name: 'ans', label: 'Registro ANS (6 dígitos, opcional)' },
+    { name: 'planos', label: 'Planos, separados por vírgula (opcional)' }]);
+  if (!f) return;
+  const c = await api('POST', '/insurers', { nome: f.nome, tipo: f.tipo, ans: f.ans || undefined,
+    planos: f.planos ? f.planos.split(',').map((x) => x.trim()).filter(Boolean) : [] });
+  toast(`${c.nome} cadastrado`); await loadInsurers(); await abrirCobertura(c, null);
 });
 
 // ------------------------------------------------------------------ gestão de laudos

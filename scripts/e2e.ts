@@ -683,6 +683,50 @@ async function main() {
   const audR = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${d2.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do demonstrativo (registro, estorno)', audR.join() === 'registro,estorno', audR);
 
+  section('11m. Cadastro de convênios: convênio, planos e tabela de cobertura por procedimento');
+  const ONC1 = '70000000-0000-4000-8000-000000000001', PET = '70000000-0000-4000-8000-000000000010', MAST = '70000000-0000-4000-8000-000000000020';
+  check('recepção não gerencia convênios', (await call('recepcao', 'GET', '/api/v1/insurers')).status === 403);
+  const cv0 = (await call('faturamento', 'GET', '/api/v1/insurers')).body?.convenios ?? [];
+  check('lista com Particular, convênios e SUS', ['Particular', 'Unimed', 'Bradesco Saúde', 'SUS'].every((n) => cv0.some((c: any) => c.nome === n)) && cv0[0].tipo === 'particular', cv0.map((c: any) => c.nome));
+  check('segundo SUS → 409', (await call('faturamento', 'POST', '/api/v1/insurers', { nome: 'SUS Municipal', tipo: 'sus' })).body?.erro?.codigo === 'SUS_JA_CADASTRADO');
+  check('nome repetido (sem diferenciar maiúsculas) → 409', (await call('faturamento', 'POST', '/api/v1/insurers', { nome: 'unimed' })).body?.erro?.codigo === 'CONVENIO_JA_EXISTE');
+  check('registro ANS com 5 dígitos → 400', (await call('faturamento', 'POST', '/api/v1/insurers', { nome: 'Amil Teste', ans: '32630' })).status === 400);
+  check('plano repetido no cadastro → 400', (await call('faturamento', 'POST', '/api/v1/insurers', { nome: 'Amil Teste', planos: ['Amil 400', 'amil 400'] })).status === 400);
+  const amil = await call('faturamento', 'POST', '/api/v1/insurers', { nome: 'Amil Teste', ans: '32.630-5', planos: ['Amil 400'] });
+  check('convênio cadastrado com plano e ANS só com dígitos', amil.status === 201 && amil.body.ans === '326305' && amil.body.planos.length === 1 && amil.body.ativo, amil.body);
+  check('Particular não se edita → 422', (await call('faturamento', 'PATCH', `/api/v1/insurers/${cv0[0].id}`, { nome: 'Particular 2' })).body?.erro?.codigo === 'CONVENIO_PARTICULAR');
+  const one = await call('faturamento', 'POST', `/api/v1/insurers/${amil.body.id}/plans`, { nome: 'Amil One' });
+  check('plano novo; repetido → 409', one.status === 201 && (await call('faturamento', 'POST', `/api/v1/insurers/${amil.body.id}/plans`, { nome: 'AMIL ONE' })).body?.erro?.codigo === 'PLANO_JA_EXISTE');
+  const cob0 = (await call('faturamento', 'GET', `/api/v1/insurers/${amil.body.id}/coverage`)).body;
+  check('convênio novo: nenhum procedimento coberto', cob0?.procedimentos?.length > 10 && cob0.procedimentos.every((p: any) => p.efetiva === null), cob0?.procedimentos?.[0]);
+  const cobG = await call('faturamento', 'PUT', `/api/v1/insurers/${amil.body.id}/coverage`, { regras: [
+    { procedimento_id: ONC1, coberto: true, valor: 300 },
+    { procedimento_id: PET, coberto: true, exige_autorizacao: true, prazo_autorizacao_dias: 3, valor: 4000 },
+    { procedimento_id: MAST, coberto: false, exige_autorizacao: true, valor: 1 }] });
+  const pG = (id: string, r = cobG.body) => r?.procedimentos?.find((p: any) => p.id === id);
+  check('regra geral: consulta R$ 300, PET com autorização em 3 dias, mastectomia sem cobertura (campos zerados)', cobG.body?.gravadas === 3
+        && pG(ONC1)?.efetiva?.valor_previsto === 300 && pG(PET)?.efetiva?.exige_autorizacao && pG(PET).efetiva.prazo_autorizacao_dias === 3
+        && pG(MAST)?.efetiva?.coberto === false && pG(MAST).efetiva.exige_autorizacao === false && pG(MAST).efetiva.valor === null, cobG.body?.gravadas);
+  const cobP = await call('faturamento', 'PUT', `/api/v1/insurers/${amil.body.id}/coverage`, { plano_id: one.body.id, regras: [{ procedimento_id: ONC1, coberto: true, valor: 350, coparticipacao: 25 }] });
+  check('regra do plano tem precedência; os demais seguem a geral', pG(ONC1, cobP.body)?.origem === 'plano' && pG(ONC1, cobP.body).efetiva.valor_previsto === 350
+        && pG(PET, cobP.body)?.origem === 'geral', pG(ONC1, cobP.body));
+  const pAmil = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(903), cpf: '16180339805', nome: 'Davi Amil Teste',
+                                                                    convenio_id: amil.body.id, plano_id: one.body.id });
+  const agA = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: '10101012-ONC1', inicio: `${weekday(9)}T11:00:00-03:00`,
+    sala_id: '40000000-0000-4000-8000-000000000002', profissional_id: DRA_ANA, paciente: { cpf: pAmil.body?.cpf } });
+  check('agendamento usa a cobertura do plano (R$ 350, coparticipação R$ 25)', agA.status === 201 && Number(agA.body.financeiro?.valor_previsto) === 350
+        && Number(agA.body.financeiro.coparticipacao) === 25 && agA.body.financeiro.plano === 'Amil One', agA.body?.financeiro ?? agA.body);
+  check('seguir a geral sem plano → 422', (await call('faturamento', 'PUT', `/api/v1/insurers/${amil.body.id}/coverage`, { regras: [{ procedimento_id: ONC1, seguir_geral: true }] })).body?.erro?.codigo === 'SEM_PLANO');
+  const volta = await call('faturamento', 'PUT', `/api/v1/insurers/${amil.body.id}/coverage`, { plano_id: one.body.id, regras: [{ procedimento_id: ONC1, seguir_geral: true }] });
+  check('plano volta a seguir a regra geral (R$ 300)', volta.body?.removidas === 1 && pG(ONC1, volta.body)?.origem === 'geral' && pG(ONC1, volta.body).efetiva.valor_previsto === 300, pG(ONC1, volta.body));
+  const des = await call('faturamento', 'PATCH', `/api/v1/insurers/${amil.body.id}`, { ativo: false });
+  check('desativar avisa dos pacientes com o convênio', des.body?.ativo === false && des.body.avisos?.length === 1, des.body);
+  const agB = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: '10101012-ONC1', inicio: `${weekday(9)}T12:00:00-03:00`,
+    sala_id: '40000000-0000-4000-8000-000000000002', profissional_id: DRA_ANA, paciente: { cpf: pAmil.body?.cpf }, convenio_id: amil.body.id });
+  check('convênio inativo recusa novos agendamentos', agB.body?.erro?.codigo === 'CONVENIO_INVALIDO', agB.body);
+  const audC = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${amil.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria do convênio', audC.join() === 'cadastro,plano_cadastro,cobertura,cobertura,cobertura,desativacao', audC);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
