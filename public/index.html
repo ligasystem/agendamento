@@ -56,6 +56,7 @@
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="bloqueios">Bloqueios</button>
+        <button data-tab="manutencao">Manutenção</button>
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
@@ -244,6 +245,26 @@
         </div>
         <div class="rep-grid" id="repList"></div>
         <p class="muted small">Arquivos CSV com ";" (abrem direto no Excel e no LibreOffice). Cada exportação fica registrada na auditoria.</p>
+      </section>
+
+      <!-- MANUTENÇÃO DE EQUIPAMENTOS -->
+      <section id="tab-manutencao" class="tab" hidden>
+        <div class="toolbar">
+          <select id="mnSituacao">
+            <option value="abertas">OS abertas</option><option value="concluidas">OS concluídas</option>
+            <option value="canceladas">OS canceladas</option><option value="todas">Todas as OS</option>
+          </select>
+          <button id="mnRefresh">Atualizar</button>
+          <button id="mnNova" class="primary" data-front>Abrir OS</button>
+          <button id="mnPlano" data-admin>Novo plano</button>
+        </div>
+        <p class="muted small">OS com parada tira o equipamento da agenda (busca de horários, WhatsApp, encaixe e radioterapia).
+          Concluir antes do previsto devolve o restante; agendamentos já marcados na parada aparecem para remarcar.</p>
+        <div id="mnEquip" class="mn-equip"></div>
+        <h3 class="mn-h">Ordens de serviço</h3>
+        <div id="mnOrdens"></div>
+        <h3 class="mn-h">Planos de preventiva e calibração</h3>
+        <div id="mnPlanos"></div>
       </section>
 
       <!-- FERIADOS E BLOQUEIOS DE AGENDA -->

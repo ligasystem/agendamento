@@ -13,6 +13,10 @@ import {
 } from '../services/appointments.js';
 import { audit } from '../services/audit.js';
 import { ligazap } from './ligazap.js';
+import {
+  abrirOs, ativarPlano, cancelarOs, cancelarSchema, concluirOs, concluirSchema, criarPlano, iniciarOs, iniciarSchema,
+  listaOsSchema, obterOs, osSchema, painelManutencao, planoAtivoSchema, planoSchema, prorrogarOs, prorrogarSchema,
+} from '../services/manutencao.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
   diaSchema, enviarRpa, indicadores, mapaCirurgico, mapaLeitos, mudarReservaLeito, periodoSchema, relatorioCsv,
@@ -452,6 +456,44 @@ api.patch('/apac/:id/close', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = encerrarSchema.parse(req.body);
   res.json(await tx(req, (db) => encerrarApac(db, req.ctx, id, b)));
+}));
+
+// Manutenção de equipamentos: OS com parada tira o equipamento da agenda (bloqueio); planos de preventiva são do admin
+api.get('/maintenance', allow(...STAFF), h(async (req, res) => {
+  const q = listaOsSchema.parse(req.query);
+  res.json(await tx(req, (db) => painelManutencao(db, req.ctx, q)));
+}));
+
+api.get('/maintenance/orders/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => obterOs(db, req.ctx, id)));
+}));
+
+api.post('/maintenance/orders', allow('recepcao'), h(async (req, res) => {
+  const b = osSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => abrirOs(db, req.ctx, b)));
+}));
+
+const acaoOs = <S extends z.ZodTypeAny>(rota: string, schema: S, fn: (db: any, ctx: any, id: string, b: z.infer<S>) => Promise<unknown>) =>
+  api.patch(`/maintenance/orders/:id/${rota}`, allow('recepcao'), h(async (req, res) => {
+    const id = uuidParam(req);
+    const b = schema.parse(req.body ?? {});
+    res.json(await tx(req, (db) => fn(db, req.ctx, id, b)));
+  }));
+acaoOs('start', iniciarSchema, iniciarOs);
+acaoOs('extend', prorrogarSchema, prorrogarOs);
+acaoOs('finish', concluirSchema, concluirOs);
+acaoOs('cancel', cancelarSchema, cancelarOs);
+
+api.post('/maintenance/plans', allow('admin'), h(async (req, res) => {
+  const b = planoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarPlano(db, req.ctx, b)));
+}));
+
+api.patch('/maintenance/plans/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = planoAtivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => ativarPlano(db, req.ctx, id, b)));
 }));
 
 api.get('/webhooks/outbox', allow('admin'), h(async (req, res) => {

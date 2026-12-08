@@ -144,7 +144,7 @@ async function criar(db: Db, ctx: Ctx, b: z.infer<typeof bloqueioSchema>) {
   return { ids, periodo: per.p };
 }
 
-async function afetados(db: Db, ids: string[]) {
+export async function afetados(db: Db, ids: string[]) {
   if (!ids.length) return [];
   return (await db.query(
     `SELECT DISTINCT a.id, a.protocol AS protocolo, a.start_at, p.name AS paciente, pr.name AS procedimento
@@ -163,6 +163,8 @@ export async function criarBloqueio(db: Db, ctx: Ctx, b: z.infer<typeof bloqueio
 }
 
 export async function removerBloqueios(db: Db, ctx: Ctx, b: z.infer<typeof removerSchema>) {
+  const os = (await db.query(`SELECT code FROM maintenance_orders WHERE block_id = ANY($1) AND status IN ('aberta','em_andamento') LIMIT 1`, [b.ids])).rows[0];
+  if (os) throw new AppError(409, 'BLOQUEIO_DE_OS', `Este bloqueio é da ${os.code}: conclua, cancele ou prorrogue a OS na aba Manutenção`);
   const { rows } = await db.query(
     `WITH alvo AS (SELECT id, period, reason FROM schedule_blocks WHERE id = ANY($1) AND NOT isempty(period) FOR UPDATE)
      UPDATE schedule_blocks s SET period = 'empty', reason = left(alvo.reason || ' [removido: ' || $2 || ']', 500)

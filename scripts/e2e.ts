@@ -360,6 +360,62 @@ async function main() {
   const abertas = await call('recepcao', 'GET', '/api/v1/apac');
   check('lista de abertas não traz encerrada nem negada', abertas.status === 200 && !abertas.body.apacs.some((a: any) => [ap1.body.id, ap2.body?.id].includes(a.id)));
 
+  section('11f. Manutenção de equipamentos: OS, parada na agenda e planos de preventiva');
+  const EQ_TC = '41000000-0000-4000-8000-000000000002', EQ_PET = '41000000-0000-4000-8000-000000000001', EQ_COLETA = '41000000-0000-4000-8000-000000000006';
+  const D4 = weekday(13);
+  const slotsTC4 = async () => (await avail('recepcao', { tipo: 'exame', procedimento_codigo: '41001095-TC', data_inicio: D4, data_fim: D4, limite: 50 })).body?.resultados?.[0]?.slots?.length ?? -1;
+  const antesOs = await slotsTC4();
+  const osTC = { equipamento_id: EQ_TC, tipo: 'corretiva', prioridade: 'alta', descricao: 'Tubo de raios X com falha', parada: { inicio: `${D4}T00:00`, previsao_fim: `${addD(D4, 1)}T00:00` } };
+  check('farmácia não abre OS', (await call('farmacia', 'POST', '/api/v1/maintenance/orders', osTC)).status === 403);
+  check('parada com retorno antes do início → 400', (await call('recepcao', 'POST', '/api/v1/maintenance/orders', { ...osTC, parada: { inicio: `${D4}T10:00`, previsao_fim: `${D4}T09:00` } })).status === 400);
+  check('data inexistente → 400', (await call('recepcao', 'POST', '/api/v1/maintenance/orders', { ...osTC, parada: { inicio: '2027-02-30T10:00', previsao_fim: '2027-03-01T10:00' } })).status === 400);
+  const os1 = await call('recepcao', 'POST', '/api/v1/maintenance/orders', osTC);
+  check('OS com parada tira o tomógrafo da agenda no dia', os1.status === 201 && /^OS-\d{4}-\d{6}$/.test(os1.body.codigo) && os1.body.situacao === 'aberta'
+        && antesOs > 0 && (await slotsTC4()) === 0, { antesOs, os: os1.body });
+  const blOs = (await call('recepcao', 'GET', `/api/v1/blocks?de=${D4}&ate=${D4}`)).body?.bloqueios?.find((x: any) => x.motivo.startsWith(`Manutenção ${os1.body.codigo}`));
+  check('bloqueio da OS aparece em Bloqueios, mas só sai pela OS', !!blOs && (await call('recepcao', 'POST', '/api/v1/blocks/remove', { ids: blOs.ids, motivo: 'teste' })).body?.erro?.codigo === 'BLOQUEIO_DE_OS');
+  const pn1 = await call('farmacia', 'GET', '/api/v1/maintenance');
+  const tcEq = pn1.body?.equipamentos?.find((e: any) => e.id === EQ_TC);
+  const sitPlano = (b: any, eq: string) => b?.planos?.find((p: any) => p.equipamento.id === eq)?.situacao;
+  check('painel: tomógrafo com parada programada; planos vencido, a vencer e em dia', pn1.status === 200 && tcEq?.situacao === 'parada_programada'
+        && tcEq.proxima_parada?.os === os1.body.codigo && sitPlano(pn1.body, '41000000-0000-4000-8000-000000000007') === 'vencida'
+        && sitPlano(pn1.body, EQ_PET) === 'a_vencer' && sitPlano(pn1.body, EQ_TC) === 'em_dia', { tcEq, planos: pn1.body?.planos });
+  const prE = await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os1.body.id}/extend`, { previsao_fim: `${addD(D4, -1)}T12:00`, motivo: 'peça atrasou' });
+  check('prorrogar para antes do início → 422', prE.status === 422, prE.body);
+  const pr1 = await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os1.body.id}/extend`, { previsao_fim: `${addD(D4, 2)}T00:00`, motivo: 'Peça vem do fabricante' });
+  check('prorrogar estende a parada', pr1.status === 200 && pr1.body.parada?.horas === 48, pr1.body);
+  check('iniciar a OS', (await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os1.body.id}/start`, { tecnico: 'Eng. Clínica' })).body?.situacao === 'em_andamento');
+  check('iniciar de novo → 409', (await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os1.body.id}/start`, {})).status === 409);
+  const cn1 = await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os1.body.id}/cancel`, { motivo: 'Defeito era no cabo, resolvido sem parar' });
+  check('cancelar devolve os horários do tomógrafo', cn1.body?.situacao === 'cancelada' && (await slotsTC4()) === antesOs, cn1.body);
+  check('cancelar de novo → 409', (await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os1.body.id}/cancel`, { motivo: 'de novo' })).status === 409);
+
+  // equipamento parado agora: concluir encurta o bloqueio até o momento da conclusão
+  const os2 = await call('recepcao', 'POST', '/api/v1/maintenance/orders', { equipamento_id: EQ_COLETA, tipo: 'corretiva', prioridade: 'critica',
+    descricao: 'Centrífuga sem rotação', parada: { inicio: `${today()}T00:00`, previsao_fim: `${addD(today(), 3)}T00:00` } });
+  const pn2 = await call('recepcao', 'GET', '/api/v1/maintenance');
+  check('painel: box de coleta parado agora, OS crítica no topo', os2.status === 201 && pn2.body?.equipamentos?.find((e: any) => e.id === EQ_COLETA)?.situacao === 'parado'
+        && pn2.body.ordens[0]?.id === os2.body.id, pn2.body?.ordens?.[0]);
+  const fi2 = await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os2.body.id}/finish`, { solucao: 'Troca da correia', custo: 350.5 });
+  check('concluir encurta a parada até agora e guarda solução e custo', fi2.body?.situacao === 'concluida' && fi2.body.custo === 350.5
+        && fi2.body.parada.horas < 72 && fi2.body.concluida_em, fi2.body);
+  check('box de coleta volta a operar', (await call('recepcao', 'GET', '/api/v1/maintenance')).body?.equipamentos?.find((e: any) => e.id === EQ_COLETA)?.situacao === 'operando');
+
+  // planos de preventiva
+  const planoPet = pn1.body.planos.find((p: any) => p.equipamento.id === EQ_PET);
+  check('OS de plano com outro equipamento → 422', (await call('recepcao', 'POST', '/api/v1/maintenance/orders', { equipamento_id: EQ_TC, tipo: 'preventiva', descricao: 'Preventiva', plano_id: planoPet.id })).body?.erro?.codigo === 'PLANO_DE_OUTRO_EQUIPAMENTO');
+  const os3 = await call('recepcao', 'POST', '/api/v1/maintenance/orders', { equipamento_id: EQ_PET, tipo: 'preventiva', descricao: 'Preventiva trimestral', plano_id: planoPet.id, empresa: 'Fabricante' });
+  check('segunda OS do mesmo plano → 409', os3.status === 201 && (await call('recepcao', 'POST', '/api/v1/maintenance/orders', { equipamento_id: EQ_PET, tipo: 'preventiva', descricao: 'De novo', plano_id: planoPet.id })).body?.erro?.codigo === 'OS_DO_PLANO_ABERTA');
+  await call('recepcao', 'PATCH', `/api/v1/maintenance/orders/${os3.body.id}/finish`, { solucao: 'Checklist do fabricante ok' });
+  const pPet = (await call('recepcao', 'GET', '/api/v1/maintenance')).body?.planos?.find((p: any) => p.id === planoPet.id);
+  check('concluir a OS do plano renova a preventiva', pPet?.ultima_execucao === today() && pPet.situacao === 'em_dia' && pPet.dias_para_vencer === 90, pPet);
+  check('recepção não cria plano', (await call('recepcao', 'POST', '/api/v1/maintenance/plans', { equipamento_id: EQ_COLETA, nome: 'Calibração', intervalo_dias: 365 })).status === 403);
+  const pl = await call('admin', 'POST', '/api/v1/maintenance/plans', { equipamento_id: EQ_COLETA, nome: 'Calibração anual', tipo: 'calibracao', intervalo_dias: 365 });
+  check('admin cria plano (sem registro anterior)', pl.status === 201 && pl.body.situacao === 'sem_registro', pl.body);
+  check('admin desativa plano', (await call('admin', 'PATCH', `/api/v1/maintenance/plans/${pl.body.id}`, { ativo: false })).body?.situacao === 'inativo');
+  const audOs = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${os1.body.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da OS (abertura, prorrogação, início, cancelamento)', audOs.join() === 'abertura,prorrogacao,inicio,cancelamento', audOs);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
