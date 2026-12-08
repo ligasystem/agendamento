@@ -7,6 +7,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { abrirTerminalDoLeito, exigirLeitoLimpo } from './higienizacao.js';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
 const MAX_DIAS = 366;
@@ -102,28 +103,35 @@ export async function mapaLeitos(db: Db, ctx: Ctx, q: z.infer<typeof diaSchema>)
                         'procedimento', pr.name) ORDER BY lower(br.period))
                         FROM bed_reservations br JOIN appointments a ON a.id = br.appointment_id
                         JOIN patients p ON p.id = a.patient_id JOIN procedures pr ON pr.id = a.procedure_id
-                       WHERE br.bed_id = b.id AND br.status <> 'liberado' AND br.period && ${JANELA}), '[]') AS reservas
+                       WHERE br.bed_id = b.id AND br.status <> 'liberado' AND br.period && ${JANELA}), '[]') AS reservas,
+            (SELECT json_build_object('id', t.id, 'status', t.status, 'desde', t.requested_at, 'isolamento', t.isolation)
+               FROM cleaning_tasks t WHERE t.bed_id = b.id AND t.kind = 'terminal' AND t.status IN ('pendente','em_andamento')) AS higienizacao
        FROM beds b WHERE b.active ORDER BY b.unit NULLS LAST, b.code`, [q.data, q.data, ctx.timezone]);
   const leitos = rows.map((b: any) => ({
-    ...b, situacao: b.reservas.some((r: any) => r.status === 'ocupado') ? 'ocupado' : b.reservas.length ? 'reservado' : 'livre',
+    ...b, situacao: b.reservas.some((r: any) => r.status === 'ocupado') ? 'ocupado' : b.higienizacao ? 'higienizacao' : b.reservas.length ? 'reservado' : 'livre',
   }));
   const conta = (s: string) => leitos.filter((b: any) => b.situacao === s).length;
-  return { data: q.data, resumo: { total: leitos.length, livres: conta('livre'), reservados: conta('reservado'), ocupados: conta('ocupado') }, leitos };
+  return { data: q.data, resumo: { total: leitos.length, livres: conta('livre'), reservados: conta('reservado'), ocupados: conta('ocupado'),
+                                   em_higienizacao: conta('higienizacao') }, leitos };
 }
 
-export const reservaLeitoSchema = z.object({ status: z.enum(['ocupado', 'liberado']), motivo: z.string().trim().max(300).optional() });
+export const reservaLeitoSchema = z.object({ status: z.enum(['ocupado', 'liberado']), motivo: z.string().trim().max(300).optional(),
+  isolamento: z.boolean().optional() });   // na alta: paciente em precaução/isolamento (terminal com desinfecção)
 const TRANSICAO_LEITO: Record<string, string[]> = { reservado: ['ocupado', 'liberado'], ocupado: ['liberado'] };
 
 /** Internação (reservado → ocupado) e alta/liberação (→ liberado), auditadas. */
 export async function mudarReservaLeito(db: Db, ctx: Ctx, id: string, b: z.infer<typeof reservaLeitoSchema>) {
-  const { rows: [r] } = await db.query(`SELECT id, status, appointment_id FROM bed_reservations WHERE id = $1 FOR UPDATE`, [id]);
+  const { rows: [r] } = await db.query(`SELECT id, status, appointment_id, bed_id FROM bed_reservations WHERE id = $1 FOR UPDATE`, [id]);
   if (!r) throw new AppError(404, 'NAO_ENCONTRADO', 'Reserva de leito não encontrada');
   if (!TRANSICAO_LEITO[r.status]?.includes(b.status))
     throw new AppError(409, 'TRANSICAO_INVALIDA', `Reserva está "${r.status}": não pode passar para "${b.status}"`);
+  if (b.status === 'ocupado') await exigirLeitoLimpo(db, r.bed_id);
   await db.query(`UPDATE bed_reservations SET status = $2 WHERE id = $1`, [id, b.status]);
   await audit(db, ctx, { entity: 'bed_reservation', entityId: id, action: b.status === 'ocupado' ? 'internacao' : 'liberacao',
                          oldStatus: r.status, newStatus: b.status, reason: b.motivo, diff: { agendamento_id: r.appointment_id } });
-  return { id, status: b.status };
+  // alta de leito ocupado: abre a limpeza terminal, que bloqueia nova internação até ser concluída
+  const limpeza = r.status === 'ocupado' && b.status === 'liberado' ? await abrirTerminalDoLeito(db, ctx, r.bed_id, id, !!b.isolamento) : undefined;
+  return { id, status: b.status, limpeza_terminal_id: limpeza };
 }
 
 // =====================================================================================

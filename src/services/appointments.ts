@@ -5,6 +5,7 @@ import { AppError, forbidden, notFound } from '../lib/errors.js';
 import { fmtLocal, maskCpf, normalizePhone, weekdayLocal } from '../lib/format.js';
 import { decodeSlot } from '../lib/slotToken.js';
 import { audit } from './audit.js';
+import { abrirTerminalDoLeito } from './higienizacao.js';
 import { getPreparo, getProcedure, getProtocol, occupancyMinutes, type Procedure, type TherapyProtocol } from './catalog.js';
 import { evaluateCoverage, financialPendency, type FinancialStatus } from './financial.js';
 import { requirements, reserve, settle } from './inventory.js';
@@ -452,7 +453,10 @@ export async function releaseAppointment(db: Db, ctx: Ctx, dto: AppointmentDTO, 
   await setStatus(db, dto.id, newStatus, newStatus === 'faltou' ? {} : { cancel_reason: reason });
   const estornos = await settle(db, ctx, dto.id, 'estorno');
   await db.query(`UPDATE financial_records SET status = 'cancelado' WHERE appointment_id = $1 AND status NOT IN ('faturado','particular_pago')`, [dto.id]);
+  // leito que estava ocupado precisa de limpeza terminal antes de receber outro paciente
+  const { rows: ocupados } = await db.query(`SELECT id, bed_id FROM bed_reservations WHERE appointment_id = $1 AND status = 'ocupado'`, [dto.id]);
   await db.query(`UPDATE bed_reservations SET status = 'liberado' WHERE appointment_id = $1`, [dto.id]);
+  for (const o of ocupados) await abrirTerminalDoLeito(db, ctx, o.bed_id, o.id);
   await db.query(`UPDATE surgeries SET map_status = 'suspenso' WHERE appointment_id = $1`, [dto.id]);
   await audit(db, ctx, { entity: 'appointment', entityId: dto.id, action: newStatus, oldStatus: dto.status, newStatus, reason,
                          diff: { estoque_estornado_itens: estornos } });

@@ -154,6 +154,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Segurança do paciente:** qualquer pessoa da equipe notifica incidentes e eventos adversos (quase erro, sem dano, com
   dano e gravidade), sem ver quem notificou. O admin (núcleo de segurança) analisa a causa e os fatores, monta o plano de
   ação, registra o protocolo do Notivisa (prazo de 72 h no óbito e 15º dia útil do mês seguinte nos demais) e conclui. Ver ADR-022.
+- **Higienização:** a alta de um leito ocupado abre a limpeza terminal e o leito fica "em higienização", sem aceitar
+  internação, até ela ser concluída com o checklist (com desinfecção quando há isolamento). Concorrente diária dos leitos
+  ocupados, limpeza de salas por pedido, fila priorizada pela próxima reserva e tempo médio de liberação. Ver ADR-023.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

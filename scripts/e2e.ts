@@ -865,6 +865,45 @@ async function main() {
   const audE = ((await call('admin', 'GET', `/api/v1/audit?entidade_id=${ev1.body?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
   check('auditoria do evento', audE.join() === 'notificacao,reclassificacao,acao_criada,acao_concluida,notivisa,analise,conclusao', audE);
 
+  section('11q. Higienização: terminal na alta, bloqueio do leito, checklist e rotina concorrente');
+  const rot1 = await call('recepcao', 'POST', '/api/v1/cleaning/routine', {});
+  const rot2 = await call('recepcao', 'POST', '/api/v1/cleaning/routine', {});
+  check('rotina concorrente: uma por leito ocupado, sem repetir no dia', rot1.body?.criadas >= 1 && rot2.body?.criadas === 0, [rot1.body, rot2.body]);
+  const alta = await call('recepcao', 'PATCH', `/api/v1/bed-reservations/${resId}`, { status: 'liberado', motivo: 'Alta hospitalar', isolamento: true });
+  check('alta de leito ocupado abre a limpeza terminal', alta.body?.status === 'liberado' && !!alta.body.limpeza_terminal_id, alta.body);
+  const concDoLeito = ((await call('recepcao', 'GET', '/api/v1/cleaning?situacao=todas')).body?.limpezas ?? []).filter((t: any) => t.local.id === leito?.id && t.tipo === 'concorrente');
+  check('a terminal substitui a concorrente aberta do leito', concDoLeito.length >= 1 && concDoLeito.every((t: any) => t.situacao === 'cancelada'), concDoLeito);
+  const mlH = (await call('recepcao', 'GET', `/api/v1/beds/map?data=${diaLeito}`)).body;
+  check('mapa: leito em higienização, fora dos livres', mlH?.leitos?.find((b: any) => b.id === leito?.id)?.situacao === 'higienizacao' && mlH.resumo.em_higienizacao === 1, mlH?.resumo);
+  const hg = await pool.connect();
+  await hg.query('BEGIN'); await hg.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  const { rows: [novaRes] } = await hg.query(
+    `INSERT INTO bed_reservations (tenant_id, bed_id, appointment_id, period) VALUES ('10000000-0000-4000-8000-000000000001', $1, $2,
+       tstzrange(now() + interval '2 hours', now() + interval '3 days')) RETURNING id`, [leito?.id, cs.body?.id]);
+  await hg.query('COMMIT'); hg.release();
+  check('leito com terminal aberta não recebe internação → 422', (await call('recepcao', 'PATCH', `/api/v1/bed-reservations/${novaRes.id}`, { status: 'ocupado' })).body?.erro?.codigo === 'LEITO_EM_HIGIENIZACAO');
+  check('segunda terminal no mesmo leito → 409', (await call('recepcao', 'POST', '/api/v1/cleaning', { leito_id: leito?.id, tipo: 'terminal' })).body?.erro?.codigo === 'LIMPEZA_JA_ABERTA');
+  const lim0 = (await call('farmacia', 'GET', '/api/v1/cleaning')).body;
+  const term = lim0?.limpezas?.find((t: any) => t.id === alta.body?.limpeza_terminal_id);
+  check('fila: terminal da alta primeiro, com isolamento, próxima reserva e checklist com desinfecção', lim0?.limpezas?.[0]?.id === term?.id && term?.origem === 'alta'
+        && term.isolamento && !!term.proxima_reserva && term.checklist_itens.includes('desinfeccao_isolamento') && lim0.resumo.leitos_bloqueados === 1, { term, resumo: lim0?.resumo });
+  check('concluir sem iniciar → 409', (await call('recepcao', 'POST', `/api/v1/cleaning/${term?.id}/finish`, { checklist: term?.checklist_itens })).status === 409);
+  check('iniciar', (await call('recepcao', 'POST', `/api/v1/cleaning/${term?.id}/start`, {})).body?.situacao === 'em_andamento');
+  const inc = await call('recepcao', 'POST', `/api/v1/cleaning/${term?.id}/finish`, { checklist: ['superficies', 'cama_colchao', 'banheiro', 'piso', 'enxoval', 'residuos'] });
+  check('checklist sem a desinfecção de isolamento → 422', inc.body?.erro?.codigo === 'CHECKLIST_INCOMPLETO' && /desinfeccao_isolamento/.test(inc.body.erro.mensagem), inc.body);
+  const fimT = await call('recepcao', 'POST', `/api/v1/cleaning/${term?.id}/finish`, { checklist: term?.checklist_itens, observacao: 'Hipoclorito 1%' });
+  check('terminal concluída com checklist', fimT.body?.situacao === 'concluida' && fimT.body.checklist.length === 7 && fimT.body.conclusao?.por?.includes('recepcao'), fimT.body);
+  check('leito liberado: internação permitida', (await call('recepcao', 'PATCH', `/api/v1/bed-reservations/${novaRes.id}`, { status: 'ocupado' })).body?.status === 'ocupado');
+  const sala = await call('recepcao', 'POST', '/api/v1/cleaning', { sala_id: '40000000-0000-4000-8000-000000000001', tipo: 'concorrente' });
+  check('limpeza pedida para sala', sala.status === 201 && sala.body.local.tipo === 'sala' && sala.body.checklist_itens.length === 3, sala.body);
+  check('só o admin cancela', (await call('recepcao', 'POST', `/api/v1/cleaning/${sala.body?.id}/cancel`, { motivo: 'Sala interditada' })).status === 403
+        && (await call('admin', 'POST', `/api/v1/cleaning/${sala.body?.id}/cancel`, { motivo: 'Sala interditada' })).body?.situacao === 'cancelada');
+  const lim1 = (await call('recepcao', 'GET', '/api/v1/cleaning')).body;
+  check('indicadores: leito desbloqueado e tempo médio de liberação', lim1?.resumo?.leitos_bloqueados === 0 && lim1.resumo.terminal_liberacao_media_min !== null
+        && lim1.resumo.concluidas_hoje >= 1, lim1?.resumo);
+  const audHg = ((await call('recepcao', 'GET', `/api/v1/audit?entidade_id=${term?.id}`)).body?.eventos ?? []).map((e: any) => e.acao).reverse();
+  check('auditoria da limpeza', audHg.join() === 'pedido,inicio,conclusao', audHg);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

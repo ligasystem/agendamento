@@ -48,6 +48,8 @@ import {
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
+import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
+  listarLimpezas, pedirLimpeza, pedirLimpezaSchema } from '../services/higienizacao.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -733,6 +735,31 @@ api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = coberturaSchema.parse(req.body);
   res.json(await tx(req, (db) => salvarCobertura(db, req.ctx, id, b)));
+}));
+
+// Higienização: terminal (alta) e concorrente (rotina), com checklist; leito com terminal aberta não interna
+api.get('/cleaning', allow(...STAFF), h(async (req, res) => {
+  const q = listaLimpezaSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarLimpezas(db, req.ctx, q)));
+}));
+api.post('/cleaning', allow(...STAFF), h(async (req, res) => {
+  const b = pedirLimpezaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pedirLimpeza(db, req.ctx, b)));
+}));
+api.post('/cleaning/routine', allow(...STAFF), h(async (req, res) => {
+  res.json(await tx(req, (db) => gerarRotina(db, req.ctx)));
+}));
+api.post('/cleaning/:id/start', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => iniciarLimpeza(db, req.ctx, id)));
+}));
+api.post('/cleaning/:id/finish', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = concluirLimpezaSchema.parse(req.body);
+  res.json(await tx(req, (db) => concluirLimpeza(db, req.ctx, id, b)));
+}));
+api.post('/cleaning/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = cancelarLimpezaSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelarLimpeza(db, req.ctx, id, b)));
 }));
 
 // Segurança do paciente: a equipe notifica; o núcleo de segurança (admin) analisa, planeja ações, notifica a ANVISA e conclui
