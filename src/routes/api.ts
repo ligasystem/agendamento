@@ -80,6 +80,7 @@ import * as tes from '../services/tesouraria.js';
 import * as same from '../services/same.js';
 import * as rou from '../services/rouparia.js';
 import * as pln from '../services/planejamento.js';
+import * as bsc from '../services/bsc.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -839,6 +840,37 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// BSC: objetivos por perspectiva, indicadores, metas e medições
+api.get('/bsc', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => bsc.mapa(db, req.ctx))); }));
+api.post('/bsc/objectives', allow('admin'), h(async (req, res) => {
+  const b = bsc.objetivoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => bsc.criarObjetivo(db, req.ctx, b)));
+}));
+api.post('/bsc/indicators', allow('admin'), h(async (req, res) => {
+  const b = bsc.indicadorSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => bsc.criarIndicador(db, req.ctx, b)));
+}));
+api.get('/bsc/indicators/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => bsc.obterIndicador(db, req.ctx, id)));
+}));
+api.post('/bsc/indicators/:id/target', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bsc.metaSchema.parse(req.body);
+  res.json(await tx(req, (db) => bsc.alterarMeta(db, req.ctx, id, b)));
+}));
+api.post('/bsc/indicators/:id/deactivate', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bsc.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => bsc.inativar(db, req.ctx, id, b)));
+}));
+api.post('/bsc/indicators/:id/measurements', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = bsc.medicaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => bsc.registrarMedicao(db, req.ctx, id, b)));
+}));
+api.post('/bsc/measurements/:id/correct', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = bsc.correcaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => bsc.corrigirMedicao(db, req.ctx, id, b)));
 }));
 
 // Planejamento estratégico: planos de ação 5W2H

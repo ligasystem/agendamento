@@ -2258,6 +2258,61 @@ async function main() {
   check('lista por situação', (await call('recepcao', 'GET', '/api/v1/plans?situacao=todos')).body?.planos?.length === 2
         && (await call('recepcao', 'GET', '/api/v1/plans')).body?.planos?.length === 0);
 
+  section('11zo. BSC: objetivos por perspectiva, indicadores com meta, farol, análise crítica, correção e vínculo com plano de ação');
+  const bs_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => call(role, 'POST', `/api/v1/bsc${path}`, b);
+  const bs_mes = (n: number) => { const [a, m] = today().slice(0, 7).split('-').map(Number); const t = a * 12 + (m - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+  check('recepção não cria objetivo → 403', (await bs_post('/objectives', { codigo: 'F1', perspectiva: 'financeira', titulo: 'Sustentabilidade financeira', responsavel: 'Diretoria' }, 'recepcao')).status === 403);
+  const bs_f = await bs_post('/objectives', { codigo: 'f1', perspectiva: 'financeira', titulo: 'Sustentabilidade financeira', responsavel: 'Diretoria administrativa' });
+  const bs_c = await bs_post('/objectives', { codigo: 'C1', perspectiva: 'clientes', titulo: 'Experiência do paciente', responsavel: 'Coordenação de atendimento' });
+  check('objetivos criados (código em maiúsculas); código repetido → 409', bs_f.status === 201 && bs_f.body.codigo === 'F1' && bs_c.status === 201
+        && (await bs_post('/objectives', { codigo: 'F1', perspectiva: 'processos', titulo: 'Outro objetivo qualquer', responsavel: 'Fulano' })).body?.erro?.codigo === 'CODIGO_EM_USO', bs_f.body);
+  const bs_ind = (b: Record<string, unknown>) => bs_post('/indicators', { formula: 'Conforme a ficha técnica do indicador', fonte: 'Sistema de gestão', responsavel: 'Controladoria', ...b });
+  check('meta percentual acima de 100 → 400', (await bs_ind({ objetivo_id: bs_f.body?.id, codigo: 'F1.9', nome: 'Indicador inválido', unidade: 'percentual', sentido: 'maior_melhor', periodicidade: 'mensal', meta: 120 })).status === 400);
+  const bs_mg = await bs_ind({ objetivo_id: bs_f.body?.id, codigo: 'F1.1', nome: 'Margem EBITDA', unidade: 'percentual', sentido: 'maior_melhor', periodicidade: 'mensal', linha_base: 11.2, meta: 15, tolerancia_pct: 10 });
+  const bs_te = await bs_ind({ objetivo_id: bs_c.body?.id, codigo: 'C1.1', nome: 'Tempo médio de espera na recepção', unidade: 'minutos', sentido: 'menor_melhor', periodicidade: 'mensal', meta: 15, tolerancia_pct: 20 });
+  const bs_np = await bs_ind({ objetivo_id: bs_c.body?.id, codigo: 'C1.2', nome: 'NPS dos pacientes', unidade: 'numero', sentido: 'maior_melhor', periodicidade: 'trimestral', meta: 70 });
+  check('três indicadores, sem medição ainda', bs_mg.status === 201 && bs_te.status === 201 && bs_np.status === 201 && bs_mg.body.farol === null && bs_mg.body.serie.length === 0
+        && bs_mg.body.alertas.medicao_pendente === null, bs_mg.body);
+  const bs_med = (id: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => bs_post(`/indicators/${id}/measurements`, b, role);
+  check('período futuro → 422; trimestral fora do 1º mês → 422', (await bs_med(bs_mg.body?.id, { periodo: bs_mes(1), valor: 16 })).body?.erro?.codigo === 'PERIODO_FUTURO'
+        && (await bs_med(bs_np.body?.id, { periodo: '2026-02', valor: 72 })).body?.erro?.codigo === 'PERIODO_TRIMESTRAL');
+  const bs_m1 = await bs_med(bs_mg.body?.id, { periodo: bs_mes(-2), valor: 16.2 });
+  const bs_m2 = await bs_med(bs_mg.body?.id, { periodo: bs_mes(-1), valor: 13.8 });
+  check('farol: acima da meta verde, dentro da tolerância amarelo; tendência piorou', bs_m1.body?.serie?.[0]?.farol === 'verde' && bs_m2.body?.farol === 'amarelo'
+        && bs_m2.body.tendencia === 'piorou' && bs_m2.body.ultima.atingimento_pct === 92 && bs_m2.body.ultima.meta === 15, bs_m2.body?.ultima);
+  check('mesmo período de novo → 409', (await bs_med(bs_mg.body?.id, { periodo: bs_mes(-1), valor: 14 })).body?.erro?.codigo === 'PERIODO_JA_MEDIDO');
+  check('vermelho sem análise crítica → 422', (await bs_med(bs_te.body?.id, { periodo: bs_mes(-2), valor: 24 })).body?.erro?.codigo === 'ANALISE_OBRIGATORIA');
+  await bs_med(bs_te.body?.id, { periodo: bs_mes(-2), valor: 24, analise: 'Falta de pessoal no turno da manhã por afastamentos' });
+  const bs_t2 = await bs_med(bs_te.body?.id, { periodo: bs_mes(-1), valor: 19, analise: 'Afastamentos continuam; escala ainda incompleta no pico' });
+  check('menor é melhor: vermelho seguido, melhorou, sem plano de ação', bs_t2.body?.farol === 'vermelho' && bs_t2.body.tendencia === 'melhorou'
+        && bs_t2.body.alertas.vermelho_seguido === true && bs_t2.body.alertas.vermelho_sem_plano === true, bs_t2.body?.alertas);
+  const bs_mp1 = (await call('faturamento', 'GET', '/api/v1/bsc')).body;
+  check('mapa: alerta de vermelho sem plano e farol do objetivo é o pior', bs_mp1?.resumo?.vermelho_sem_plano === 1 && bs_mp1.resumo.vermelho === 1 && bs_mp1.resumo.amarelo === 1
+        && bs_mp1.resumo.sem_medicao === 1 && bs_mp1.alertas.some((a: any) => a.codigo === 'C1.1' && a.vermelho_sem_plano)
+        && bs_mp1.perspectivas.find((p: any) => p.perspectiva === 'clientes')?.objetivos[0]?.farol === 'vermelho', bs_mp1?.resumo);
+  await call('admin', 'POST', '/api/v1/plans', { titulo: 'Reduzir a espera na recepção', objetivo: 'Voltar a atender em até 15 minutos da chegada', origem: 'indicador',
+    referencia: 'c1.1', responsavel: 'Coordenação de atendimento', inicio: today(), fim: addD(today(), 60) });
+  const bs_t3 = (await call('recepcao', 'GET', `/api/v1/bsc/indicators/${bs_te.body?.id}`)).body;
+  check('com plano de ação (origem indicador) o alerta sai', bs_t3?.alertas?.vermelho_sem_plano === false && bs_t3.planos_de_acao.length === 1
+        && /^PL-/.test(bs_t3.planos_de_acao[0].codigo) && bs_t3.objetivo?.perspectiva === 'clientes', bs_t3?.planos_de_acao);
+  check('recepção não corrige medição → 403', (await bs_post(`/measurements/${bs_t3?.serie?.[0]?.id}/correct`, { valor: 17, motivo: 'Erro de digitação no relatório' }, 'recepcao')).status === 403);
+  const bs_cr = await bs_post(`/measurements/${bs_t3?.serie?.[0]?.id}/correct`, { valor: 17, motivo: 'Relatório da senha tinha minutos duplicados' });
+  check('correção: novo farol, valor anterior guardado', bs_cr.body?.farol === 'amarelo' && bs_cr.body.ultima.valor === 17 && bs_cr.body.ultima.correcao?.valor_anterior === 19
+        && bs_cr.body.alertas.vermelho_seguido === false, bs_cr.body?.ultima);
+  check('recepção não muda meta → 403; meta igual → 422', (await bs_post(`/indicators/${bs_mg.body?.id}/target`, { meta: 18, motivo: 'Revisão do planejamento anual' }, 'recepcao')).status === 403
+        && (await bs_post(`/indicators/${bs_mg.body?.id}/target`, { meta: 15, motivo: 'Revisão do planejamento anual' })).body?.erro?.codigo === 'META_IGUAL');
+  const bs_mt = await bs_post(`/indicators/${bs_mg.body?.id}/target`, { meta: 18, motivo: 'Revisão do planejamento anual' });
+  check('nova meta não reescreve o passado', bs_mt.body?.meta === 18 && bs_mt.body.serie.every((m: any) => m.meta === 15) && bs_mt.body.farol === 'amarelo', bs_mt.body?.serie);
+  await ov_sql(`UPDATE bsc_indicators SET created_at = now() - interval '200 days' WHERE id = $1`, [bs_np.body?.id]);
+  const bs_mp2 = (await call('recepcao', 'GET', '/api/v1/bsc')).body;
+  const bs_pa = bs_mp2?.alertas?.find((a: any) => a.codigo === 'C1.2');
+  check('medição do último trimestre fechado pendente', /^\d{4}-(01|04|07|10)$/.test(bs_pa?.medicao_pendente ?? '') && bs_pa.medicao_pendente < bs_mes(0)
+        && bs_mp2.resumo.medicao_pendente === 1 && bs_mp2.resumo.vermelho_sem_plano === 0, bs_mp2?.alertas);
+  const bs_in = await bs_post(`/indicators/${bs_np.body?.id}/deactivate`, { motivo: 'Pesquisa NPS substituída pela do SAC' });
+  check('inativado: sai do mapa e não recebe medição → 409', bs_in.body?.ativo === false
+        && (await bs_med(bs_np.body?.id, { periodo: '2026-01', valor: 72 })).body?.erro?.codigo === 'INDICADOR_INATIVO'
+        && (await call('recepcao', 'GET', '/api/v1/bsc')).body?.resumo?.indicadores === 2);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

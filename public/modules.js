@@ -121,7 +121,7 @@ export const MODULOS = [
     id: 'gerencial', nome: 'Gerencial', cor: 290, icone: 'grafico',
     descricao: 'Visão de gestão: estratégia, indicadores e relatórios.',
     subs: [
-      { nome: 'BSC - Balanced Scorecard', desc: 'Objetivos, metas e indicadores por perspectiva.', status: 'em_breve' },
+      { nome: 'BSC - Balanced Scorecard', desc: 'Mapa estratégico nas 4 perspectivas: objetivos, indicadores com meta e tolerância, farol, análise crítica do vermelho e vínculo com plano de ação.', status: 'integrado', ir: { tab: 'bsc' } },
       { nome: 'EIS', desc: 'Painel executivo: ocupação, absenteísmo, cancelamentos e canais de agendamento.', status: 'integrado', ir: { tab: 'indicadores' } },
       { nome: 'Planejamento Estratégico', desc: 'Planos de ação 5W2H com origem, responsável e prazos; andamento, reprogramação, conclusão com evidência e painel de atrasos.', status: 'integrado', ir: { tab: 'planejamento' } },
       { nome: 'Relatórios', desc: 'Agenda, faltas, financeiro e estoque por período, em CSV.', status: 'integrado', ir: { tab: 'relatorios' } },

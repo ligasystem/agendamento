@@ -75,6 +75,7 @@
         <button data-tab="same">Arquivo (SAME)</button>
         <button data-tab="rouparia">Rouparia</button>
         <button data-tab="planejamento">Planos de ação</button>
+        <button data-tab="bsc">BSC</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -757,6 +758,20 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-bsc" class="tab" hidden>
+        <div class="toolbar">
+          <button id="scNovoObj" class="primary" data-admin>Novo objetivo</button>
+          <button id="scNovoInd" data-admin>Novo indicador</button>
+          <button id="scRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Mapa estratégico nas 4 perspectivas. Farol pela última medição: verde atingiu a meta, amarelo dentro da tolerância, vermelho fora (exige análise crítica). A troca de meta não reescreve o passado; correção de medição só pelo admin, com motivo. Indicador vermelho pede um plano de ação (origem "Indicador" com o código do indicador).</p>
+        <div id="scResumo" class="ld-resumo"></div>
+        <div id="scDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Alertas</h3>
+        <div id="scAlertas"></div>
+        <div id="scMapa"></div>
       </section>
 
       <section id="tab-sac" class="tab" hidden>
