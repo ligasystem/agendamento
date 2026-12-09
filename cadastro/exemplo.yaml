@@ -10,6 +10,7 @@
 #
 # Pode rodar de novo sempre que mudar algo: os itens são atualizados pelo código/nome.
 # Nada é apagado. Agendas removidas do arquivo são desativadas.
+# O saldo inicial do estoque só entra na primeira carga de cada item; depois o saldo é do sistema.
 #
 # Regras do formato (YAML):
 #   - A indentação (espaços no começo da linha) importa. Use espaços, nunca TAB.
@@ -107,6 +108,30 @@ preparos:
       • Venha com *acompanhante*
 
 # ---------------------------------------------------------------------
+# (opcional) Fornecedores. Com CNPJ, o fornecedor é localizado pelo CNPJ; sem, pelo nome.
+fornecedores:
+  - { nome: Distribuidora Exemplo de Medicamentos, cnpj: "00000000000191", email: pedidos@exemplo.com.br, telefone: "1130000000" }
+  - { nome: Insumos Hospitalares Exemplo }
+
+# ---------------------------------------------------------------------
+# (opcional) Estoque: itens consumidos pelos procedimentos e protocolos.
+#   categoria: medicamento | quimioterapico | contraste | radiofarmaco | insumo | opme | kit
+#   unidade: un, mg, mL, frasco, ampola...   estoque_minimo: abaixo dele o item aparece em alerta
+#   saldo_inicial (opcional): contagem física no dia da implantação, com lote e validade.
+#     Entra uma vez só: se o item já tiver movimentação (compra, reserva, baixa), é ignorado.
+estoque:
+  - { codigo: OXALI100, nome: Oxaliplatina 100 mg, categoria: quimioterapico, unidade: frasco, estoque_minimo: 10,
+      saldo_inicial: 40, lote: OX2611, validade: "2027-11-30" }
+  - { codigo: FLUORO2500, nome: Fluorouracila 2500 mg, categoria: quimioterapico, unidade: frasco, estoque_minimo: 10, saldo_inicial: 30 }
+  - { codigo: LEUCO50, nome: Leucovorina 50 mg, categoria: medicamento, unidade: frasco, estoque_minimo: 10, saldo_inicial: 30 }
+  - { codigo: DOXO50, nome: Doxorrubicina 50 mg, categoria: quimioterapico, unidade: frasco, estoque_minimo: 5, saldo_inicial: 12 }
+  - { codigo: CICLO1G, nome: Ciclofosfamida 1 g, categoria: quimioterapico, unidade: frasco, estoque_minimo: 5, saldo_inicial: 12 }
+  - { codigo: ONDANS8, nome: Ondansetrona 8 mg, categoria: medicamento, unidade: ampola, estoque_minimo: 50, saldo_inicial: 200 }
+  - { codigo: EQUIPO-QT, nome: Equipo fotossensível para quimioterapia, categoria: insumo, estoque_minimo: 30, saldo_inicial: 100 }
+  - { codigo: IOHEXOL100, nome: Iohexol 300 mg/mL 100 mL, categoria: contraste, unidade: frasco, estoque_minimo: 20, saldo_inicial: 60 }
+  - { codigo: KIT-MAST, nome: Kit cirúrgico de mastectomia, categoria: kit, estoque_minimo: 2, saldo_inicial: 6 }
+
+# ---------------------------------------------------------------------
 # Procedimentos (catálogo do que pode ser agendado). "codigo": use o TUSS do hospital.
 #   tipo:      consulta | exame | cirurgia | medicacao
 #   subtipo:   primeira_consulta | retorno | parecer | encaixe | exame | cirurgia | infusao
@@ -116,6 +141,9 @@ preparos:
 #   bot_pode_agendar: false = só a recepção agenda (ex.: cirurgias, biópsias)
 #   validacao_farmaceutica: true para quimio/imunoterapia
 #   rpa_min, leito_pos_op, dias_pos_op: só cirurgias
+#   itens (opcional): o que o procedimento consome do estoque, reservado ao agendar.
+#     critico: true (padrão) = sem o item o agendamento é bloqueado (ou alertado, conforme politica_estoque).
+#     Itens que saírem do arquivo NÃO são removidos; o importador lista quais ficaram de fora.
 procedimentos:
   - { codigo: "10101012-ONC1", nome: Primeira consulta - Oncologia Clínica, tipo: consulta, subtipo: primeira_consulta,
       especialidade: ONC_CLIN, duracao_min: 40, tipo_sala: consultorio, preco_particular: 600 }
@@ -124,22 +152,27 @@ procedimentos:
   - { codigo: "10101012-MAS1", nome: Consulta - Mastologia, tipo: consulta, subtipo: primeira_consulta,
       especialidade: MASTO, duracao_min: 30, tipo_sala: consultorio, preco_particular: 450 }
   - { codigo: "41001095-TC", nome: TC de tórax com contraste, tipo: exame, subtipo: exame, modalidade: tomografia,
-      especialidade: RADIO, duracao_min: 30, tipo_sala: sala_exame, preparo: PREP_TC, preco_particular: 900 }
+      especialidade: RADIO, duracao_min: 30, tipo_sala: sala_exame, preparo: PREP_TC, preco_particular: 900,
+      itens: [{ item: IOHEXOL100, quantidade: 1 }] }
   - { codigo: "40808041-MAMO", nome: Mamografia digital bilateral, tipo: exame, subtipo: exame, modalidade: mamografia,
       especialidade: RADIO, duracao_min: 20, tipo_sala: sala_exame, preco_particular: 250 }
   - { codigo: "30602238-MAST", nome: Mastectomia, tipo: cirurgia, subtipo: cirurgia, especialidade: CIR_ONC,
       duracao_min: 180, intervalo_min: 30, tipo_sala: sala_cirurgica, bot_pode_agendar: false,
-      rpa_min: 90, leito_pos_op: enfermaria, dias_pos_op: 2, preco_particular: 25000 }
+      rpa_min: 90, leito_pos_op: enfermaria, dias_pos_op: 2, preco_particular: 25000,
+      itens: [{ item: KIT-MAST, quantidade: 1 }] }
   - { codigo: "20104219-QT", nome: Sessão de quimioterapia, tipo: medicacao, subtipo: infusao, especialidade: ONC_CLIN,
       duracao_min: 30, intervalo_min: 15, tipo_sala: infusao, preparo: PREP_QT, validacao_farmaceutica: true,
-      preco_particular: 900 }
+      preco_particular: 900, itens: [{ item: EQUIPO-QT, quantidade: 1 }] }
 
 # ---------------------------------------------------------------------
 # (opcional) Protocolos de infusão: a duração da sessão = pré-medicação + infusão + observação.
 # exige_leito: true para protocolos longos (usa leito de infusão em vez de poltrona).
+# itens (opcional): drogas e pré-medicação do protocolo, somadas aos itens do procedimento na reserva.
 protocolos:
-  - { codigo: FOLFOX6, nome: mFOLFOX6, procedimento: "20104219-QT", pre_medicacao_min: 30, infusao_min: 150, observacao_min: 30 }
-  - { codigo: AC,      nome: AC (doxorrubicina + ciclofosfamida), procedimento: "20104219-QT", pre_medicacao_min: 30, infusao_min: 90, observacao_min: 15 }
+  - { codigo: FOLFOX6, nome: mFOLFOX6, procedimento: "20104219-QT", pre_medicacao_min: 30, infusao_min: 150, observacao_min: 30,
+      itens: [{ item: OXALI100, quantidade: 2 }, { item: FLUORO2500, quantidade: 2 }, { item: LEUCO50, quantidade: 8 }, { item: ONDANS8, quantidade: 1, critico: false }] }
+  - { codigo: AC,      nome: AC (doxorrubicina + ciclofosfamida), procedimento: "20104219-QT", pre_medicacao_min: 30, infusao_min: 90, observacao_min: 15,
+      itens: [{ item: DOXO50, quantidade: 2 }, { item: CICLO1G, quantidade: 1 }, { item: ONDANS8, quantidade: 1, critico: false }] }
 
 # ---------------------------------------------------------------------
 # Convênios, planos e cobertura.

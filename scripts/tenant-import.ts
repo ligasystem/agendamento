@@ -6,6 +6,8 @@
  *
  * - Pode rodar quantas vezes quiser: cada item é localizado pelo código (ou nome) e atualizado.
  * - Nada é apagado. Agendas que saíram do arquivo são DESATIVADAS (o arquivo manda na grade).
+ * - Estoque: o saldo inicial só entra na primeira carga do item (sem movimentação); depois o saldo é do sistema.
+ * - Itens por procedimento/protocolo são acrescentados ou atualizados; os que saíram do arquivo são só listados.
  * - Tudo numa transação: se algo falhar, nada é gravado.
  * - Usa WORKER_DATABASE_URL do .env (criar o tenant exige atravessar a RLS de tenants).
  * - Modelo comentado: cadastro/exemplo.yaml. Arquivos reais em cadastro/ ficam fora do Git.
@@ -29,6 +31,10 @@ const BED_KIND = ['enfermaria', 'apartamento', 'uti'] as const;
 const TIPO = ['consulta', 'exame', 'cirurgia', 'medicacao'] as const;
 const SUBTIPO = ['primeira_consulta', 'retorno', 'parecer', 'encaixe', 'exame', 'cirurgia', 'infusao'] as const;
 const PROF = ['medico', 'enfermeiro', 'farmaceutico', 'nutricionista', 'psicologo', 'anestesista'] as const;
+const CATEGORIA = ['medicamento', 'quimioterapico', 'contraste', 'radiofarmaco', 'insumo', 'opme', 'kit'] as const;
+const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
+const quantidade = z.number().positive();
+const Consumo = z.array(z.object({ item: codigo, quantidade, critico: z.boolean().default(true) }).strict()).optional();
 
 const Arquivo = z.object({
   hospital: z.object({
@@ -72,6 +78,15 @@ const Arquivo = z.object({
       obs: opt,
     }).strict()).default([]),
   }).strict()).default([]),
+  fornecedores: z.array(z.object({
+    nome: txt, cnpj: z.string().regex(/^\d{14}$/, '14 dígitos, sem pontuação').optional().nullable(),
+    email: z.string().email().optional().nullable(), telefone: opt, ativo: z.boolean().default(true),
+  }).strict()).default([]),
+  estoque: z.array(z.object({
+    codigo, nome: txt, categoria: z.enum(CATEGORIA), unidade: txt.default('un'),
+    estoque_minimo: z.number().min(0).default(0), ativo: z.boolean().default(true),
+    saldo_inicial: z.number().min(0).optional().nullable(), lote: opt, validade: dia.optional().nullable(),
+  }).strict()).default([]),
   preparos: z.array(z.object({
     codigo, titulo: txt, jejum_horas: minutos.optional().nullable(), suspender_medicacoes: opt,
     contraste: z.boolean().default(false), acompanhante: z.boolean().default(false),
@@ -85,11 +100,13 @@ const Arquivo = z.object({
     bot_pode_agendar: z.boolean().default(true), validacao_farmaceutica: z.boolean().default(false),
     rpa_min: minutos.default(0), leito_pos_op: z.enum(BED_KIND).optional().nullable(), dias_pos_op: minutos.default(0),
     preco_particular: z.number().min(0).default(0), ativo: z.boolean().default(true),
+    itens: Consumo,
   }).strict()).default([]),
   protocolos: z.array(z.object({
     codigo, nome: txt, procedimento: codigo,
     pre_medicacao_min: minutos.default(0), infusao_min: z.number().int().positive(), observacao_min: minutos.default(0),
     exige_leito: z.boolean().default(false),
+    itens: Consumo,
   }).strict()).default([]),
   agendas: z.array(z.object({
     nome: txt, tipo: z.enum(TIPO),
@@ -139,6 +156,10 @@ dup(data.salas.flatMap((s) => s.equipamentos.map((e) => e.nome)), 'nome de equip
 dup(data.leitos.map((l) => l.codigo), 'código de leito');
 dup(data.convenios.map((c) => c.nome), 'nome de convênio');
 dup(data.preparos.map((p) => p.codigo), 'código de preparo');
+dup(data.fornecedores.map((f) => f.nome), 'nome de fornecedor');
+dup(data.fornecedores.flatMap((f) => (f.cnpj ? [f.cnpj] : [])), 'CNPJ de fornecedor');
+dup(data.estoque.map((i) => i.codigo), 'código de item de estoque');
+for (const p of [...data.procedimentos, ...data.protocolos]) dup((p.itens ?? []).map((i) => i.item), `item no consumo de ${p.codigo}`);
 dup(data.procedimentos.map((p) => p.codigo), 'código de procedimento');
 dup(data.protocolos.map((p) => p.codigo), 'código de protocolo');
 dup(data.agendas.map((a) => a.nome), 'nome de agenda');
@@ -163,6 +184,10 @@ for (const p of data.protocolos) {
   precisa(!!pr, `protocolo ${p.codigo}: procedimento "${p.procedimento}" não está em procedimentos`);
   if (pr) precisa(pr.tipo === 'medicacao', `protocolo ${p.codigo}: o procedimento ${p.procedimento} precisa ser do tipo medicacao`);
 }
+for (const i of data.estoque) {
+  if ((i.lote || i.validade) && i.saldo_inicial == null) erros.push(`estoque ${i.codigo}: lote e validade acompanham o saldo_inicial`);
+}
+for (const p of data.procedimentos) if (p.itens && p.tipo === 'consulta') erros.push(`procedimento ${p.codigo}: consulta não consome itens de estoque`);
 for (const c of data.convenios) for (const r of c.cobertura) {
   if (r.plano) precisa(c.planos.includes(r.plano), `convênio "${c.nome}": plano "${r.plano}" da cobertura não está em planos`);
   if (r.procedimentos !== 'todos') for (const code of r.procedimentos) precisa(procs.has(code), `convênio "${c.nome}": procedimento "${code}" da cobertura não existe`);
@@ -269,6 +294,65 @@ try {
 
   for (const l of data.leitos) await upsert('leitos', 'beds', { code: l.codigo }, { kind: l.tipo, unit: l.unidade ?? null });
 
+  for (const f of data.fornecedores) {
+    const vals = { email: f.email ?? null, phone: f.telefone ?? null, active: f.ativo };
+    if (!f.cnpj) { await upsert('fornecedores', 'suppliers', { name: f.nome }, vals); continue; }
+    // Pelo CNPJ. Se ainda não houver, o fornecedor de mesmo nome cadastrado sem CNPJ recebe o CNPJ.
+    await db.query(
+      `UPDATE suppliers SET cnpj = $2 WHERE id = (SELECT id FROM suppliers WHERE tenant_id = $1 AND cnpj IS NULL AND lower(name) = lower($3) LIMIT 1)
+         AND NOT EXISTS (SELECT 1 FROM suppliers WHERE tenant_id = $1 AND cnpj = $2)`, [tenantId, f.cnpj, f.nome]);
+    await upsert('fornecedores', 'suppliers', { cnpj: f.cnpj }, { name: f.nome, ...vals });
+  }
+
+  const itemId = new Map<string, string>();
+  const saldoIgnorado: string[] = [];
+  for (const i of data.estoque) {
+    const id = await upsert('itens de estoque', 'inventory_items', { code: i.codigo }, {
+      name: i.nome, category: i.categoria, unit: i.unidade, min_stock: i.estoque_minimo, active: i.ativo,
+    });
+    itemId.set(i.codigo, id);
+    if (i.saldo_inicial == null) continue;
+    const { rows: [m] } = await db.query(
+      `SELECT count(*)::int AS n, (array_agg(quantity) FILTER (WHERE actor = 'importador' AND note LIKE 'Saldo inicial%'))[1]::float AS inicial
+         FROM inventory_movements WHERE inventory_item_id = $1`, [id]);
+    if (m.n) {
+      // Já carregado com o mesmo valor: nada a dizer. Valor diferente ou item já movimentado: avisa e mantém o saldo do sistema.
+      if (m.inicial !== i.saldo_inicial) saldoIgnorado.push(`${i.codigo} (arquivo: ${i.saldo_inicial}${m.inicial != null ? `; carregado antes: ${m.inicial}` : ''})`);
+      continue;
+    }
+    if (i.saldo_inicial > 0) {
+      await db.query(`UPDATE inventory_items SET quantity_on_hand = $2, lot = coalesce($3, lot), expires_at = coalesce($4::date, expires_at) WHERE id = $1`,
+        [id, i.saldo_inicial, i.lote ?? null, i.validade ?? null]);
+      await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'entrada',$3,'importador',$4)`,
+        [tenantId, id, i.saldo_inicial, `Saldo inicial (cadastro)${i.lote ? ` · lote ${i.lote}` : ''}`]);
+      conta('saldos iniciais', true);
+    }
+  }
+  const acharItem = async (code: string, dono: string) => {
+    if (itemId.has(code)) return itemId.get(code)!;
+    const { rows: [x] } = await db.query(`SELECT id FROM inventory_items WHERE tenant_id = $1 AND code = $2`, [tenantId, code]);
+    if (!x) throw new Error(`${dono}: o item "${code}" não está em estoque nem cadastrado no hospital`);
+    itemId.set(code, x.id); return x.id as string;
+  };
+  const foraDoArquivo: string[] = [];
+  /** Consumo (procedure_items / protocol_items): acrescenta ou atualiza; o que saiu do arquivo só é listado. */
+  async function consumo(oque: string, table: 'procedure_items' | 'protocol_items', col: 'procedure_id' | 'protocol_id', donoId: string, dono: string,
+                         itens: { item: string; quantidade: number; critico: boolean }[] | undefined) {
+    if (!itens) return;
+    const ids: string[] = [];
+    for (const it of itens) {
+      const iid = await acharItem(it.item, dono); ids.push(iid);
+      const r = await db.query(
+        `INSERT INTO ${table} (tenant_id, ${col}, inventory_item_id, quantity, critical) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (tenant_id, ${col}, inventory_item_id) DO UPDATE SET quantity = EXCLUDED.quantity, critical = EXCLUDED.critical
+         RETURNING (xmax = 0) AS novo`, [tenantId, donoId, iid, it.quantidade, it.critico]);
+      conta(oque, r.rows[0].novo);
+    }
+    const { rows } = await db.query(
+      `SELECT i.code FROM ${table} x JOIN inventory_items i ON i.id = x.inventory_item_id WHERE x.${col} = $1 AND NOT (x.inventory_item_id = ANY($2::uuid[]))`, [donoId, ids]);
+    for (const r of rows) foraDoArquivo.push(`${dono} → ${r.code}`);
+  }
+
   const prepId = new Map<string, string>();
   for (const p of data.preparos)
     prepId.set(p.codigo, await upsert('preparos', 'preparos', { code: p.codigo }, {
@@ -287,11 +371,15 @@ try {
       postop_bed_kind: p.leito_pos_op ?? null, postop_days: p.dias_pos_op, price_particular: p.preco_particular, active: p.ativo,
     }));
 
-  for (const p of data.protocolos)
-    await upsert('protocolos', 'therapy_protocols', { code: p.codigo }, {
+  for (const p of data.procedimentos) await consumo('itens por procedimento', 'procedure_items', 'procedure_id', procId.get(p.codigo)!, `procedimento ${p.codigo}`, p.itens);
+
+  for (const p of data.protocolos) {
+    const pid = await upsert('protocolos', 'therapy_protocols', { code: p.codigo }, {
       name: p.nome, procedure_id: procId.get(p.procedimento), premedication_minutes: p.pre_medicacao_min,
       infusion_minutes: p.infusao_min, observation_minutes: p.observacao_min, requires_bed: p.exige_leito,
     });
+    await consumo('itens por protocolo', 'protocol_items', 'protocol_id', pid, `protocolo ${p.codigo}`, p.itens);
+  }
 
   for (const c of data.convenios) {
     const insId = await upsert('convênios', 'insurers', { name: c.nome }, { kind: c.tipo, ans_code: c.ans ?? null });
@@ -344,6 +432,14 @@ try {
   if (off.rowCount) {
     console.log(`\n  Agendas desativadas (não estão mais no arquivo):`);
     for (const r of off.rows) console.log(`   - ${r.name} (${Object.keys(DIAS)[r.weekday - 1]})`);
+  }
+  if (saldoIgnorado.length) {
+    console.log(`\n  Saldo inicial ignorado (o item já tem movimentação; o saldo agora é do sistema):`);
+    for (const c of saldoIgnorado) console.log(`   - ${c}`);
+  }
+  if (foraDoArquivo.length) {
+    console.log(`\n  Consumo cadastrado que não está no arquivo (mantido; nada é apagado):`);
+    for (const c of foraDoArquivo) console.log(`   - ${c}`);
   }
   if (simular) console.log('\n  Tudo certo. Rode de novo sem --simular para gravar.\n');
   else console.log(`\n  Próximo passo: npm run key:create -- admin "Administrador" ${h.slug}\n`);
