@@ -69,6 +69,7 @@ import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdmini
 import * as lab from '../services/laboratorio.js';
 import * as jornadas from '../services/jornadas.js';
 import * as sso from '../services/sso.js';
+import * as tiss from '../services/tiss.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -830,6 +831,38 @@ api.post('/insurer-payments/:id/reverse', allow('admin'), h(async (req, res) => 
 }));
 
 // Cadastro de convênios (faturamento/admin): convênios e SUS, planos e tabela de cobertura por procedimento
+// ------------------------------------------------------------------ TISS: guia SP/SADT e resposta da operadora (ADR-063)
+api.get('/tiss/config', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => tiss.lerConfig(db))); }));
+api.put('/tiss/config', allow('admin'), h(async (req, res) => {
+  const b = tiss.configSchema.parse(req.body);
+  res.json(await tx(req, (db) => tiss.salvarConfig(db, req.ctx, b)));
+}));
+api.get('/tiss/pendentes', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const q = z.object({ convenio_id: z.string().uuid().optional() }).parse(req.query);
+  res.json(await tx(req, (db) => tiss.pendentes(db, q.convenio_id)));
+}));
+api.post('/tiss/guias', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const b = tiss.gerarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tiss.gerarGuia(db, req.ctx, b)));
+}));
+api.get('/tiss/guias', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const q = tiss.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => tiss.listarGuias(db, q)));
+}));
+api.get('/tiss/guias/:id', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tiss.obterGuia(db, id)));
+}));
+api.get('/tiss/guias/:id/xml', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const f = await tx(req, (db) => tiss.xmlDaGuia(db, id));
+  res.attachment(f.nome).set('Content-Type', 'application/xml; charset=ISO-8859-1').send(f.corpo);   // attachment() troca o tipo: vem antes
+}));
+api.post('/tiss/respostas', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const b = tiss.respostaSchema.parse(req.body);
+  res.json(await tx(req, (db) => tiss.importarResposta(db, req.ctx, b)));
+}));
+
 api.get('/insurers', allow('faturamento'), h(async (req, res) => {
   res.json(await tx(req, (db) => listarConvenios(db)));
 }));

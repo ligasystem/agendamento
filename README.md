@@ -92,7 +92,7 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 ```
 
 ## Próximos passos sugeridos para produção
-- **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
+- **TISS por webservice** com as operadoras que oferecem (hoje a guia e a resposta vão pelo portal, em XML) e o **lote de faturamento** (`ENVIO_LOTE_GUIAS`).
 - **FHIR de escrita** com o prontuário: prescrição oncológica eletrônica e resultados de exames. A leitura da agenda em FHIR R4 já existe.
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 
@@ -333,6 +333,17 @@ npm run user:create -- rec@hospital.com.br "Recepção 1" hospital-exemplo recep
 O assistente do LigaZap agenda direto no LigaSystem pelo conector de API dele (sem mudar o código do LigaZap):
 rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o JSON das operações:
 [docs/INTEGRACAO-LIGAZAP.md](docs/INTEGRACAO-LIGAZAP.md).
+
+## Guias TISS (autorização dos convênios)
+
+- **Geração da guia:** o LigaSystem gera a guia de solicitação **SP/SADT no Padrão TISS 4.03.00** (XML em ISO-8859-1, com o hash do epílogo) para cada atendimento de convênio que espera autorização.
+  - O faturamento baixa o XML em **Financeiro → Guias TISS** e envia pelo portal da operadora.
+  - Antes de gerar, o painel mostra o que falta: registro ANS do convênio, CNES do hospital, carteirinha, TUSS, e conselho e CBO do solicitante.
+- **Resposta da operadora:** importar o XML de resposta grava a senha, o número da guia da operadora e a validade no atendimento. Uma negativa grava os códigos de glosa.
+- **Cadastro:**
+  - CNES e UF: admin, em **Convênios → Dados TISS do hospital**;
+  - código do hospital em cada operadora: no convênio (sem ele vai o CNPJ).
+- Os XSD oficiais da ANS ficam em `docs/tiss/`, e o e2e valida cada guia contra eles. Decisão: ADR-063.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):

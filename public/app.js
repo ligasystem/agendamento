@@ -699,6 +699,73 @@ const loadFin = run(async () => {
     if (!r) return; await api('PATCH', `/financial/${b.dataset.pay}/payment`, r); toast('Pagamento registrado'); loadFin();
   }));
   document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = async () => { await doAction('auth', b.dataset.auth); loadFin(); });
+  if (['recepcao', 'faturamento', 'admin'].includes(state.me.papel)) loadTiss();
+});
+
+// ------------------------------------------------------------------ TISS: guia SP/SADT e resposta da operadora
+const TISS_STATUS = { gerada: 'gerada (enviar à operadora)', em_analise: 'em análise', autorizada: 'autorizada', autorizada_parcial: 'autorizada parcialmente',
+  negada: 'negada', aguardando_justificativa: 'aguardando justificativa', aguardando_documentacao: 'aguardando documentação', cancelada: 'cancelada' };
+async function baixarGuia(url, numero) {
+  const r = await fetch(url, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+  const href = URL.createObjectURL(await r.blob());
+  Object.assign(document.createElement('a'), { href, download: `guia-spsadt-${numero}.xml` }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
+const loadTiss = run(async () => {
+  const [{ atendimentos }, { guias }, cfg] = await Promise.all([api('GET', '/tiss/pendentes'), api('GET', '/tiss/guias'), api('GET', '/tiss/config')]);
+  $('#tissCfg').textContent = `TISS ${cfg.versao} · CNES ${cfg.cnes ?? 'não cadastrado'}${cfg.uf ? ` · ${cfg.uf}` : ''}`;
+  const dataH = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: state.tz, dateStyle: 'short', timeStyle: 'short' });
+  $('#tissPend').innerHTML = atendimentos.length ? table([
+    ['Atendimento', (a) => `${esc(a.protocolo)}<div class="sub">${dataH(a.data)}</div>`],
+    ['Paciente', (a) => esc(a.paciente)], ['Procedimento', (a) => `${esc(a.procedimento)}<div class="sub">${esc(a.profissional ?? 'sem profissional')}</div>`],
+    ['Convênio', (a) => esc(a.convenio)],
+    ['Guia', (a) => (a.guia ? `${esc(a.guia.numero)}<div class="sub">${esc(TISS_STATUS[a.guia.status] ?? a.guia.status)}</div>` : '<span class="muted">—</span>')],
+    ['O que falta', (a) => a.pendencias.length ? a.pendencias.map((p) => `<div class="sub">⚠ ${esc(p.mensagem)}</div>`).join('') : '<span class="muted small">pronto para gerar</span>'],
+    ['', (a) => (a.pendencias.some((p) => !p.campo.startsWith('solicitante')) ? ''
+      : `<button class="sm" data-tiss-ger="${a.agendamento_id}">${a.guia ? 'Gerar de novo' : 'Gerar guia'}</button>`)],
+  ], atendimentos) : '<p class="muted">Nenhum atendimento de convênio esperando autorização.</p>';
+  $('#tissGuias').innerHTML = guias.length ? table([
+    ['Guia', (g) => `<b>${esc(g.numero)}</b><div class="sub">${esc(g.convenio)} · ${dataH(g.gerada_em)}</div>`],
+    ['Paciente', (g) => `${esc(g.paciente)}<div class="sub">${esc(g.protocolo)} · ${esc(g.procedimento)}</div>`],
+    ['Situação', (g) => `${badge(g.status)}${g.senha ? `<div class="sub">senha ${esc(g.senha)}${g.validade_senha ? ` até ${esc(g.validade_senha)}` : ''}</div>` : ''}${
+      g.negativas?.length ? `<div class="sub">glosa ${esc(g.negativas.join(', '))}</div>` : ''}${g.observacao ? `<div class="sub">${esc(g.observacao)}</div>` : ''}`],
+    ['', (g) => `<button class="sm" data-tiss-xml="${g.id}" data-num="${esc(g.numero)}">Baixar XML</button>`],
+  ], guias) : '<p class="muted">Nenhuma guia gerada ainda.</p>';
+  document.querySelectorAll('[data-tiss-xml]').forEach((b) => b.onclick = run(() => baixarGuia(`/api/v1/tiss/guias/${b.dataset.tissXml}/xml`, b.dataset.num)));
+  document.querySelectorAll('[data-tiss-ger]').forEach((b) => b.onclick = run(async () => {
+    const a = atendimentos.find((x) => x.agendamento_id === b.dataset.tissGer);
+    const precisaSol = a.pendencias.some((p) => p.campo.startsWith('solicitante'));
+    const campos = [
+      { name: 'carater', label: 'Caráter', options: [['eletiva', 'Eletiva'], ['urgencia', 'Urgência/emergência']] },
+      { name: 'indicacao_clinica', label: 'Indicação clínica (opcional)', type: 'textarea', rows: 3 },
+      ...(precisaSol ? [
+        { name: 'nome', label: 'Médico solicitante', required: true },
+        { name: 'conselho', label: 'Conselho', options: [['CRM', 'CRM'], ['COREN', 'COREN'], ['CRO', 'CRO'], ['CRN', 'CRN'], ['CRP', 'CRP'], ['CREFITO', 'CREFITO'], ['CRF', 'CRF']] },
+        { name: 'numero', label: 'Número no conselho', required: true },
+        { name: 'uf', label: 'UF do conselho', value: 'SP', required: true },
+        { name: 'cbo', label: 'CBO (ex.: 225121 oncologista; 999999 não informado)', required: true }] : []),
+    ];
+    const r = await ask(`Guia TISS · ${a.paciente}`, `<p class="muted">${esc(a.procedimento)} · ${esc(a.convenio)}${precisaSol ? '<br>O atendimento não tem profissional do hospital com conselho e CBO: informe quem pediu.' : ''}</p>`, campos);
+    if (!r) return;
+    const g = await api('POST', '/tiss/guias', { agendamento_id: a.agendamento_id, carater: r.carater, indicacao_clinica: r.indicacao_clinica || undefined,
+      ...(precisaSol ? { solicitante: { nome: r.nome, conselho: r.conselho, numero: r.numero.replace(/\D/g, ''), uf: r.uf, cbo: r.cbo } } : {}) });
+    await baixarGuia(g.xml_url, g.numero);
+    toast(`Guia ${g.numero} gerada: envie o XML pelo portal da operadora`); loadTiss();
+  }));
+});
+$('#tissRefresh').onclick = loadTiss;
+$('#tissResp').onclick = () => $('#tissFile').click();
+$('#tissFile').onchange = run(async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  // TISS vem em ISO-8859-1; se o arquivo declarar UTF-8, lê como UTF-8
+  const bruto = new Uint8Array(await f.arrayBuffer());
+  const cabeca = new TextDecoder('latin1').decode(bruto.slice(0, 200));
+  const xml = new TextDecoder(/encoding=["']utf-8/i.test(cabeca) ? 'utf-8' : 'latin1').decode(bruto);
+  const r = await api('POST', '/tiss/respostas', { xml });
+  toast(`Guia ${r.guia.numero}: ${TISS_STATUS[r.guia.status] ?? r.guia.status}${r.avisos.length ? ` · ${r.avisos.join(' · ')}` : ''}`, r.avisos.length > 0);
+  loadFin();
 });
 $('#finStatus').onchange = loadFin; $('#finRefresh').onclick = loadFin;
 
@@ -1284,7 +1351,7 @@ let cvAtual = null;   // { convenio, cobertura }
 const loadInsurers = run(async () => {
   const { convenios } = await api('GET', '/insurers');
   $('#cvList').innerHTML = table([
-    ['Convênio', (c) => `<b>${esc(c.nome)}</b><div class="sub">${TIPO_CONV[c.tipo]}${c.ans ? ` · ANS ${esc(c.ans)}` : ''}</div>`],
+    ['Convênio', (c) => `<b>${esc(c.nome)}</b><div class="sub">${TIPO_CONV[c.tipo]}${c.ans ? ` · ANS ${esc(c.ans)}` : ''}${c.codigo_prestador ? ` · prestador ${esc(c.codigo_prestador)}` : ''}</div>`],
     ['Planos', (c) => c.planos.length ? c.planos.map((p) => esc(p.nome)).join(', ') : '<span class="muted">—</span>'],
     ['Cobertos', (c) => c.tipo === 'particular' ? '<span class="muted">preço particular</span>' : `${c.procedimentos_cobertos} procedimento(s)`],
     ['Pacientes', (c) => c.pacientes],
@@ -1298,9 +1365,10 @@ const loadInsurers = run(async () => {
   acao('data-cv-cob', async (id) => { await abrirCobertura(achar(id), null); return false; });
   acao('data-cv-ed', async (id) => {
     const c = achar(id);
-    const f = await ask(`Editar ${c.nome}`, '', [{ name: 'nome', label: 'Nome', value: c.nome, required: true }, { name: 'ans', label: 'Registro ANS (6 dígitos, opcional)', value: c.ans ?? '' }]);
+    const f = await ask(`Editar ${c.nome}`, '', [{ name: 'nome', label: 'Nome', value: c.nome, required: true }, { name: 'ans', label: 'Registro ANS (6 dígitos, opcional)', value: c.ans ?? '' },
+      { name: 'codigo_prestador', label: 'Código do hospital na operadora (TISS; vazio = CNPJ)', value: c.codigo_prestador ?? '' }]);
     if (!f) return false;
-    await api('PATCH', `/insurers/${id}`, { nome: f.nome, ans: f.ans || null }); toast('Convênio atualizado'); return true;
+    await api('PATCH', `/insurers/${id}`, { nome: f.nome, ans: f.ans || null, codigo_prestador: f.codigo_prestador || null }); toast('Convênio atualizado'); return true;
   });
   acao('data-cv-pl', async (id) => {
     const f = await ask(`Novo plano · ${achar(id).nome}`, '<p class="muted">O plano segue a regra geral do convênio até ganhar regra própria.</p>', [{ name: 'nome', label: 'Nome do plano', required: true }]);
@@ -1314,6 +1382,14 @@ const loadInsurers = run(async () => {
     toast(r.avisos?.[0] ?? (ativo ? 'Convênio desativado' : 'Convênio reativado')); return true;
   });
   if (cvAtual) { const c = achar(cvAtual.convenio.id); if (c) cvAtual.convenio = c; }
+});
+
+$('#cvTiss').onclick = run(async () => {
+  const c = await api('GET', '/tiss/config');
+  const r = await ask('Dados TISS do hospital', `<p class="muted">Usados em todas as guias (TISS ${esc(c.versao)}). A UF vale para conselhos sem UF no cadastro, como CRN-3.</p>`, [
+    { name: 'cnes', label: 'CNES (7 dígitos)', value: c.cnes ?? '' }, { name: 'uf', label: 'UF', value: c.uf ?? '' }]);
+  if (!r) return;
+  await api('PUT', '/tiss/config', { cnes: r.cnes || null, uf: r.uf || null }); toast('Dados TISS salvos');
 });
 
 async function abrirCobertura(conv, planoId) {

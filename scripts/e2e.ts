@@ -3754,6 +3754,145 @@ async function main() {
     idp.close();
   }
 
+  section('98h. TISS 4.03.00: guia SP/SADT validada no XSD da ANS, pendências, hash do epílogo e resposta da operadora');
+  {
+    const { execFileSync } = await import('node:child_process');
+    const fs = await import('node:fs');
+    const nc = await import('node:crypto');
+    const { CODIGOS_GLOSA } = await import('../src/lib/tissDominios.js');
+    const XSD = 'docs/tiss/schemas-4.03.00/tissV4_03_00.xsd';
+    const xsdOk = (xml: Buffer | string) => {
+      const f = `/tmp/tiss-e2e-${process.pid}.xml`; fs.writeFileSync(f, xml);
+      try { execFileSync('xmllint', ['--noout', '--schema', XSD, f], { stdio: 'pipe' }); return 'ok'; }
+      catch (e: any) { return String(e.stderr ?? e.message).slice(0, 600); }
+    };
+    // hash calculado à parte: texto de cabecalho + corpo, sem tags, em ISO-8859-1
+    const hashDe = (xml: string) => {
+      const m = xml.match(/<ans:cabecalho>[\s\S]*<\/ans:(prestadorParaOperadora|operadoraParaPrestador)>/)![0];
+      const t = m.replace(/>\s+</g, '><').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+      return nc.createHash('md5').update(Buffer.from(t, 'latin1')).digest('hex');
+    };
+    const q1 = async (sql: string, params: unknown[] = []) => {
+      const c = await pool.connect();
+      try { await c.query('BEGIN'); await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+            const r = await c.query(sql, params); await c.query('COMMIT'); return r.rows; } finally { c.release(); }
+    };
+
+    // RM (exame sem profissional) para a Maria, Unimed Nacional: exige autorização
+    const dRm = weekday(45, [1, 2, 3, 4, 5]);
+    const rmSlots = (await avail('recepcao', { tipo: 'exame', procedimento_codigo: '41101227-RM', telefone: MARIA, data_inicio: dRm, data_fim: weekday(55), limite: 3 })).body?.resultados?.[0]?.slots;
+    const rm = await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: rmSlots?.[0]?.slot_token, paciente: { telefone: MARIA } });
+    check('RM da Maria (Unimed) agendada com autorização pendente', rm.status === 201 && rm.body?.financeiro?.status === 'pendente_autorizacao', rm.body);
+
+    check('farmácia não acessa TISS → 403', (await call('farmacia', 'GET', '/api/v1/tiss/guias')).status === 403);
+    const pd = await call('faturamento', 'GET', '/api/v1/tiss/pendentes');
+    const itRm = pd.body?.atendimentos?.find((a: any) => a.agendamento_id === rm.body?.id);
+    const campos = (itRm?.pendencias ?? []).map((p: any) => p.campo);
+    check('pendentes lista a RM com o que falta: CNES do hospital e médico solicitante', campos.includes('hospital.cnes') && campos.includes('solicitante') && !campos.includes('convenio.ans'), itRm);
+    const sem = await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body?.id });
+    check('gerar com pendência → 422 TISS_PENDENCIAS com a lista', sem.status === 422 && sem.body?.erro?.codigo === 'TISS_PENDENCIAS'
+          && sem.body.erro.detalhes.some((d: any) => d.campo === 'hospital.cnes'), sem.body);
+    check('recepção não configura o CNES → 403', (await call('recepcao', 'PUT', '/api/v1/tiss/config', { cnes: '2077485', uf: 'SP' })).status === 403);
+    check('CNES inválido → 400', (await call('admin', 'PUT', '/api/v1/tiss/config', { cnes: '123', uf: 'SP' })).status === 400);
+    const cfg = await call('admin', 'PUT', '/api/v1/tiss/config', { cnes: '2077485', uf: 'sp' });
+    check('admin cadastra CNES e UF', cfg.status === 200 && cfg.body.cnes === '2077485' && cfg.body.uf === 'SP' && cfg.body.versao === '4.03.00', cfg.body);
+
+    const sol = { nome: 'Dr. Solicitante Externo', conselho: 'CRM', numero: '123456', uf: 'SP', cbo: '225121' };
+    const cboRuim = await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body?.id, solicitante: { ...sol, cbo: '123456' } });
+    check('CBO fora da tabela do TISS → pendência', cboRuim.body?.erro?.detalhes?.some((d: any) => d.campo === 'solicitante.cbo'), cboRuim.body);
+    const g1 = await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body?.id, solicitante: sol, indicacao_clinica: 'Estadiamento de neoplasia de mama' });
+    check('guia gerada: número do prestador sequencial, status gerada', g1.status === 201 && /^\d{8}$/.test(g1.body?.numero) && g1.body.status === 'gerada', g1.body);
+    const x1 = await fetch(BASE + g1.body.xml_url, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+    const bin = Buffer.from(await x1.arrayBuffer()), xml1 = bin.toString('latin1');
+    check('XML em ISO-8859-1, para baixar', /iso-8859-1/i.test(x1.headers.get('content-type') ?? '') && /attachment; filename="guia-spsadt-\d{8}\.xml"/.test(x1.headers.get('content-disposition') ?? ''), [x1.headers.get('content-type'), x1.headers.get('content-disposition')]);
+    check('XML válido no XSD oficial do TISS 4.03.00 (xmllint)', xsdOk(bin) === 'ok', xsdOk(bin));
+    check('hash do epílogo confere (MD5 do conteúdo, ISO-8859-1)', xml1.includes(`<ans:hash>${hashDe(xml1)}</ans:hash>`) && g1.body.hash === hashDe(xml1));
+    check('XML traz ANS da Unimed, carteirinha, CNES, TUSS 41101227 e o solicitante (CRM=06, SP=35)',
+          xml1.includes('<ans:registroANS>343889</ans:registroANS>') && xml1.includes('<ans:numeroCarteira>0 994 000012345678 0</ans:numeroCarteira>')
+          && xml1.includes('<ans:CNES>2077485</ans:CNES>') && xml1.includes('<ans:codigoProcedimento>41101227</ans:codigoProcedimento>')
+          && xml1.includes('<ans:conselhoProfissional>06</ans:conselhoProfissional>') && xml1.includes('<ans:UF>35</ans:UF>')
+          && xml1.includes('<ans:cnpjContratado>11222333000181</ans:cnpjContratado>'));
+    const fin1 = (await q1(`SELECT guide_number FROM financial_records WHERE appointment_id = $1`, [rm.body.id]))[0];
+    check('o número da guia vai para o financeiro do atendimento', fin1?.guide_number === g1.body.numero, fin1);
+    const g1b = await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body?.id, solicitante: { ...sol, nome: 'Dr. Solicitante Corrigido' } });
+    check('gerar de novo (dado corrigido) mantém o número e troca o XML', g1b.status === 201 && g1b.body.numero === g1.body.numero && g1b.body.hash !== g1.body.hash);
+
+    // consulta com profissional do hospital: conselho e CBO vêm do cadastro
+    const uni = (await q1(`SELECT i.id, p.plan_id FROM insurers i JOIN patients p ON p.insurer_id = i.id WHERE i.name = 'Unimed' AND p.name LIKE 'João%'`))[0];
+    const onc = (await q1(`SELECT id FROM procedures WHERE code = '10101012-ONC1'`))[0];
+    const ana = (await q1(`SELECT id FROM professionals WHERE name = 'Dra. Ana Souza'`))[0];
+    await call('faturamento', 'PUT', `/api/v1/insurers/${uni.id}/coverage`, { plano_id: uni.plan_id, regras: [{ procedimento_id: onc.id, coberto: true, exige_autorizacao: true }] });
+    check('código do prestador na operadora no cadastro do convênio', (await call('faturamento', 'PATCH', `/api/v1/insurers/${uni.id}`, { codigo_prestador: 'HOSP-778' })).body?.codigo_prestador === 'HOSP-778');
+    const onSlots = (await avail('recepcao', { tipo: 'consulta', procedimento_codigo: '10101012-ONC1', telefone: JOAO, profissional_id: ana.id, data_inicio: weekday(40), data_fim: weekday(60), limite: 2 })).body?.resultados?.[0]?.slots;
+    const on = await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: onSlots?.[0]?.slot_token, paciente: { telefone: JOAO } });
+    check('consulta do João com a Dra. Ana, autorização pendente', on.status === 201 && on.body?.financeiro?.status === 'pendente_autorizacao', on.body);
+    const g2 = await call('recepcao', 'POST', '/api/v1/tiss/guias', { agendamento_id: on.body?.id, carater: 'urgencia' });
+    const x2 = await (await fetch(BASE + g2.body?.xml_url, { headers: { authorization: `Bearer ${KEYS.recepcao}` } })).arrayBuffer();
+    const xml2 = Buffer.from(x2).toString('latin1');
+    check('guia com o profissional do cadastro (CRM-SP 100001, CBO 225121) e o código do prestador; válida no XSD',
+          g2.status === 201 && Number(g2.body.numero) === Number(g1.body.numero) + 1 && xsdOk(Buffer.from(x2)) === 'ok'
+          && xml2.includes('<ans:numeroConselhoProfissional>100001</ans:numeroConselhoProfissional>') && xml2.includes('<ans:CBOS>225121</ans:CBOS>')
+          && xml2.includes('<ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora>') && xml2.includes('<ans:caraterAtendimento>2</ans:caraterAtendimento>'),
+          [g2.body, xsdOk(Buffer.from(x2))]);
+
+    // resposta da operadora
+    const resposta = (o: { guia: string; status: string; senha?: string; numOp?: string; validade?: string; glosas?: string[]; erro?: string; hash?: string }) => {
+      const corpo = o.erro
+        ? `<ans:mensagemErro><ans:codigoGlosa>${o.erro}</ans:codigoGlosa><ans:descricaoGlosa>Beneficiário não identificado</ans:descricaoGlosa></ans:mensagemErro>`
+        : `<ans:autorizacaoServico>
+        <ans:dadosAutorizacao><ans:numeroGuiaPrestador>${o.guia}</ans:numeroGuiaPrestador>${o.numOp ? `<ans:numeroGuiaOperadora>${o.numOp}</ans:numeroGuiaOperadora>` : ''}
+          <ans:dataAutorizacao>2026-12-09</ans:dataAutorizacao>${o.senha ? `<ans:senha>${o.senha}</ans:senha>` : ''}${o.validade ? `<ans:dataValidadeSenha>${o.validade}</ans:dataValidadeSenha>` : ''}</ans:dadosAutorizacao>
+        <ans:tipoEtapaAutorizacao>1</ans:tipoEtapaAutorizacao>
+        <ans:dadosBeneficiario><ans:numeroCarteira>0 994 000012345678 0</ans:numeroCarteira><ans:atendimentoRN>N</ans:atendimentoRN></ans:dadosBeneficiario>
+        <ans:nomeBeneficiario>Maria Aparecida da Silva</ans:nomeBeneficiario>
+        <ans:statusSolicitacao>${o.status}</ans:statusSolicitacao>${o.glosas ? `<ans:motivosNegativa>${o.glosas.map((g) => `<ans:codigoGlosa>${g}</ans:codigoGlosa>`).join('')}</ans:motivosNegativa>` : ''}
+        <ans:observacao>Análise &amp; parecer da auditoria médica</ans:observacao>
+      </ans:autorizacaoServico>`;
+      let xml = `<?xml version="1.0" encoding="ISO-8859-1"?>
+<ans:mensagemTISS xmlns:ans="http://www.ans.gov.br/padroes/tiss/schemas">
+  <ans:cabecalho>
+    <ans:identificacaoTransacao><ans:tipoTransacao>RESPOSTA_SOLICITACAO</ans:tipoTransacao><ans:sequencialTransacao>9001</ans:sequencialTransacao>
+      <ans:dataRegistroTransacao>2026-12-09</ans:dataRegistroTransacao><ans:horaRegistroTransacao>10:15:00</ans:horaRegistroTransacao></ans:identificacaoTransacao>
+    <ans:origem><ans:registroANS>343889</ans:registroANS></ans:origem>
+    <ans:destino><ans:identificacaoPrestador><ans:CNPJ>11222333000181</ans:CNPJ></ans:identificacaoPrestador></ans:destino>
+    <ans:Padrao>4.03.00</ans:Padrao>
+  </ans:cabecalho>
+  <ans:operadoraParaPrestador><ans:autorizacaoServicos>${corpo}</ans:autorizacaoServicos></ans:operadoraParaPrestador>
+  <ans:epilogo><ans:hash>HASH</ans:hash></ans:epilogo>
+</ans:mensagemTISS>`;
+      return xml.replace('HASH', o.hash ?? hashDe(xml));
+    };
+    const r1 = resposta({ guia: g1.body.numero, status: '1', senha: 'SNH778899', numOp: 'OP-2026-555', validade: '2027-01-08' });
+    check('resposta de teste também é válida no XSD (a fixture é realista)', xsdOk(r1) === 'ok', xsdOk(r1));
+    const im = await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: r1 });
+    check('resposta "autorizado" importada: guia autorizada e atendimento autorizado com a senha',
+          im.status === 200 && im.body.guia.status === 'autorizada' && im.body.guia.senha === 'SNH778899' && im.body.guia.numero_operadora === 'OP-2026-555'
+          && im.body.avisos.length === 0, im.body);
+    const fin2 = (await q1(`SELECT status, authorization_number, guide_number, to_char(authorization_valid_until,'YYYY-MM-DD') AS v FROM financial_records WHERE appointment_id = $1`, [rm.body.id]))[0];
+    check('financeiro: autorizado, senha, número da operadora e validade', fin2?.status === 'autorizado' && fin2.authorization_number === 'SNH778899'
+          && fin2.guide_number === 'OP-2026-555' && fin2.v === '2027-01-08', fin2);
+    const au = await call('admin', 'GET', `/api/v1/audit?entidade_id=${g1.body.id}`);
+    check('auditoria: guia gerada, regerada e resposta importada', ['guia_gerada', 'guia_regerada', 'resposta_importada'].every((a) => au.body?.eventos?.some((e: any) => e.acao === a)), au.body?.eventos?.map((e: any) => e.acao));
+    check('gerar de novo guia já respondida → 422', (await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body.id, solicitante: sol })).status === 422);
+
+    const glosa = [...CODIGOS_GLOSA][0];
+    const neg = await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: resposta({ guia: g2.body.numero, status: '3', glosas: [glosa] }) });
+    check('resposta "negado" com código de glosa: atendimento negado com o motivo', neg.body?.guia?.status === 'negada' && neg.body.guia.negativas[0] === glosa
+          && neg.body.atendimento?.financeiro?.status === 'negado', neg.body);
+    check('não troca uma resposta final por outra → 409', (await call('faturamento', 'POST', '/api/v1/tiss/respostas',
+          { xml: resposta({ guia: g2.body.numero, status: '1', senha: 'X1' }) })).body?.erro?.codigo === 'TISS_JA_RESPONDIDA');
+    const adulterada = await call('faturamento', 'POST', '/api/v1/tiss/respostas',
+          { xml: resposta({ guia: g1.body.numero, status: '1', senha: 'SNH778899', numOp: 'OP-2026-555', validade: '2027-01-08', hash: '0'.repeat(32) }) });
+    check('hash do epílogo que não confere → aviso', adulterada.status === 200 && adulterada.body.avisos.some((a: string) => /hash/.test(a)), adulterada.body);
+    check('guia que não é deste hospital → 404', (await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: resposta({ guia: '99999999', status: '1', senha: 'x' }) })).body?.erro?.codigo === 'TISS_GUIA_DESCONHECIDA');
+    check('mensagem de erro da operadora → 422 com a glosa', (await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: resposta({ guia: '1', status: '1', erro: glosa }) })).body?.erro?.codigo === 'TISS_OPERADORA_RECUSOU');
+    check('arquivo que não é TISS → 422', (await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: '<?xml version="1.0"?><nota><de>x</de><para>y</para><texto>zzzzzzzzzzzzz</texto></nota>' })).status === 422);
+    check('XML malformado → 422', (await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: '<ans:mensagemTISS><ans:cabecalho></ans:x></ans:mensagemTISS>' + ' '.repeat(40) })).body?.erro?.codigo === 'XML_INVALIDO');
+    const lst = await call('recepcao', 'GET', '/api/v1/tiss/guias?status=autorizada');
+    check('lista de guias por situação', lst.body?.guias?.some((g: any) => g.id === g1.body.id) && lst.body.guias.every((g: any) => g.status === 'autorizada'));
+    check('isolamento: outro hospital não vê a guia', (await call('recVida', 'GET', `/api/v1/tiss/guias/${g1.body.id}`)).status === 404);
+  }
+
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));

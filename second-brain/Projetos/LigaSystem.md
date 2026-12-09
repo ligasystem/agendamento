@@ -192,6 +192,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Agenda multidisciplinar: jornadas sequenciais (mesmo dia, espera curta) e consultas conjuntas, tudo ou nada, cancelamento do grupo → [[ADR-060 Agenda multidisciplinar]]
 - [x] FHIR R4 de leitura da agenda (Patient, Practitioner, Location, Schedule, Slot, Appointment) com chave `integracao_fhir` → [[ADR-061 FHIR R4 de leitura]]
 - [x] Login pelo provedor do hospital (OIDC: Google, Microsoft, Keycloak) para usuários nominais, com senha bloqueável → [[ADR-062 Login pelo provedor do hospital]] · [[Ligar o login pelo provedor]]
+- [x] Guias TISS 4.03.00: solicitação SP/SADT em XML (validada no XSD da ANS), pendências antes de gerar e importação da resposta da operadora → [[ADR-063 Guias TISS]]
+- [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`

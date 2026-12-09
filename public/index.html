@@ -227,6 +227,19 @@
           <button id="finRefresh">Atualizar</button>
         </div>
         <div id="finList"></div>
+        <div data-apac-sol>
+          <h3>Guias TISS (autorização das operadoras)</h3>
+          <div class="toolbar">
+            <button id="tissRefresh">Atualizar</button>
+            <button id="tissResp">Importar resposta da operadora (XML)</button>
+            <input type="file" id="tissFile" accept=".xml,application/xml,text/xml" hidden>
+            <span class="muted small" id="tissCfg"></span>
+          </div>
+          <p class="muted small">Gere a guia de solicitação SP/SADT (TISS 4.03.00), envie o XML pelo portal da operadora e importe a resposta: a senha e a validade entram sozinhas no atendimento.</p>
+          <div id="tissPend"></div>
+          <h4>Guias geradas</h4>
+          <div id="tissGuias"></div>
+        </div>
       </section>
       <!-- SUS APAC (oncologia) -->
       <section id="tab-contabilidade" class="tab" hidden>
@@ -373,6 +386,7 @@
         <div class="toolbar">
           <button id="cvNovo" class="primary">Novo convênio</button>
           <button id="cvRefresh">Atualizar</button>
+          <button id="cvTiss" data-admin>Dados TISS do hospital (CNES e UF)</button>
         </div>
         <div id="cvList"></div>
         <div id="cvCob" hidden>
