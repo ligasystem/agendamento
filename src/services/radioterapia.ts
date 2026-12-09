@@ -11,7 +11,7 @@ import { AppError, notFound } from '../lib/errors.js';
 import { fmtLocal } from '../lib/format.js';
 import { audit } from './audit.js';
 import { getProcedure } from './catalog.js';
-import { createAppointmentResumo, getAppointment, patientRefSchema, releaseAppointment, type Memo } from './appointments.js';
+import { createAppointmentResumo, getAppointment, patientRefSchema, releaseAppointment, releaseAppointments, type Memo } from './appointments.js';
 import { resolvePatient } from './patients.js';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
@@ -214,7 +214,7 @@ export async function suspenderCurso(db: Db, ctx: Ctx, id: string, b: z.infer<ty
   if (c.status === 'suspenso') throw new AppError(409, 'PLANO_SUSPENSO', 'O plano já está suspenso');
   const futuras = (await db.query(
     `SELECT id FROM appointments WHERE radiotherapy_course_id = $1 AND status IN ('agendado','confirmado') ORDER BY start_at`, [id])).rows;
-  for (const f of futuras) await releaseAppointment(db, ctx, await getAppointment(db, ctx, f.id, true), 'cancelado', `Plano suspenso: ${b.motivo}`);
+  await releaseAppointments(db, ctx, futuras.map((f) => f.id), 'cancelado', `Plano suspenso: ${b.motivo}`);
   await db.query(`UPDATE radiotherapy_courses SET status = 'suspenso', suspend_reason = $2 WHERE id = $1`, [id, b.motivo]);
   await audit(db, ctx, { entity: 'radiotherapy_course', entityId: id, action: 'suspensao', oldStatus: 'ativo', newStatus: 'suspenso',
                          reason: b.motivo, diff: { fracoes_canceladas: futuras.length } });

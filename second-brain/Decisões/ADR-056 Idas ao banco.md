@@ -52,5 +52,5 @@ Uma revisão mostrou três problemas:
   - Plano de radioterapia com 5 frações: 145 → 62.
   - Reserva de estoque: de 3 consultas por item para 1 no total.
 - As listas passam a custar o mesmo com 10 ou 300 registros. Antes, cresciam linha a linha.
-- Fica pendente a suspensão do plano de radioterapia: cancela fração a fração pelo fluxo completo, com fila de espera, leito e auditoria. É rara.
+- Suspensão do plano de radioterapia: `releaseAppointments` libera todas as frações juntas (status, financeiro, leitos, mapa cirúrgico, estoque e auditoria em lote). A fila de espera só é percorrida fração a fração se houver alguém aguardando aquele tipo. 63 → 13 consultas.
 - Os painéis com 10–20 consultas fixas (Contabilidade, Home Care, Transplantes, Hemodiálise) ainda levam 1–2 s. O próximo passo, se pesar no uso, é juntar as contagens em menos consultas.
