@@ -3433,6 +3433,91 @@ async function main() {
       `SELECT array_agg(DISTINCT action) AS a FROM audit_logs WHERE entity = 'inventory_item' AND entity_id = $1`, [gado.id])).rows[0].a.includes('cota_diaria')));
   }
 
+  section('98e. Agenda multidisciplinar: jornada sequencial, consulta conjunta, tudo ou nada e cancelamento do grupo');
+  {
+    const comTenant = async <T>(f: (c: any) => Promise<T>) => {
+      const c = await pool.connect();
+      try { await c.query('BEGIN'); await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`); return await f(c); }
+      finally { await c.query('ROLLBACK').catch(() => {}); c.release(); }
+    };
+    const diaDe = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    const dispJ = (cod: string, qs: Record<string, string | number>) =>
+      call('recepcao', 'GET', `/api/v1/pathways/${cod}/availability?` + new URLSearchParams(Object.entries(qs).map(([k, v]) => [k, String(v)])));
+    const agendaDoPaciente = (cpf: string) => comTenant(async (c) => (await c.query(
+      `SELECT a.status::text, a.group_id FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE p.cpf = $1`, [cpf])).rows);
+
+    const lista = await call('recepcao', 'GET', '/api/v1/pathways');
+    check('jornadas cadastradas: sequencial (3 etapas) e conjunta (2)', lista.status === 200
+          && lista.body.jornadas.some((j: any) => j.codigo === 'MAMA-1A' && j.modo === 'sequencial' && j.etapas.length === 3)
+          && lista.body.jornadas.some((j: any) => j.codigo === 'CONJ-SUP' && j.modo === 'conjunta'), lista.body);
+    check('bot não usa jornadas → 403', (await call('bot', 'GET', '/api/v1/pathways/MAMA-1A/availability?data_inicio=2030-01-01&data_fim=2030-01-02')).status === 403);
+
+    const [di, df] = [weekday(15), weekday(28)];
+    const d1 = (await dispJ('MAMA-1A', { data_inicio: di, data_fim: df, limite: 20 })).body;
+    const ok3 = d1.opcoes?.length > 0 && d1.opcoes.every((o: any) => o.etapas.length === 3 && o.etapas.every((e: any, i: number) => {
+      if (!i) return true;
+      const espera = (Date.parse(e.inicio) - Date.parse(o.etapas[i - 1].fim)) / 60_000;
+      return espera >= 0 && espera <= 30 && diaDe(e.inicio) === diaDe(o.etapas[0].inicio);
+    }));
+    check('sequencial: mastologia → nutrição → psico no mesmo dia, sem sobreposição e espera ≤ 30 min', ok3, d1.opcoes?.slice(0, 2));
+    const opA = d1.opcoes[0], opB = d1.opcoes.find((o: any) => diaDe(o.inicio) !== diaDe(opA.inicio));
+
+    check('etapas fora de ordem → 422', (await call('recepcao', 'POST', '/api/v1/pathways/MAMA-1A/appointments',
+      { slot_tokens: [opA.etapas[1].slot_token, opA.etapas[0].slot_token, opA.etapas[2].slot_token], paciente: newPatient(4811), aceita_particular: true })).body?.erro?.codigo === 'JORNADA_FORA_DE_ORDEM');
+    check('etapas de dias diferentes → 422', !opB || (await call('recepcao', 'POST', '/api/v1/pathways/MAMA-1A/appointments',
+      { slot_tokens: [opA.etapas[0].slot_token, opB.etapas[1].slot_token, opB.etapas[2].slot_token], paciente: newPatient(4811), aceita_particular: true })).body?.erro?.codigo === 'JORNADA_HORARIOS_INCOMPATIVEIS');
+
+    const pA = newPatient(4811);
+    const ag = await call('recepcao', 'POST', '/api/v1/pathways/MAMA-1A/appointments', { slot_tokens: opA.etapas.map((e: any) => e.slot_token), paciente: pA, aceita_particular: true });
+    check('jornada agendada: 3 agendamentos do mesmo grupo, um protocolo cada', ag.status === 201 && ag.body.agendamentos.length === 3
+          && ag.body.agendamentos.every((a: any) => a.grupo_id === ag.body.id && a.status === 'agendado')
+          && new Set(ag.body.agendamentos.map((a: any) => a.protocolo)).size === 3, ag.body);
+    const d1b = (await dispJ('MAMA-1A', { data_inicio: di, data_fim: df, limite: 20 })).body;
+    check('horário da mastologia usado sai das opções', !d1b.opcoes.some((o: any) => o.etapas[0].inicio === opA.etapas[0].inicio && o.etapas[0].profissional?.id === opA.etapas[0].profissional?.id));
+    check('grupo consultável', (await call('farmacia', 'GET', `/api/v1/appointment-groups/${ag.body.id}`)).body?.jornada?.codigo === 'MAMA-1A');
+
+    // Tudo ou nada: a 3ª etapa é ocupada antes; as duas primeiras não podem ficar.
+    const opC = d1b.opcoes.find((o: any) => o.etapas[0].inicio !== opA.etapas[0].inicio && o.etapas[2].inicio !== opA.etapas[2].inicio)!;
+    const ocupa = await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: opC.etapas[2].slot_token, paciente: newPatient(4812), aceita_particular: true });
+    const pB = newPatient(4813);
+    const falha = await call('recepcao', 'POST', '/api/v1/pathways/MAMA-1A/appointments', { slot_tokens: opC.etapas.map((e: any) => e.slot_token), paciente: pB, aceita_particular: true });
+    check('3ª etapa ocupada → 409 apontando a etapa, e nenhuma etapa fica agendada',
+          ocupa.status === 201 && falha.status === 409 && falha.body?.erro?.codigo === 'SLOT_INDISPONIVEL' && /Etapa 3/.test(falha.body.erro.mensagem)
+          && (await agendaDoPaciente(pB.cpf)).length === 0, [ocupa.body?.erro, falha.body]);
+
+    // Consulta conjunta: nutrição e psico no mesmo horário, profissionais diferentes, mesmo paciente.
+    const dc = (await dispJ('CONJ-SUP', { data_inicio: di, data_fim: df, limite: 10 })).body;
+    check('conjunta: as etapas começam juntas, cada uma com um profissional',
+          dc.opcoes?.length > 0 && dc.opcoes.every((o: any) => o.etapas.every((e: any) => e.inicio === o.inicio) && o.etapas[0].profissional.id !== o.etapas[1].profissional.id), dc.opcoes?.[0]);
+    const pC = newPatient(4814);
+    const cj = await call('recepcao', 'POST', '/api/v1/pathways/CONJ-SUP/appointments', { slot_tokens: dc.opcoes[0].etapas.map((e: any) => e.slot_token), paciente: pC, aceita_particular: true });
+    check('conjunta agendada: o paciente pode estar nas duas etapas ao mesmo tempo', cj.status === 201 && cj.body.agendamentos.length === 2
+          && cj.body.agendamentos[0].inicio === cj.body.agendamentos[1].inicio, cj.body);
+
+    // Mas o conflito com outro agendamento do paciente continua valendo.
+    const masto = (await avail('recepcao', { tipo: 'consulta', procedimento_codigo: '10101012-MAS1', data_inicio: di, data_fim: df, limite: 100 })).body.resultados[0].slots;
+    const opD = dc.opcoes.find((o: any) => o.inicio !== dc.opcoes[0].inicio && masto.some((s: any) => s.inicio === o.inicio));
+    const pD = newPatient(4815);
+    const m1 = opD && await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: masto.find((s: any) => s.inicio === opD.inicio).slot_token, paciente: pD, aceita_particular: true });
+    const cjD = opD && await call('recepcao', 'POST', '/api/v1/pathways/CONJ-SUP/appointments', { slot_tokens: opD.etapas.map((e: any) => e.slot_token), paciente: pD, aceita_particular: true });
+    check('paciente com outra consulta no horário → 409 PACIENTE_COM_CONFLITO', !!opD && m1.status === 201 && cjD.body?.erro?.codigo === 'PACIENTE_COM_CONFLITO', [opD?.inicio, m1?.body?.erro, cjD?.body]);
+
+    // Cancelar o grupo cancela todas as etapas ativas.
+    const canc = await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/cancel`, { motivo: 'paciente remarcou' });
+    check('cancelar o grupo cancela as 3 etapas', canc.status === 200 && canc.body.etapas_canceladas === 3
+          && canc.body.agendamentos.every((a: any) => a.status === 'cancelado'), canc.body);
+    check('cancelar de novo → 409', (await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/cancel`, { motivo: 'de novo' })).body?.erro?.codigo === 'GRUPO_SEM_ETAPA_ATIVA');
+
+    // Cadastro pelo admin.
+    check('recepção não cria jornada → 403', (await call('recepcao', 'POST', '/api/v1/pathways', { codigo: 'X-1', nome: 'Teste', modo: 'sequencial', etapas: ['10101012-ONC1', '50000187-NUT'] })).status === 403);
+    check('conjunta com exame → 422', (await call('admin', 'POST', '/api/v1/pathways', { codigo: 'X-2', nome: 'Inválida', modo: 'conjunta', etapas: ['10101012-ONC1', '41001095-TC'] })).body?.erro?.codigo === 'ETAPA_INVALIDA');
+    const nova = await call('admin', 'POST', '/api/v1/pathways', { codigo: 'ONC-1A', nome: 'Primeira consulta oncológica com nutrição', modo: 'sequencial', intervalo_max_min: 60, etapas: ['10101012-ONC1', '50000187-NUT'] });
+    check('admin cria jornada sequencial', nova.status === 201 && nova.body.etapas.length === 2 && nova.body.intervalo_max_min === 60, nova.body);
+    check('código repetido → 409', (await call('admin', 'POST', '/api/v1/pathways', { codigo: 'ONC-1A', nome: 'De novo', modo: 'sequencial', etapas: ['10101012-ONC1', '50000187-NUT'] })).status === 409);
+    await call('admin', 'PATCH', `/api/v1/pathways/${nova.body.id}`, { ativo: false });
+    check('jornada desativada some da disponibilidade → 404', (await dispJ('ONC-1A', { data_inicio: di, data_fim: df })).status === 404);
+  }
+
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));

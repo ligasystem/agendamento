@@ -193,6 +193,12 @@
               <label>Justificativa <input id="encMotivo" placeholder="Ex.: neutropenia febril, reavaliação urgente"></label>
               <button type="button" id="encBtn">Registrar encaixe</button>
             </details>
+            <details id="jrnBox">
+              <summary><b>Jornada multidisciplinar</b> (várias etapas: em sequência no mesmo dia ou consulta conjunta)</summary>
+              <label>Jornada <select id="jrnSel"></select></label>
+              <p class="sub" id="jrnInfo"></p>
+              <button type="button" id="jrnBtn">Buscar jornada</button>
+            </details>
           </form>
           <div id="searchResult" class="card"><p class="muted">Selecione os filtros e busque os horários. A busca já verifica cobertura, estoque crítico e preparo.</p></div>
         </div>

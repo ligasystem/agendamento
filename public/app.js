@@ -376,6 +376,57 @@ $('#encBtn').onclick = run(async () => {
   toast(`Encaixe registrado: ${out.protocolo}`); showAppointment(out);
 });
 
+// ------------------------------------------------------------------ jornada multidisciplinar (ADR-060)
+let jornadas = [];
+$('#jrnBox').ontoggle = run(async () => {
+  if (!$('#jrnBox').open || jornadas.length) return;
+  jornadas = (await api('GET', '/pathways')).jornadas.filter((j) => j.ativo);
+  $('#jrnSel').innerHTML = jornadas.map((j) => `<option value="${esc(j.codigo)}">${esc(j.nome)}</option>`).join('') || '<option value="">Nenhuma jornada cadastrada</option>';
+  $('#jrnSel').onchange();
+});
+$('#jrnSel').onchange = () => {
+  const j = jornadas.find((x) => x.codigo === $('#jrnSel').value);
+  $('#jrnInfo').textContent = !j ? '' : `${j.modo === 'conjunta' ? 'Todas juntas' : `Em sequência, espera de até ${j.intervalo_max_min} min`}: ${
+    j.etapas.map((e) => `${e.procedimento.nome} (${e.duracao_minutos} min)`).join(j.modo === 'conjunta' ? ' + ' : ' → ')}`;
+};
+
+$('#jrnBtn').onclick = run(async () => {
+  const cod = $('#jrnSel').value;
+  if (!cod) throw new Error('Escolha a jornada');
+  if (!state.patient) throw new Error('Selecione o paciente');
+  const qs = new URLSearchParams({ data_inicio: $('#nvIni').value, data_fim: $('#nvFim').value, paciente_id: state.patient.id, limite: '15' });
+  const r = await api('GET', `/pathways/${encodeURIComponent(cod)}/availability?${qs}`);
+  const opcoes = r.opcoes;
+  $('#searchResult').innerHTML = `<h2>${esc(r.jornada.nome)}</h2>` + (opcoes.length ? opcoes.map((o, i) => `<div class="card slot-group">
+      <b>${esc(o.inicio_local)}</b> <span class="sub">até ${hhmm(o.fim)}</span>
+      <ol>${o.etapas.map((e) => `<li>${hhmm(e.inicio)}–${hhmm(e.fim)} · ${esc(e.procedimento)} · ${esc(e.profissional?.nome ?? '—')} · ${esc(e.local.sala)}</li>`).join('')}</ol>
+      <button class="primary sm" data-jopt="${i}">Agendar esta jornada</button></div>`).join('')
+    : `<p class="muted">${esc(r.sugestao)}</p>`);
+  $('#searchResult').querySelectorAll('[data-jopt]').forEach((b) => b.onclick = run(async () => {
+    const o = opcoes[Number(b.dataset.jopt)];
+    const g = await api('POST', `/pathways/${encodeURIComponent(cod)}/appointments`, {
+      slot_tokens: o.etapas.map((e) => e.slot_token), paciente: patientRef(), aceita_particular: $('#nvParticular').checked,
+      convenio_id: $('#nvConv').value || undefined, plano_id: $('#nvPlano').value || undefined,
+    }, { 'idempotency-key': crypto.randomUUID() });
+    toast(`Jornada agendada: ${g.agendamentos.map((a) => a.protocolo).join(', ')}`);
+    showGrupo(g);
+  }));
+});
+
+function showGrupo(g) {
+  const ativas = g.agendamentos.filter((a) => ['agendado', 'confirmado'].includes(a.status)).length;
+  $('#searchResult').innerHTML = `<h2>${esc(g.jornada.nome)}</h2>${table([
+    ['Protocolo', (a) => esc(a.protocolo)], ['Horário', (a) => esc(a.inicio_local)], ['Procedimento', (a) => esc(a.procedimento.nome)],
+    ['Profissional', (a) => esc(a.profissional?.nome ?? '—')], ['Situação', (a) => badge(a.status)],
+  ], g.agendamentos)}${ativas ? '<button id="jrnCancel">Cancelar a jornada inteira</button>' : ''}`;
+  if (ativas) $('#jrnCancel').onclick = run(async () => {
+    const r = await ask('Cancelar jornada', `<p class="muted">Cancela as ${ativas} etapa(s) ainda agendadas.</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!r?.motivo) return;
+    showGrupo(await api('POST', `/appointment-groups/${g.id}/cancel`, { motivo: r.motivo }));
+    toast('Jornada cancelada');
+  });
+}
+
 // ------------------------------------------------------------------ pacientes
 const isFront = () => ['recepcao', 'admin'].includes(state.me?.papel);
 const isFat = () => ['faturamento', 'admin'].includes(state.me?.papel);
