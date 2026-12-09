@@ -107,11 +107,13 @@ export async function sugestaoCompra(db: Db) {
 }
 
 // ------------------------------------------------------------------ pedidos
-async function itensDoPedido(db: Db, orderId: string) {
+async function itensDosPedidos(db: Db, orderIds: string[]) {
+  if (!orderIds.length) return [];
   return (await db.query(
-    `SELECT pi.inventory_item_id AS item_id, i.code AS codigo, i.name AS nome, i.unit AS unidade, pi.quantity, pi.unit_price, pi.received_quantity
-       FROM purchase_order_items pi JOIN inventory_items i ON i.id = pi.inventory_item_id WHERE pi.order_id = $1 ORDER BY i.name`, [orderId])).rows;
+    `SELECT pi.order_id, pi.inventory_item_id AS item_id, i.code AS codigo, i.name AS nome, i.unit AS unidade, pi.quantity, pi.unit_price, pi.received_quantity
+       FROM purchase_order_items pi JOIN inventory_items i ON i.id = pi.inventory_item_id WHERE pi.order_id = ANY($1::uuid[]) ORDER BY i.name`, [orderIds])).rows;
 }
+const itensDoPedido = async (db: Db, orderId: string) => (await itensDosPedidos(db, [orderId])).map(({ order_id: _o, ...i }: any) => i);
 
 function visao(o: any, itens: any[], ctx: Ctx) {
   const its = itens.map((i) => ({ item_id: i.item_id, codigo: i.codigo, nome: i.nome, unidade: i.unidade, quantidade: Number(i.quantity),
@@ -150,8 +152,8 @@ export async function listarPedidos(db: Db, ctx: Ctx, q: z.infer<typeof listaPed
   const { rows } = await db.query(`${SELECT} WHERE ${filtro}
      ORDER BY CASE o.status WHEN 'solicitado' THEN 0 WHEN 'aprovado' THEN 1 WHEN 'recebido_parcial' THEN 2 WHEN 'enviado' THEN 3 ELSE 4 END,
               o.urgent DESC, o.created_at DESC LIMIT 200`);
-  const pedidos = [];
-  for (const o of rows) pedidos.push(visao(o, await itensDoPedido(db, o.id), ctx));
+  const itens = await itensDosPedidos(db, rows.map((o: any) => o.id));
+  const pedidos = rows.map((o: any) => visao(o, itens.filter((i: any) => i.order_id === o.id).map(({ order_id: _o, ...i }: any) => i), ctx));
   return { pedidos };
 }
 

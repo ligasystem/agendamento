@@ -70,14 +70,18 @@ export async function reserve(db: Db, ctx: Ctx, appointmentId: string, reqs: Req
   const check = evaluate(reqs, ctx.settings.inventory_policy, atDate);
   if (check.bloqueios.length)
     throw new AppError(409, 'ESTOQUE_INSUFICIENTE', 'Item crítico sem saldo para este procedimento', check);
+  // Reserva, saldo reservado e movimento de todos os itens numa ida ao banco (as linhas dos itens já estão travadas).
+  if (reqs.length)
+    await db.query(
+      `WITH x AS (SELECT * FROM unnest($3::uuid[], $4::numeric[], $5::boolean[]) WITH ORDINALITY AS x(item, qtd, critico, ordem))
+       , r AS (INSERT INTO inventory_reservations (tenant_id, appointment_id, inventory_item_id, quantity, critical)
+               SELECT $1, $2, item, qtd, critico FROM x ORDER BY ordem)
+       , u AS (UPDATE inventory_items i SET quantity_reserved = i.quantity_reserved + s.qtd
+                 FROM (SELECT item, sum(qtd) AS qtd FROM x GROUP BY item) s WHERE i.id = s.item)
+       INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, appointment_id, actor)
+       SELECT $1, item, 'reserva', qtd, $2, $6 FROM x ORDER BY ordem`,
+      [ctx.tenantId, appointmentId, reqs.map((r) => r.id), reqs.map((r) => r.quantity), reqs.map((r) => r.critical), ctx.actorName]);
   for (const r of reqs) {
-    await db.query(
-      `INSERT INTO inventory_reservations (tenant_id, appointment_id, inventory_item_id, quantity, critical)
-       VALUES ($1,$2,$3,$4,$5)`, [ctx.tenantId, appointmentId, r.id, r.quantity, r.critical]);
-    await db.query(`UPDATE inventory_items SET quantity_reserved = quantity_reserved + $2 WHERE id = $1`, [r.id, r.quantity]);
-    await db.query(
-      `INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, appointment_id, actor)
-       VALUES ($1,$2,'reserva',$3,$4,$5)`, [ctx.tenantId, r.id, r.quantity, appointmentId, ctx.actorName]);
     if (r.available - r.quantity < r.min_stock)
       await enqueue(db, ctx.tenantId, 'inventory.low_stock', {
         item: { codigo: r.code, nome: r.name, categoria: r.category },
@@ -99,18 +103,17 @@ export async function settle(db: Db, ctx: Ctx, appointmentId: string, mode: 'bai
   if (!rows.length) return 0;
   await db.query(`SELECT id FROM inventory_items WHERE id = ANY($1) ORDER BY id FOR UPDATE`,
                  [rows.map((r) => r.inventory_item_id)]);
-  for (const r of rows) {
-    if (mode === 'baixa')
-      await db.query(`UPDATE inventory_items SET quantity_on_hand = GREATEST(0, quantity_on_hand - $2),
-                        quantity_reserved = GREATEST(0, quantity_reserved - $2) WHERE id = $1`, [r.inventory_item_id, r.quantity]);
-    else
-      await db.query(`UPDATE inventory_items SET quantity_reserved = GREATEST(0, quantity_reserved - $2) WHERE id = $1`,
-                     [r.inventory_item_id, r.quantity]);
-    await db.query(`UPDATE inventory_reservations SET status = $2 WHERE id = $1`,
-                   [r.id, mode === 'baixa' ? 'consumida' : 'estornada']);
-    await db.query(
-      `INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, appointment_id, actor)
-       VALUES ($1,$2,$3,$4,$5,$6)`, [ctx.tenantId, r.inventory_item_id, mode, r.quantity, appointmentId, ctx.actorName]);
-  }
+  // Saldos, situação das reservas e movimentos numa ida ao banco. GREATEST(0, x − a − b) = aplicar a e b em sequência.
+  await db.query(
+    `WITH r AS (SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::numeric[]) WITH ORDINALITY AS r(id, item, qtd, ordem))
+     , u AS (UPDATE inventory_items i
+                SET quantity_on_hand = CASE WHEN $4 = 'baixa' THEN GREATEST(0, i.quantity_on_hand - s.qtd) ELSE i.quantity_on_hand END,
+                    quantity_reserved = GREATEST(0, i.quantity_reserved - s.qtd)
+               FROM (SELECT item, sum(qtd) AS qtd FROM r GROUP BY item) s WHERE i.id = s.item)
+     , v AS (UPDATE inventory_reservations x SET status = $5 FROM r WHERE x.id = r.id)
+     INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, appointment_id, actor)
+     SELECT $6, item, $4::movement_type, qtd, $7, $8 FROM r ORDER BY ordem`,
+    [rows.map((r) => r.id), rows.map((r) => r.inventory_item_id), rows.map((r) => r.quantity), mode, mode === 'baixa' ? 'consumida' : 'estornada',
+     ctx.tenantId, appointmentId, ctx.actorName]);
   return rows.length;
 }

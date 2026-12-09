@@ -318,21 +318,42 @@ function aderencia(plano: any[], realizadas: Record<string, number>, dias: numbe
 }
 
 export async function obter(db: Db, ctx: Ctx, id: string) {
+  const [x] = await admissoesView(db, ctx, [id]);
+  if (!x) throw notFound('Admissão de home care');
+  return x;
+}
+
+/** Admissões completas em 5 consultas, para qualquer número de admissões (cada ida ao banco custa ~90 ms em produção). */
+async function admissoesView(db: Db, ctx: Ctx, ids: string[]) {
+  if (!ids.length) return [];
   const hoje = hojeDe(ctx);
-  const { rows: [a] } = await db.query(
-    `SELECT a.*, pt.name AS patient_name, pt.medical_record FROM homecare_admissions a JOIN patients pt ON pt.id = a.patient_id WHERE a.id = $1`, [id]);
-  if (!a) throw notFound('Admissão de home care');
-  const { rows: plano } = await db.query(`SELECT category, visits_per_week FROM homecare_plan WHERE admission_id = $1 ORDER BY category`, [id]);
-  const ini = ymd(a.start_date)!;
-  const fim = a.status === 'alta' ? new Date(a.discharged_at).toLocaleDateString('sv-SE', { timeZone: ctx.timezone }) : hoje;
-  const desde = [ini, somaDias(fim, -27)].sort()[1];
+  const { rows: as } = await db.query(
+    `SELECT a.*, pt.name AS patient_name, pt.medical_record FROM homecare_admissions a JOIN patients pt ON pt.id = a.patient_id WHERE a.id = ANY($1::uuid[])`, [ids]);
+  const janela = new Map(as.map((a: any) => {
+    const ini = ymd(a.start_date)!;
+    const fim = a.status === 'alta' ? new Date(a.discharged_at).toLocaleDateString('sv-SE', { timeZone: ctx.timezone }) : hoje;
+    return [a.id, { ini, fim, desde: [ini, somaDias(fim, -27)].sort()[1] }];
+  }));
+  const ws = [...janela.entries()];
+  const [{ rows: planos }, { rows: rss }, { rows: vss }, { rows: inss }] = [
+    await db.query(`SELECT admission_id, category, visits_per_week FROM homecare_plan WHERE admission_id = ANY($1::uuid[]) ORDER BY category`, [ids]),
+    await db.query(
+      `SELECT v.admission_id, v.category, count(*)::int AS n FROM homecare_visits v
+         JOIN unnest($1::uuid[], $2::date[], $3::date[]) AS j(id, desde, fim) ON j.id = v.admission_id
+        WHERE v.status = 'realizada' AND v.scheduled_on BETWEEN j.desde AND j.fim GROUP BY v.admission_id, v.category`,
+      [ws.map(([i]) => i), ws.map(([, w]) => w.desde), ws.map(([, w]) => w.fim)]),
+    await db.query(`SELECT * FROM homecare_visits WHERE admission_id = ANY($1::uuid[]) AND scheduled_on >= $2::date - 60 ORDER BY scheduled_on DESC, category`, [ids, hoje]),
+    await db.query(
+      `SELECT s.*, i.code, i.name, i.unit FROM homecare_supplies s JOIN inventory_items i ON i.id = s.inventory_item_id WHERE s.admission_id = ANY($1::uuid[]) ORDER BY s.created_at DESC`, [ids]),
+  ];
+  const porId = new Map(as.map((a: any) => [a.id, a]));
+  const de = (rows: any[], id: string) => rows.filter((r) => r.admission_id === id);
+  return ids.filter((i) => porId.has(i)).map((i) => admissaoView(porId.get(i), hoje, janela.get(i)!, de(planos, i), de(rss, i), de(vss, i), de(inss, i)));
+}
+
+function admissaoView(a: any, hoje: string, w: { ini: string; fim: string; desde: string }, plano: any[], rs: any[], vs: any[], ins: any[]) {
+  const { ini, fim, desde } = w;
   const dias = Math.max(0, diasEntre(desde, fim) + 1);
-  const { rows: rs } = await db.query(
-    `SELECT category, count(*)::int AS n FROM homecare_visits WHERE admission_id = $1 AND status = 'realizada' AND scheduled_on BETWEEN $2 AND $3 GROUP BY category`, [id, desde, fim]);
-  const { rows: vs } = await db.query(
-    `SELECT * FROM homecare_visits WHERE admission_id = $1 AND scheduled_on >= $2::date - 60 ORDER BY scheduled_on DESC, category`, [id, hoje]);
-  const { rows: ins } = await db.query(
-    `SELECT s.*, i.code, i.name, i.unit FROM homecare_supplies s JOIN inventory_items i ON i.id = s.inventory_item_id WHERE s.admission_id = $1 ORDER BY s.created_at DESC`, [id]);
   const saldos = new Map<string, any>();
   for (const s of ins) {
     const x = saldos.get(s.code) ?? { codigo: s.code, nome: s.name, unidade: s.unit, enviado: 0, devolvido: 0, saldo: 0 };
@@ -361,8 +382,7 @@ export async function listar(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
     `SELECT id FROM homecare_admissions WHERE ($1 = 'todos' OR ($1 = 'abertas' AND status <> 'alta') OR status = $1)
       ORDER BY status = 'alta', CASE complexity WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, code DESC LIMIT 200`, [q.situacao]);
   const admissoes = [];
-  for (const r of rows) {
-    const { visitas, insumos, ...x } = await obter(db, ctx, r.id);
+  for (const { visitas, insumos: _i, ...x } of await admissoesView(db, ctx, rows.map((r: any) => r.id))) {
     const cats = x.aderencia.categorias.filter((c) => c.esperadas > 0);
     const esperadas = cats.reduce((s, c) => s + c.esperadas, 0), feitas = cats.reduce((s, c) => s + Math.min(c.realizadas, c.esperadas), 0);
     admissoes.push({ ...x, aderencia_pct: x.aderencia.dias >= 7 && esperadas > 0 ? Math.round((feitas / esperadas) * 1000) / 10 : null,

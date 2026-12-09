@@ -334,10 +334,17 @@ const exameView = (l: any) => {
   return { ...x, fora_da_meta: metasExame(x) };
 };
 
-async function sessaoView(db: Db, id: string) {
-  const { rows: [s] } = await db.query(
+/** Sessões com máquina e programa numa consulta só, para qualquer número de sessões. */
+async function sessoesOnde(db: Db, where: string, params: unknown[]) {
+  const { rows } = await db.query(
     `SELECT s.*, m.code AS machine_code, p.dry_weight, p.code AS program_code, pt.name AS patient_name FROM dialysis_sessions s
-       JOIN dialysis_patients p ON p.id = s.program_id JOIN patients pt ON pt.id = p.patient_id LEFT JOIN dialysis_machines m ON m.id = s.machine_id WHERE s.id = $1`, [id]);
+       JOIN dialysis_patients p ON p.id = s.program_id JOIN patients pt ON pt.id = p.patient_id LEFT JOIN dialysis_machines m ON m.id = s.machine_id
+      WHERE ${where} ORDER BY s.session_date DESC`, params);
+  return rows.map(sessaoDto);
+}
+async function sessaoView(db: Db, id: string) { return (await sessoesOnde(db, 's.id = $1', [id]))[0]; }
+
+function sessaoDto(s: any) {
   return {
     id: s.id, data: ymd(s.session_date), turno: s.shift, situacao: s.status, programa: { id: s.program_id, codigo: s.program_code, paciente: s.patient_name },
     maquina: s.machine_id ? { id: s.machine_id, codigo: s.machine_code } : null,
@@ -351,14 +358,27 @@ async function sessaoView(db: Db, id: string) {
 
 // ------------------------------------------------------------------ consulta
 export async function obter(db: Db, ctx: Ctx, id: string) {
+  const [x] = await programas(db, ctx, [id]);
+  if (!x) throw notFound('Paciente do programa de hemodiálise');
+  return x;
+}
+
+/** Programas com sessões dos últimos 30 dias e os 6 últimos exames, em 3 consultas para qualquer número de programas. */
+async function programas(db: Db, ctx: Ctx, ids: string[]) {
+  if (!ids.length) return [];
   const hoje = hojeDe(ctx);
-  const { rows: [p] } = await db.query(
-    `SELECT p.*, pt.name AS patient_name, pt.medical_record FROM dialysis_patients p JOIN patients pt ON pt.id = p.patient_id WHERE p.id = $1`, [id]);
-  if (!p) throw notFound('Paciente do programa de hemodiálise');
-  const { rows: ss } = await db.query(`SELECT id FROM dialysis_sessions WHERE program_id = $1 AND session_date > $2::date - 30 ORDER BY session_date DESC`, [id, hoje]);
-  const sessoes = [];
-  for (const s of ss) sessoes.push(await sessaoView(db, s.id));
-  const { rows: ls } = await db.query(`SELECT * FROM dialysis_labs WHERE program_id = $1 ORDER BY month DESC LIMIT 6`, [id]);
+  const { rows: ps } = await db.query(
+    `SELECT p.*, pt.name AS patient_name, pt.medical_record FROM dialysis_patients p JOIN patients pt ON pt.id = p.patient_id WHERE p.id = ANY($1::uuid[])`, [ids]);
+  const todas = await sessoesOnde(db, `s.program_id = ANY($1::uuid[]) AND s.session_date > $2::date - 30`, [ids, hoje]);
+  const { rows: labs } = await db.query(
+    `SELECT * FROM (SELECT l.*, row_number() OVER (PARTITION BY program_id ORDER BY month DESC) AS n FROM dialysis_labs l WHERE program_id = ANY($1::uuid[])) x
+      WHERE n <= 6 ORDER BY month DESC`, [ids]);
+  const porId = new Map(ps.map((p: any) => [p.id, p]));
+  return ids.filter((i) => porId.has(i)).map((i) => programaView(porId.get(i), hoje,
+    todas.filter((s) => s.programa.id === i), labs.filter((l: any) => l.program_id === i)));
+}
+
+function programaView(p: any, hoje: string, sessoes: ReturnType<typeof sessaoDto>[], ls: any[]) {
   const feitas = sessoes.filter((s) => ['concluida', 'interrompida'].includes(s.situacao));
   const ganhos: number[] = [];
   const ord = [...feitas].sort((a, b) => a.data!.localeCompare(b.data!));
@@ -392,9 +412,7 @@ export async function listar(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
   const { rows } = await db.query(
     `SELECT id FROM dialysis_patients WHERE ($1 = 'todos' OR ($1 = 'ativo' AND status = 'ativo') OR ($1 = 'encerrados' AND status <> 'ativo'))
       ORDER BY status <> 'ativo', schedule, shift, code LIMIT 300`, [q.situacao]);
-  const programas = [];
-  for (const r of rows) { const { sessoes, ...x } = await obter(db, ctx, r.id); programas.push({ ...x, exames: x.exames.slice(0, 1) }); }
-  return { programas };
+  return { programas: (await programas(db, ctx, rows.map((r: any) => r.id))).map(({ sessoes: _s, ...x }) => ({ ...x, exames: x.exames.slice(0, 1) })) };
 }
 
 export async function dia(db: Db, ctx: Ctx, q: z.infer<typeof diaSchema>) {
@@ -404,10 +422,10 @@ export async function dia(db: Db, ctx: Ctx, q: z.infer<typeof diaSchema>) {
     `SELECT p.id, p.code, p.shift, p.schedule, p.hbsag, p.dry_weight, pt.name, s.id AS sessao_id FROM dialysis_patients p JOIN patients pt ON pt.id = p.patient_id
        LEFT JOIN dialysis_sessions s ON s.program_id = p.id AND s.session_date = $1
       WHERE (p.status = 'ativo' AND p.schedule = $2 AND p.start_date <= $1) OR s.id IS NOT NULL ORDER BY p.shift, pt.name`, [d, escala]);
-  const pacientes: any[] = [];
-  for (const r of rows)
-    pacientes.push({ programa: { id: r.id, codigo: r.code, paciente: r.name, hbsag: r.hbsag, peso_seco: Number(r.dry_weight) }, turno: r.shift, extra: r.schedule !== escala,
-                     sessao: r.sessao_id ? await sessaoView(db, r.sessao_id) : null });
+  const ids = rows.filter((r: any) => r.sessao_id).map((r: any) => r.sessao_id);
+  const sess = new Map((ids.length ? await sessoesOnde(db, 's.id = ANY($1::uuid[])', [ids]) : []).map((x) => [x.id, x]));
+  const pacientes = rows.map((r: any) => ({ programa: { id: r.id, codigo: r.code, paciente: r.name, hbsag: r.hbsag, peso_seco: Number(r.dry_weight) },
+    turno: r.shift, extra: r.schedule !== escala, sessao: r.sessao_id ? sess.get(r.sessao_id) ?? null : null }));
   return { data: d, escala, turnos: [1, 2, 3].map((t) => ({ turno: t, pacientes: pacientes.filter((p) => p.turno === t) })), maquinas: await estadoMaquinas(db) };
 }
 

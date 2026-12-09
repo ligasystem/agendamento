@@ -231,6 +231,30 @@ export async function baixar(db: Db, ctx: Ctx, id: string, b: z.infer<typeof bai
 }
 
 /** Depreciação da competência por centro de custo (usada no relatório de custos). */
+/** Depreciação de várias competências com uma consulta só: mapa competência → { porCentro, semCentro }. */
+export async function depreciacaoCompetencias(db: Db, competencias: string[]) {
+  const out = new Map<string, { porCentro: Map<string, number>; semCentro: number }>();
+  if (!competencias.length) return out;
+  const fim = Math.max(...competencias.map((c) => mi(`${c}-01`)));
+  const { rows } = await db.query(
+    `SELECT id, code, cost_center_id, acquisition_value, residual_value, useful_life_months, acquired_on, disposed_on FROM fixed_assets
+      WHERE acquired_on < make_date($1, $2, 1)`, [Math.floor(fim / 12), (fim % 12) + 1]);
+  for (const comp of competencias) {
+    const porCentro = new Map<string, number>();
+    let semCentro = 0;
+    for (const r of rows) {
+      if (ymdDe(r.acquired_on) >= `${comp}-01`) continue;
+      const v = depreciacao(paraCalc(r), comp).do_mes;
+      if (!v) continue;
+      if (r.cost_center_id) porCentro.set(r.cost_center_id, (porCentro.get(r.cost_center_id) ?? 0) + v);
+      else semCentro += v;
+    }
+    out.set(comp, { porCentro, semCentro: r2(semCentro) });
+  }
+  return out;
+}
+const ymdDe = (d: unknown) => (typeof d === 'string' ? d : (d as Date).toISOString()).slice(0, 10);
+
 export async function depreciacaoCompetencia(db: Db, competencia: string) {
   const fim = mi(`${competencia}-01`);
   const { rows } = await db.query(

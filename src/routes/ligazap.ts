@@ -16,7 +16,7 @@ import {
 
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
-const tx = <T>(req: Request, fn: (db: any) => Promise<T>) => withTenantTx(req.ctx.tenantId, fn);
+const tx = <T>(req: Request, fn: (db: any) => Promise<T>) => withTenantTx(req.ctx.tenantId, fn, `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`);
 const idParam = (req: Request) => z.string().uuid({ message: 'id do agendamento inválido' }).parse(req.params.id);
 
 export const ligazap = Router();

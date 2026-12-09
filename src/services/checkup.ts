@@ -107,30 +107,38 @@ export async function ajustarPacote(db: Db, ctx: Ctx, id: string, b: z.infer<typ
 
 // ------------------------------------------------------------------ pedidos
 /** Segue o agendamento reagendado até o atual (no máximo 10 saltos). */
-async function agendamentoAtual(db: Db, id: string) {
-  let atual = id;
-  for (let i = 0; i < 10; i++) {
-    const { rows: [a] } = await db.query(`SELECT id, status FROM appointments WHERE id = $1`, [atual]);
-    if (a?.status !== 'reagendado') return atual;
-    const { rows: [n] } = await db.query(`SELECT id FROM appointments WHERE rescheduled_from = $1 ORDER BY created_at DESC LIMIT 1`, [atual]);
-    if (!n) return atual;
-    atual = n.id;
-  }
-  return atual;
+/**
+ * Agendamento atual de cada item, seguindo a cadeia de reagendamentos (até 10), com o financeiro, numa consulta só.
+ * Devolve um mapa: agendamento original → linha do agendamento atual.
+ */
+async function agendamentosAtuais(db: Db, ids: string[]) {
+  if (!ids.length) return new Map<string, any>();
+  const { rows } = await db.query(
+    `WITH RECURSIVE c(origem, id, status, nivel) AS (
+       SELECT a.id, a.id, a.status::text, 0 FROM appointments a WHERE a.id = ANY($1::uuid[])
+       UNION ALL
+       SELECT c.origem, n.id, n.status::text, c.nivel + 1 FROM c
+         CROSS JOIN LATERAL (SELECT x.id, x.status FROM appointments x WHERE x.rescheduled_from = c.id ORDER BY x.created_at DESC LIMIT 1) n
+        WHERE c.status = 'reagendado' AND c.nivel < 10)
+     SELECT DISTINCT ON (c.origem) c.origem, a.id, a.protocol, a.status, a.start_at, a.end_at, f.status AS fin_status, f.amount_expected
+       FROM c JOIN appointments a ON a.id = c.id LEFT JOIN financial_records f ON f.appointment_id = a.id
+      ORDER BY c.origem, c.nivel DESC`, [ids]);
+  return new Map(rows.map((r: any) => [r.origem, r]));
 }
 
-async function itensDoPedido(db: Db, orderId: string) {
+async function itensDoPedido(db: Db, orderId: string) { return (await itensDosPedidos(db, [orderId])).get(orderId) ?? []; }
+
+/** Itens de vários pedidos em 2 consultas: mapa pedido → itens. */
+async function itensDosPedidos(db: Db, orderIds: string[]) {
+  const porPedido = new Map<string, any[]>();
+  if (!orderIds.length) return porPedido;
   const { rows } = await db.query(
     `SELECT i.*, p.code AS proc_code, p.name AS proc_name, p.appointment_type FROM checkup_order_items i JOIN procedures p ON p.id = i.procedure_id
-      WHERE i.order_id = $1 ORDER BY i.seq`, [orderId]);
-  const out = [];
+      WHERE i.order_id = ANY($1::uuid[]) ORDER BY i.seq`, [orderIds]);
+  const atuais = await agendamentosAtuais(db, rows.filter((i: any) => i.appointment_id).map((i: any) => i.appointment_id));
   for (const i of rows) {
-    let ag: any = null;
-    if (i.appointment_id) {
-      const atualId = await agendamentoAtual(db, i.appointment_id);
-      ag = (await db.query(`SELECT a.id, a.protocol, a.status, a.start_at, a.end_at, f.status AS fin_status, f.amount_expected
-                              FROM appointments a LEFT JOIN financial_records f ON f.appointment_id = a.id WHERE a.id = $1`, [atualId])).rows[0];
-    }
+    const out = porPedido.get(i.order_id) ?? []; porPedido.set(i.order_id, out);
+    const ag: any = i.appointment_id ? atuais.get(i.appointment_id) ?? null : null;
     const ativo = ag && ATIVOS.includes(ag.status);
     const etapa = i.waived ? 'dispensado' : !ativo ? 'pendente' : ag.status === 'realizado' ? 'realizado' : 'agendado';
     out.push({ id: i.id, numero: i.seq, procedimento: { id: i.procedure_id, codigo: i.proc_code, nome: i.proc_name, tipo: i.appointment_type },
@@ -140,17 +148,31 @@ async function itensDoPedido(db: Db, orderId: string) {
                ultimo_agendamento_inativo: ag && !ativo ? ag.status : null,
                dispensa: i.waived ? { motivo: i.waive_reason, por: i.waived_by } : null });
   }
-  return out;
+  return porPedido;
 }
 
 export async function obterPedido(db: Db, ctx: Ctx, id: string) {
-  const hoje = hojeDe(ctx);
-  const { rows: [o] } = await db.query(
+  const [p] = await pedidosView(db, ctx, [id], true);
+  if (!p) throw notFound('Pedido de check-up');
+  return p;
+}
+
+/** Pedidos em 4 consultas para qualquer número; `candidatos` (agendamentos vinculáveis) só no pedido aberto na tela. */
+async function pedidosView(db: Db, ctx: Ctx, ids: string[], candidatos: boolean) {
+  if (!ids.length) return [];
+  const { rows: os } = await db.query(
     `SELECT o.*, pt.name AS patient_name, pt.medical_record, pk.code AS package_code, pk.name AS package_name
-       FROM checkup_orders o JOIN patients pt ON pt.id = o.patient_id JOIN checkup_packages pk ON pk.id = o.package_id WHERE o.id = $1`, [id]);
-  if (!o) throw notFound('Pedido de check-up');
-  const itens: any[] = await itensDoPedido(db, id);
-  if (o.status === 'aberto') {
+       FROM checkup_orders o JOIN patients pt ON pt.id = o.patient_id JOIN checkup_packages pk ON pk.id = o.package_id WHERE o.id = ANY($1::uuid[])`, [ids]);
+  const itensPor = await itensDosPedidos(db, ids);
+  const porId = new Map(os.map((o: any) => [o.id, o]));
+  const out = [];
+  for (const id of ids) if (porId.has(id)) out.push(await pedidoView(db, ctx, porId.get(id), itensPor.get(id) ?? [], candidatos));
+  return out;
+}
+
+async function pedidoView(db: Db, ctx: Ctx, o: any, itens: any[], candidatos: boolean) {
+  const hoje = hojeDe(ctx);
+  if (o.status === 'aberto' && candidatos) {
     // Agendamentos do paciente que podem ser vinculados aos itens pendentes (mesmo procedimento, ativos, dentro da validade, livres).
     const { rows: cs } = await db.query(
       `SELECT a.id, a.protocol, a.status, a.start_at, a.procedure_id FROM appointments a
@@ -270,9 +292,7 @@ export async function cancelar(db: Db, ctx: Ctx, id: string, b: z.infer<typeof m
 
 export async function listar(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
   const { rows } = await db.query(`SELECT id FROM checkup_orders WHERE ($1 = 'todos' OR status = $1) ORDER BY status = 'aberto' DESC, expires_on, created_at DESC LIMIT 200`, [q.situacao]);
-  const pedidos = [];
-  for (const r of rows) { const { itens, ...p } = await obterPedido(db, ctx, r.id); pedidos.push(p); }
-  return { pedidos };
+  return { pedidos: (await pedidosView(db, ctx, rows.map((r: any) => r.id), false)).map(({ itens: _i, ...p }) => p) };
 }
 
 export async function painel(db: Db, ctx: Ctx) {

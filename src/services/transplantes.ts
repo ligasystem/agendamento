@@ -178,13 +178,30 @@ export async function criarOferta(db: Db, ctx: Ctx, b: z.infer<typeof ofertaSche
 }
 
 export async function obterOferta(db: Db, ctx: Ctx, id: string) {
+  await oferta(db, id);
+  return (await ofertasView(db, ctx, [id]))[0];
+}
+
+/** Ofertas com avaliações e candidatos compatíveis em 3 consultas, para qualquer número de ofertas. */
+async function ofertasView(db: Db, ctx: Ctx, ids: string[]) {
+  if (!ids.length) return [];
   const hoje = hojeDe(ctx);
-  const o = await oferta(db, id);
-  const { rows: ev } = await db.query(
+  const { rows: os } = await db.query(`SELECT * FROM transplant_offers WHERE id = ANY($1::uuid[])`, [ids]);
+  const { rows: evs } = await db.query(
     `SELECT e.*, c.code, c.abo, c.pra, pt.name, (SELECT p.id FROM transplant_procedures p WHERE p.evaluation_id = e.id) AS procedure_id
-       FROM transplant_evaluations e JOIN transplant_candidates c ON c.id = e.candidate_id JOIN patients pt ON pt.id = c.patient_id WHERE e.offer_id = $1 ORDER BY e.created_at`, [id]);
+       FROM transplant_evaluations e JOIN transplant_candidates c ON c.id = e.candidate_id JOIN patients pt ON pt.id = c.patient_id
+      WHERE e.offer_id = ANY($1::uuid[]) ORDER BY e.created_at`, [ids]);
+  const { rows: css } = await db.query(`${SEL} WHERE c.organ = ANY($1::text[]) AND c.status = 'ativo'`, [[...new Set(os.map((o: any) => o.organ))]]);
+  const porId = new Map(os.map((o: any) => [o.id, o]));
+  return ids.filter((i) => porId.has(i)).map((i) => {
+    const o: any = porId.get(i);
+    return ofertaView(o, hoje, evs.filter((e: any) => e.offer_id === i),
+      css.filter((c: any) => c.organ === o.organ && ABO_RECEPTORES[o.donor_abo as keyof typeof ABO_RECEPTORES].includes(c.abo)));
+  });
+}
+
+function ofertaView(o: any, hoje: string, ev: any[], cs: any[]) {
   const avaliados = new Set(ev.map((e: any) => e.candidate_id));
-  const { rows: cs } = await db.query(`${SEL} WHERE c.organ = $1 AND c.status = 'ativo' AND c.abo = ANY($2)`, [o.organ, ABO_RECEPTORES[o.donor_abo]]);
   const compat = cs.map((c: any) => candidatoView(c, hoje)).filter((c) => !avaliados.has(c.id))
     .sort((a, b) => Number(!!b.prioridade) - Number(!!a.prioridade) || Number(b.abo === o.donor_abo) - Number(a.abo === o.donor_abo) || b.pra - a.pra
                     || ((b.meses_em_dialise ?? 0) - (a.meses_em_dialise ?? 0)) || b.dias_em_lista - a.dias_em_lista);
@@ -202,9 +219,7 @@ export async function obterOferta(db: Db, ctx: Ctx, id: string) {
 
 export async function listarOfertas(db: Db, ctx: Ctx, q: z.infer<typeof ofertasSchema>) {
   const { rows } = await db.query(`SELECT id FROM transplant_offers WHERE ($1 = 'todas' OR status = $1) ORDER BY created_at DESC LIMIT 100`, [q.situacao]);
-  const ofertas = [];
-  for (const r of rows) { const { compativeis, ...o } = await obterOferta(db, ctx, r.id); ofertas.push({ ...o, compativeis: compativeis.length }); }
-  return { ofertas };
+  return { ofertas: (await ofertasView(db, ctx, rows.map((r: any) => r.id))).map(({ compativeis, ...o }) => ({ ...o, compativeis: compativeis.length })) };
 }
 
 export async function encerrarOferta(db: Db, ctx: Ctx, id: string, b: z.infer<typeof encerrarOfertaSchema>) {
@@ -335,13 +350,25 @@ export async function seguimento(db: Db, ctx: Ctx, id: string, b: z.infer<typeof
 }
 
 export async function obterTransplante(db: Db, ctx: Ctx, id: string) {
+  const [t] = await transplantesView(db, ctx, [id]);
+  if (!t) throw notFound('Transplante');
+  return t;
+}
+
+/** Transplantes com os seguimentos em 2 consultas, para qualquer número de transplantes. */
+async function transplantesView(db: Db, ctx: Ctx, ids: string[]) {
+  if (!ids.length) return [];
   const hoje = hojeDe(ctx);
-  const { rows: [p] } = await db.query(
+  const { rows: ps } = await db.query(
     `SELECT p.*, c.code, c.organ, c.abo, pt.name, pt.id AS patient_id, o.code AS offer_code, o.donor_ref, o.donor_abo, o.donor_age
        FROM transplant_procedures p JOIN transplant_candidates c ON c.id = p.candidate_id JOIN patients pt ON pt.id = c.patient_id
-       LEFT JOIN transplant_evaluations e ON e.id = p.evaluation_id LEFT JOIN transplant_offers o ON o.id = e.offer_id WHERE p.id = $1`, [id]);
-  if (!p) throw notFound('Transplante');
-  const { rows: fs } = await db.query(`SELECT * FROM transplant_followups WHERE procedure_id = $1 ORDER BY seen_on DESC, created_at DESC`, [id]);
+       LEFT JOIN transplant_evaluations e ON e.id = p.evaluation_id LEFT JOIN transplant_offers o ON o.id = e.offer_id WHERE p.id = ANY($1::uuid[])`, [ids]);
+  const { rows: fss } = await db.query(`SELECT * FROM transplant_followups WHERE procedure_id = ANY($1::uuid[]) ORDER BY seen_on DESC, created_at DESC`, [ids]);
+  const porId = new Map(ps.map((p: any) => [p.id, p]));
+  return ids.filter((i) => porId.has(i)).map((i) => transplanteView(porId.get(i), hoje, fss.filter((f: any) => f.procedure_id === i)));
+}
+
+function transplanteView(p: any, hoje: string, fs: any[]) {
   const tx = ymd(p.performed_on)!;
   const ultimo = fs[0] ? ymd(fs[0].seen_on)! : tx;
   const proximo = p.graft_status === 'funcionante' ? somaDias(ultimo, intervaloSeguimento(diasEntre(tx, ultimo))) : null;
@@ -358,9 +385,7 @@ export async function obterTransplante(db: Db, ctx: Ctx, id: string) {
 
 export async function listarTransplantes(db: Db, ctx: Ctx) {
   const { rows } = await db.query(`SELECT id FROM transplant_procedures ORDER BY graft_status <> 'funcionante', performed_on DESC LIMIT 300`);
-  const transplantes = [];
-  for (const r of rows) { const { seguimentos, ...t } = await obterTransplante(db, ctx, r.id); transplantes.push({ ...t, ultimo_seguimento: seguimentos[0] ?? null }); }
-  return { transplantes };
+  return { transplantes: (await transplantesView(db, ctx, rows.map((r: any) => r.id))).map(({ seguimentos, ...t }) => ({ ...t, ultimo_seguimento: seguimentos[0] ?? null })) };
 }
 
 export async function obterCandidato(db: Db, ctx: Ctx, id: string) {

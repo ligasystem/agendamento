@@ -65,9 +65,9 @@ const iso = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : 
 
 /** Sessões realizadas que contam para a APAC: as do plano de radioterapia ligado, ou as da modalidade do paciente. */
 const SESSOES = `
-  SELECT a.id, a.protocol AS protocolo, a.start_at, to_char(a.start_at AT TIME ZONE $2, 'YYYY-MM') AS competencia
+  SELECT x.id AS apac_id, a.id, a.protocol AS protocolo, a.start_at, to_char(a.start_at AT TIME ZONE $2, 'YYYY-MM') AS competencia
     FROM appointments a JOIN procedures pr ON pr.id = a.procedure_id, apacs x
-   WHERE x.id = $1 AND a.patient_id = x.patient_id AND a.status = 'realizado'
+   WHERE x.id = ANY($1::uuid[]) AND a.patient_id = x.patient_id AND a.status = 'realizado'
      AND (a.start_at AT TIME ZONE $2)::date BETWEEN x.valid_from AND x.valid_until
      AND CASE WHEN x.radiotherapy_course_id IS NOT NULL THEN a.radiotherapy_course_id = x.radiotherapy_course_id
               WHEN x.modality = 'quimioterapia' THEN a.type = 'medicacao'
@@ -79,8 +79,13 @@ const BASE = `
          pf.name AS profissional, pf.cns AS cns_profissional, pf.council AS conselho
     FROM apacs x JOIN patients p ON p.id = x.patient_id LEFT JOIN professionals pf ON pf.id = x.requesting_professional_id`;
 
-async function visao(db: Db, ctx: Ctx, x: any) {
-  const sessoes = x.valid_from ? (await db.query(SESSOES, [x.id, ctx.timezone])).rows : [];
+/** Sessões realizadas de várias APACs numa consulta só. */
+async function sessoesDe(db: Db, ctx: Ctx, ids: string[]) {
+  return ids.length ? (await db.query(SESSOES, [ids, ctx.timezone])).rows : [];
+}
+
+async function visao(db: Db, ctx: Ctx, x: any, prontas?: any[]) {
+  const sessoes = !x.valid_from ? [] : prontas ? prontas.filter((s) => s.apac_id === x.id) : await sessoesDe(db, ctx, [x.id]);
   const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: ctx.timezone });
   const comps = x.valid_from ? competencias(iso(x.valid_from)!, iso(x.valid_until)!) : [];
   const alertas: string[] = [];
@@ -120,8 +125,9 @@ export async function listarApacs(db: Db, ctx: Ctx, q: z.infer<typeof listaApacS
   const filtro = q.situacao === 'todas' ? 'true' : q.situacao === 'abertas' ? `x.status IN ('solicitada','autorizada')` : 'x.status = $1';
   const { rows } = await db.query(`${BASE} WHERE ${filtro} ORDER BY x.created_at DESC LIMIT 300`,
                                   ['todas', 'abertas'].includes(q.situacao) ? [] : [q.situacao]);
+  const todas = await sessoesDe(db, ctx, rows.filter((x: any) => x.valid_from).map((x: any) => x.id));
   const apacs = [];
-  for (const x of rows) { const { _sessoes, ...v } = await visao(db, ctx, x); apacs.push(v); }
+  for (const x of rows) { const { _sessoes, ...v } = await visao(db, ctx, x, todas); apacs.push(v); }
   return { apacs };
 }
 

@@ -119,7 +119,7 @@ const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
 
 /** Executa no contexto do tenant autenticado (RLS) e responde JSON. */
-const tx = <T>(req: Request, fn: (db: any) => Promise<T>) => withTenantTx(req.ctx.tenantId, fn);
+const tx = <T>(req: Request, fn: (db: any) => Promise<T>) => withTenantTx(req.ctx.tenantId, fn, `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`);
 const uuidParam = (req: Request) => z.string().uuid({ message: 'id inválido' }).parse(req.params.id);
 
 export const api = Router();

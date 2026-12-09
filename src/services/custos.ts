@@ -18,7 +18,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
-import { depreciacaoCompetencia } from './patrimonio.js';
+import { depreciacaoCompetencia, depreciacaoCompetencias } from './patrimonio.js';
 
 const SALAS = ['consultorio', 'sala_exame', 'sala_cirurgica', 'infusao', 'rpa', 'laboratorio'] as const;
 export const CENTROS_PADRAO: { codigo: string; nome: string; tipo: 'produtivo' | 'auxiliar' | 'administrativo'; salas: (typeof SALAS)[number][] }[] = [
@@ -227,6 +227,62 @@ export async function relatorio(db: Db, ctx: Ctx, q: z.infer<typeof competenciaS
       itens_sem_preco: [...semPreco].sort(), atendimentos_sem_centro: atsSemCentro, depreciacao_sem_centro: r2(depForaDeCentro), sem_centros: centros.length === 0,
     },
   };
+}
+
+/**
+ * Custo direto (despesas rateadas + materiais + depreciação) e receita por centro em várias competências, com um número
+ * fixo de consultas agrupadas por mês: é o que o orçamento compara com o previsto. Usa as mesmas regras de `relatorio`,
+ * sem a absorção (que não entra no orçamento).
+ */
+export async function realizadoDireto(db: Db, ctx: Ctx, competencias: string[]) {
+  const out = new Map<string, { porCentro: Map<string, { despesa: number; receita: number }>; pendencias: { contas_sem_rateio: number; valor_sem_rateio: number; itens_sem_preco: string[] } }>();
+  if (!competencias.length) return out;
+  const ord = [...competencias].sort();
+  const ini = `${ord[0]}-01`;
+  const [a, m] = ord[ord.length - 1].split('-').map(Number);
+  const fim = new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 10); // [ini, fim)
+  const tz = ctx.timezone;
+  const centros = (await listar(db)).filter((c) => c.ativo);
+  const porSala = new Map<string, string>();
+  for (const c of centros) for (const sl of c.salas) porSala.set(sl, c.id);
+  const preco = await custoMedio(db);
+  const deps = await depreciacaoCompetencias(db, ord);
+  const { rows: desp } = await db.query(
+    `SELECT to_char(p.due_date, 'YYYY-MM') AS comp, a.cost_center_id AS centro, sum(p.amount * a.percent / 100)::float AS valor
+       FROM payables p JOIN payable_allocations a ON a.payable_id = p.id
+      WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2 GROUP BY 1, 2`, [ini, fim]);
+  const { rows: semRateio } = await db.query(
+    `SELECT to_char(p.due_date, 'YYYY-MM') AS comp, count(*)::int AS n, coalesce(sum(p.amount), 0)::float AS valor FROM payables p
+      WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2
+        AND NOT EXISTS (SELECT 1 FROM payable_allocations a WHERE a.payable_id = p.id) GROUP BY 1`, [ini, fim]);
+  const { rows: baixas } = await db.query(
+    `SELECT to_char(m.created_at AT TIME ZONE $3, 'YYYY-MM') AS comp, m.inventory_item_id AS item, i.name, m.quantity::float AS qtd, r.kind::text AS sala
+       FROM inventory_movements m JOIN inventory_items i ON i.id = m.inventory_item_id
+       LEFT JOIN appointments ap ON ap.id = m.appointment_id LEFT JOIN rooms r ON r.id = ap.room_id
+      WHERE m.type = 'baixa' AND (m.created_at AT TIME ZONE $3)::date >= $1 AND (m.created_at AT TIME ZONE $3)::date < $2`, [ini, fim, tz]);
+  const { rows: rec } = await db.query(
+    `SELECT to_char(a.start_at AT TIME ZONE $3, 'YYYY-MM') AS comp, r.kind::text AS sala,
+            coalesce(sum(f.amount_expected + coalesce(f.copay_amount, 0)) FILTER (WHERE f.status NOT IN ('cancelado','negado')), 0)::float AS valor
+       FROM appointments a JOIN rooms r ON r.id = a.room_id LEFT JOIN financial_records f ON f.appointment_id = a.id
+      WHERE a.status = 'realizado' AND (a.start_at AT TIME ZONE $3)::date >= $1 AND (a.start_at AT TIME ZONE $3)::date < $2 GROUP BY 1, 2`, [ini, fim, tz]);
+  for (const comp of ord) {
+    const porCentro = new Map(centros.map((c) => [c.id, { despesa: 0, receita: 0 }]));
+    for (const d of desp) if (d.comp === comp && porCentro.has(d.centro)) porCentro.get(d.centro)!.despesa += d.valor;
+    for (const [c, v] of deps.get(comp)?.porCentro ?? []) if (porCentro.has(c)) porCentro.get(c)!.despesa += v;
+    const semPreco = new Set<string>();
+    for (const b of baixas) {
+      if (b.comp !== comp) continue;
+      const p = preco.get(b.item);
+      if (p === undefined) { semPreco.add(b.name); continue; }
+      const c = b.sala ? porSala.get(b.sala) : undefined;
+      if (c) porCentro.get(c)!.despesa += b.qtd * p;
+    }
+    const produtivo = new Set(centros.filter((c) => c.tipo === 'produtivo').map((c) => c.id));
+    for (const r of rec) { const c = r.comp === comp ? porSala.get(r.sala) : undefined; if (c && produtivo.has(c)) porCentro.get(c)!.receita += r.valor; }
+    const sr = semRateio.find((x: any) => x.comp === comp);
+    out.set(comp, { porCentro, pendencias: { contas_sem_rateio: sr?.n ?? 0, valor_sem_rateio: r2(sr?.valor ?? 0), itens_sem_preco: [...semPreco].sort() } });
+  }
+  return out;
 }
 
 export async function contasParaRatear(db: Db, _ctx: Ctx, q: z.infer<typeof competenciaSchema>) {

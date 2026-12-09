@@ -183,6 +183,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Desativar os tenants de demonstração `esperanca`/`oncovida` (e seus webhooks) no Supabase
 - [ ] Cadastrar o hospital real com `npm run tenant:import` → [[Cadastrar hospital]] (por ora o ambiente de testes é o fictício `hospital-exemplo`)
 - [x] Importador: fornecedores, estoque com saldo inicial (uma vez, pela contagem física) e itens por procedimento/protocolo → [[Cadastrar hospital]]
+- [x] Desempenho: cada ida ao banco custa ~95 ms (Render Virginia ↔ Supabase São Paulo); transação numa ida, pool com conexões vivas, listas e lotes sem N+1, teto de consultas por GET no e2e → [[ADR-056 Idas ao banco]]
+- [ ] Desempenho: suspensão do plano de radioterapia em lote; painéis com 10–20 consultas fixas (Contabilidade, Home Care, Transplantes, Hemodiálise)
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
 - [x] Hospedar a API no Render Free (worker roda no Supabase) → [[Deploy no Render]] — no ar em https://ligasystem-api.onrender.com
