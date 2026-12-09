@@ -378,12 +378,50 @@ $('#encBtn').onclick = run(async () => {
 
 // ------------------------------------------------------------------ jornada multidisciplinar (ADR-060)
 let jornadas = [];
-$('#jrnBox').ontoggle = run(async () => {
-  if (!$('#jrnBox').open || jornadas.length) return;
+const carregarJornadas = async () => {
   jornadas = (await api('GET', '/pathways')).jornadas.filter((j) => j.ativo);
   $('#jrnSel').innerHTML = jornadas.map((j) => `<option value="${esc(j.codigo)}">${esc(j.nome)}</option>`).join('') || '<option value="">Nenhuma jornada cadastrada</option>';
   $('#jrnSel').onchange();
+};
+$('#jrnBox').ontoggle = run(async () => {
+  $('#jrnAdmin').hidden = state.me?.papel !== 'admin';
+  if (!$('#jrnBox').open || jornadas.length) return;
+  await carregarJornadas();
 });
+$('#jrnAdmin').onclick = run(() => gerenciarJornadas());
+
+/** Admin: lista as jornadas (ativar/desativar) e cadastra uma nova com até 6 etapas em ordem. */
+async function gerenciarJornadas() {
+  const { jornadas: todas } = await api('GET', '/pathways');
+  const fechado = ask('Jornadas multidisciplinares', `${table([
+    ['Jornada', (j) => `${esc(j.nome)}<div class="sub">${esc(j.codigo)} · ${j.modo === 'conjunta' ? 'conjunta' : `sequencial, espera até ${j.intervalo_max_min} min`}</div>`],
+    ['Etapas', (j) => j.etapas.map((e) => esc(e.procedimento.nome)).join(j.modo === 'conjunta' ? ' + ' : ' → ')],
+    ['', (j) => `<button class="sm" type="button" data-jativo="${j.id}" data-v="${!j.ativo}">${j.ativo ? 'Desativar' : 'Reativar'}</button>`],
+  ], todas)}<p><button type="button" id="jrnNova">Nova jornada</button></p>`);
+  $('#modalOk').hidden = true;
+  const trocar = (f) => run(async () => { $('#modal').close(); await fechado; await f(); });
+  $('#modalBody').querySelectorAll('[data-jativo]').forEach((b) => b.onclick = trocar(async () => {
+    await api('PATCH', `/pathways/${b.dataset.jativo}`, { ativo: b.dataset.v === 'true' });
+    jornadas = []; await carregarJornadas(); toast('Jornada atualizada'); gerenciarJornadas();
+  }));
+  $('#jrnNova').onclick = trocar(async () => {
+    const procs = state.catalog.procedimentos.filter((p) => ['consulta', 'exame'].includes(p.tipo));
+    const opcoes = [['', '—'], ...procs.map((p) => [p.codigo, `${p.nome} (${p.duracao_minutos} min)`])];
+    const r = await ask('Nova jornada', '<p class="muted">Etapas na ordem em que o paciente passa. Consulta conjunta só junta consultas.</p>', [
+      { name: 'codigo', label: 'Código (ex.: MAMA-1A)', required: true }, { name: 'nome', label: 'Nome', required: true },
+      { name: 'modo', label: 'Modo', options: [['sequencial', 'Sequencial: uma depois da outra, no mesmo dia'], ['conjunta', 'Conjunta: todas no mesmo horário']] },
+      { name: 'intervalo', label: 'Espera máxima entre etapas (min, sequencial)', type: 'number', value: 30 },
+      ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `e${i}`, label: `Etapa ${i}${i > 2 ? ' (opcional)' : ''}`, options: opcoes })),
+    ]);
+    if (r) {
+      const etapas = [1, 2, 3, 4, 5, 6].map((i) => r[`e${i}`]).filter(Boolean);
+      await api('POST', '/pathways', { codigo: r.codigo.toUpperCase(), nome: r.nome, modo: r.modo,
+                                       intervalo_max_min: Number(r.intervalo || 30), etapas });
+      jornadas = []; await carregarJornadas(); toast('Jornada cadastrada');
+    }
+    gerenciarJornadas();
+  });
+}
 $('#jrnSel').onchange = () => {
   const j = jornadas.find((x) => x.codigo === $('#jrnSel').value);
   $('#jrnInfo').textContent = !j ? '' : `${j.modo === 'conjunta' ? 'Todas juntas' : `Em sequência, espera de até ${j.intervalo_max_min} min`}: ${
