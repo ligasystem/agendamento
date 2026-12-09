@@ -3876,6 +3876,7 @@ async function main() {
     check('gerar de novo guia já respondida → 422', (await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body.id, solicitante: sol })).status === 422);
 
     const glosa = [...CODIGOS_GLOSA][0];
+    check('códigos de glosa do domínio: todos com 4 dígitos (só as enumerações do dm_tipoGlosa)', [...CODIGOS_GLOSA].every((c) => /^\d{4}$/.test(c)) && CODIGOS_GLOSA.size === 768, CODIGOS_GLOSA.size);
     const neg = await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: resposta({ guia: g2.body.numero, status: '3', glosas: [glosa] }) });
     check('resposta "negado" com código de glosa: atendimento negado com o motivo', neg.body?.guia?.status === 'negada' && neg.body.guia.negativas[0] === glosa
           && neg.body.atendimento?.financeiro?.status === 'negado', neg.body);
@@ -3980,11 +3981,11 @@ async function main() {
 </ans:mensagemTISS>`;
       return xml.replace('HASH', o.hash ?? hashDe(xml));
     };
-    const rc1 = recibo({ lote: l1.body.numero, protocolo: 'PRT-2026-90', valor: l1.body.total.toFixed(2) });
+    const rc1 = recibo({ lote: l1.body.numero, protocolo: '202600090', valor: l1.body.total.toFixed(2) });
     check('recibo de teste válido no XSD (a fixture é realista)', xsdOk(rc1) === 'ok', xsdOk(rc1));
     const ir = await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rc1 });
     check('recibo importado: lote protocolado com o número da operadora, sem avisos', ir.status === 200 && ir.body.lote.status === 'protocolado'
-          && ir.body.lote.protocolo === 'PRT-2026-90' && ir.body.lote.data_protocolo === '2026-12-09' && ir.body.avisos.length === 0, ir.body);
+          && ir.body.lote.protocolo === '202600090' && ir.body.lote.data_protocolo === '2026-12-09' && ir.body.avisos.length === 0, ir.body);
     check('importar o mesmo recibo de novo não muda nada', (await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rc1 })).body?.lote?.status === 'protocolado');
     check('lote protocolado não é cancelado → 409', (await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l1.body.id}/cancelar`, { motivo: 'Tentativa indevida' })).body?.erro?.codigo === 'TISS_LOTE_FECHADO');
     check('recibo de lote que não é deste hospital → 404', (await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: recibo({ lote: '99999999', protocolo: 'X', valor: '1.00' }) })).body?.erro?.codigo === 'TISS_LOTE_DESCONHECIDO');
@@ -3994,9 +3995,9 @@ async function main() {
     check('recusa da operadora: lote recusado com a glosa, contas liberadas', rec.body?.lote?.status === 'recusado' && rec.body.lote.codigo_recusa === glosa
           && rec.body.lote.itens.every((i: any) => !i.ativo), rec.body);
     const l4 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'consulta', contas: [contaC2.id] });
-    const p4 = await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l4.body?.id}/protocolo`, { numero: 'PRT-MANUAL-1', data: '2026-12-09' });
-    check('protocolo registrado à mão', p4.body?.status === 'protocolado' && p4.body.protocolo === 'PRT-MANUAL-1', p4.body);
-    const rcDiv = recibo({ lote: l4.body.numero, protocolo: 'PRT-MANUAL-1', valor: '1.00', hash: '0'.repeat(32) });
+    const p4 = await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l4.body?.id}/protocolo`, { numero: '202600001', data: '2026-12-09' });
+    check('protocolo registrado à mão', p4.body?.status === 'protocolado' && p4.body.protocolo === '202600001', p4.body);
+    const rcDiv = recibo({ lote: l4.body.numero, protocolo: '202600001', valor: '1.00', hash: '0'.repeat(32) });
     const dv = await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rcDiv });
     check('recibo com valor divergente e hash que não confere → avisos', dv.status === 200 && dv.body.avisos.some((a: string) => /hash/.test(a)) && dv.body.avisos.some((a: string) => /R\$ 1\.00/.test(a)), dv.body);
     const ls = await call('faturamento', 'GET', '/api/v1/tiss/lotes?status=protocolado');
@@ -4031,9 +4032,9 @@ async function main() {
           <ans:nomeOperadora>Unimed</ans:nomeOperadora><ans:numeroCNPJ>11222333000181</ans:numeroCNPJ><ans:dataEmissao>${hojeSP}</ans:dataEmissao></ans:cabecalhoDemonstrativo>
         <ans:dadosPrestador><ans:dadosContratado><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:dadosContratado><ans:CNES>2077485</ans:CNES></ans:dadosPrestador>
         <ans:dadosConta>
-          ${protocolo(l1.body.numero, 'PRT-2026-90', guiaDem({ guia: g1.body.numero, sit: '3', inf: totRm, lib: liberadoRm, gl: glosaRm, cod: codGl, det: true })
+          ${protocolo(l1.body.numero, '202600090', guiaDem({ guia: g1.body.numero, sit: '3', inf: totRm, lib: liberadoRm, gl: glosaRm, cod: codGl, det: true })
                       + guiaDem({ guia: '77777777', sit: '3', inf: 50, lib: 50 }), totRm + 50, liberadoRm + 50)}
-          ${protocolo(l4.body.numero, 'PRT-MANUAL-1', guiaDem({ guia: numC2, sit: '6', inf: vC2, lib: vC2 }) + guiaDem({ guia: '88888888', sit: '2', inf: 10, lib: 0 }), vC2 + 10, vC2)}
+          ${protocolo(l4.body.numero, '202600001', guiaDem({ guia: numC2, sit: '6', inf: vC2, lib: vC2 }) + guiaDem({ guia: '88888888', sit: '2', inf: 10, lib: 0 }), vC2 + 10, vC2)}
         </ans:dadosConta>
         <ans:valorInformadoGeral>${(totRm + vC2 + 60).toFixed(2)}</ans:valorInformadoGeral><ans:valorProcessadoGeral>${(totRm + vC2 + 60).toFixed(2)}</ans:valorProcessadoGeral>
         <ans:valorLiberadoGeral>${(liberadoRm + vC2 + 50).toFixed(2)}</ans:valorLiberadoGeral><ans:valorGlosaGeral>${glosaRm.toFixed(2)}</ans:valorGlosaGeral>
@@ -4084,6 +4085,90 @@ async function main() {
     check('demonstrativo de pagamento (sem guias) → 422', (await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos',
           { xml: demonstrativo('X', '<ans:demonstrativoPagamento><ans:cabecalhoDemonstrativo/></ans:demonstrativoPagamento>') })).body?.erro?.codigo === 'TISS_DEMONSTRATIVO_NAO_SUPORTADO');
     check('arquivo que não é demonstrativo → 422', (await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: rc1 })).body?.erro?.codigo === 'TISS_NAO_RECONHECIDO');
+
+    section('98k. Recurso de glosa TISS: guia de recurso no XSD, glosa recorrida, cancelamento, recibo e decisão');
+    const glRm = (await q1(`SELECT g.id FROM claim_denials g JOIN financial_records f ON f.id = g.financial_record_id WHERE f.appointment_id = $1`, [rm.body.id]))[0];
+    // glosa manual numa conta faturada que não passou por lote TISS
+    const semLote = (await q1(`SELECT a.protocol FROM financial_records f JOIN appointments a ON a.id = f.appointment_id JOIN insurers i ON i.id = f.insurer_id AND i.kind = 'convenio'
+       WHERE f.status = 'faturado' AND f.amount_expected > 20 AND NOT EXISTS (SELECT 1 FROM tiss_batch_items b WHERE b.financial_record_id = f.id)
+         AND NOT EXISTS (SELECT 1 FROM insurer_payment_items x WHERE x.financial_record_id = f.id) AND NOT EXISTS (SELECT 1 FROM claim_denials d WHERE d.financial_record_id = f.id)
+       LIMIT 1`))[0];
+    const gMan = await call('faturamento', 'POST', '/api/v1/denials', { atendimento: semLote?.protocol, categoria: 'administrativa', codigo_tiss: '1705', motivo: 'Glosa lançada à mão', valor: 10 });
+    check('glosa manual (conta sem lote TISS) registrada', gMan.status === 201, gMan.body);
+    check('recepção não vê recurso TISS → 403', (await call('recepcao', 'GET', '/api/v1/tiss/recursos/glosas')).status === 403);
+    const rg = await call('faturamento', 'GET', '/api/v1/tiss/recursos/glosas');
+    const itG = rg.body?.glosas?.find((g: any) => g.glosa_id === glRm.id);
+    check('glosa da RM pronta para recurso, com o lote protocolado de origem', itG?.lote?.id === l1.body.id && itG.lote.protocolo === '202600090'
+          && itG.lote.guia === g1.body.numero && itG.pendencias.length === 0 && itG.codigo_tiss === codGl, itG);
+    check('glosa de conta sem lote TISS → pendência (recurso manual em Glosas)', rg.body.glosas.find((g: any) => g.glosa_id === gMan.body?.id)?.pendencias.some((p: any) => p.campo === 'lote'));
+    check('justificativa curta → 400', (await call('faturamento', 'POST', '/api/v1/tiss/recursos', { lote_id: l1.body.id, glosas: [{ glosa_id: glRm.id, justificativa: 'curta' }] })).status === 400);
+    check('glosa de outro lote → 422 TISS_GLOSA_FORA', (await call('faturamento', 'POST', '/api/v1/tiss/recursos',
+          { lote_id: l4.body.id, glosas: [{ glosa_id: glRm.id, justificativa: 'Valor conforme tabela contratual vigente' }] })).body?.erro?.codigo === 'TISS_GLOSA_FORA');
+    const jus = 'Valor cobrado conforme a tabela do contrato vigente (anexo II, item 4.2)';
+    const rc = await call('faturamento', 'POST', '/api/v1/tiss/recursos', { lote_id: l1.body.id, glosas: [{ glosa_id: glRm.id, justificativa: jus }] });
+    check('recurso gerado: número do mesmo sequencial das guias, 1 guia, valor da glosa', rc.status === 201 && /^\d{8}$/.test(rc.body?.numero) && Number(rc.body.numero) > Number(numC2)
+          && rc.body.guias === 1 && rc.body.total === glosaRm && rc.body.lote === l1.body.numero && rc.body.status === 'gerado', rc.body);
+    const bR = Buffer.from(await (await fetch(BASE + rc.body.xml_url, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).arrayBuffer()), xR = bR.toString('latin1');
+    check('recurso válido no XSD oficial do TISS 4.03.00 (xmllint)', xsdOk(bR) === 'ok', xsdOk(bR));
+    check('hash do epílogo do recurso confere', rc.body.hash === hashDe(xR));
+    check('XML: RECURSO_GLOSA de guia, lote e protocolo numérico, guia de origem, guia da operadora, senha, código e justificativa',
+          xR.includes('<ans:tipoTransacao>RECURSO_GLOSA</ans:tipoTransacao>') && xR.includes('<ans:objetoRecurso>2</ans:objetoRecurso>')
+          && xR.includes(`<ans:numeroLote>${l1.body.numero}</ans:numeroLote>`) && xR.includes('<ans:numeroProtocolo>202600090</ans:numeroProtocolo>')
+          && xR.includes(`<ans:numeroGuiaOrigem>${g1.body.numero}</ans:numeroGuiaOrigem>`) && xR.includes('<ans:numeroGuiaOperadora>OP-2026-555</ans:numeroGuiaOperadora>')
+          && xR.includes('<ans:senha>SNH778899</ans:senha>') && xR.includes(`<ans:codGlosaGuia>${codGl}</ans:codGlosaGuia>`)
+          && xR.includes(`<ans:valorTotalRecursado>${glosaRm.toFixed(2)}</ans:valorTotalRecursado>`));
+    const gS = async () => (await q1(`SELECT status, appeal_text, appeal_protocol FROM claim_denials WHERE id = $1`, [glRm.id]))[0];
+    let gs = await gS();
+    check('glosa recorrida com a justificativa e o número do recurso', gs.status === 'recorrida' && gs.appeal_text.includes(rc.body.numero) && gs.appeal_text.includes('anexo II'), gs);
+    check('glosa em recurso sai da lista de recorríveis', !(await call('faturamento', 'GET', '/api/v1/tiss/recursos/glosas')).body?.glosas?.some((g: any) => g.glosa_id === glRm.id));
+    const cr = await call('faturamento', 'POST', `/api/v1/tiss/recursos/${rc.body.id}/cancelar`, { motivo: 'Faltou anexar o contrato' });
+    gs = await gS();
+    check('recurso cancelado devolve a glosa para aberta', cr.body?.status === 'cancelado' && cr.body.itens.every((i: any) => !i.ativo) && gs.status === 'aberta' && gs.appeal_text === null, [cr.body?.status, gs]);
+    const rc2 = await call('faturamento', 'POST', '/api/v1/tiss/recursos', { lote_id: l1.body.id, glosas: [{ glosa_id: glRm.id, justificativa: `${jus}; contrato anexo` }] });
+    check('novo recurso da mesma glosa, com número novo', rc2.status === 201 && rc2.body.numero !== rc.body.numero, rc2.body);
+    const reciboRec = (o: { erro?: string; guia?: string }) => {
+      const corpo = o.erro
+        ? `<ans:mensagemErro><ans:codigoGlosa>${o.erro}</ans:codigoGlosa><ans:descricaoGlosa>Arquivo fora do padrão</ans:descricaoGlosa></ans:mensagemErro>`
+        : `<ans:protocoloRecebimento><ans:nrProtocoloRecursoGlosa>990011</ans:nrProtocoloRecursoGlosa><ans:dataEnvioRecurso>2026-12-09</ans:dataEnvioRecurso>
+            <ans:dataRecebimentoRecurso>2026-12-09</ans:dataRecebimentoRecurso><ans:numeroLote>${l1.body.numero}</ans:numeroLote><ans:registroANS>343889</ans:registroANS>
+            <ans:dadosPrestador><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:dadosPrestador><ans:nrProtocoloRecursado>202600090</ans:nrProtocoloRecursado>
+            <ans:qtGuiasRecurso>1</ans:qtGuiasRecurso><ans:guiasRecurso><ans:numeroGuiaOrigem>${o.guia}</ans:numeroGuiaOrigem>
+              <ans:opcaoRecursoGuia><ans:recursoGuia><ans:codGlosaGuia>${codGl}</ans:codGlosaGuia><ans:justificativaGuia>Contrato vigente</ans:justificativaGuia></ans:recursoGuia></ans:opcaoRecursoGuia></ans:guiasRecurso>
+            <ans:valorTotalRecursado>${glosaRm.toFixed(2)}</ans:valorTotalRecursado></ans:protocoloRecebimento>`;
+      const xml = `<?xml version="1.0" encoding="ISO-8859-1"?>
+<ans:mensagemTISS xmlns:ans="http://www.ans.gov.br/padroes/tiss/schemas">
+  <ans:cabecalho>
+    <ans:identificacaoTransacao><ans:tipoTransacao>RECEBIMENTO_RECURSO_GLOSA</ans:tipoTransacao><ans:sequencialTransacao>9301</ans:sequencialTransacao>
+      <ans:dataRegistroTransacao>2026-12-09</ans:dataRegistroTransacao><ans:horaRegistroTransacao>13:00:00</ans:horaRegistroTransacao></ans:identificacaoTransacao>
+    <ans:origem><ans:registroANS>343889</ans:registroANS></ans:origem>
+    <ans:destino><ans:identificacaoPrestador><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:identificacaoPrestador></ans:destino>
+    <ans:Padrao>4.03.00</ans:Padrao>
+  </ans:cabecalho>
+  <ans:operadoraParaPrestador><ans:recebimentoRecursoGlosa>${corpo}</ans:recebimentoRecursoGlosa></ans:operadoraParaPrestador>
+  <ans:epilogo><ans:hash>HASH</ans:hash></ans:epilogo>
+</ans:mensagemTISS>`;
+      return xml.replace('HASH', hashDe(xml));
+    };
+    const rr = reciboRec({ guia: g1.body.numero });
+    check('recibo de recurso de teste válido no XSD (a fixture é realista)', xsdOk(rr) === 'ok', xsdOk(rr));
+    check('recusa sem dizer qual recurso → 422', (await call('faturamento', 'POST', '/api/v1/tiss/recursos-recibos', { xml: reciboRec({ erro: '5001' }) })).body?.erro?.codigo === 'TISS_INFORME_O_RECURSO');
+    check('recibo de guia que não está em recurso → 404', (await call('faturamento', 'POST', '/api/v1/tiss/recursos-recibos', { xml: reciboRec({ guia: '55555555' }) })).body?.erro?.codigo === 'TISS_RECURSO_DESCONHECIDO');
+    const ir2 = await call('faturamento', 'POST', '/api/v1/tiss/recursos-recibos', { xml: rr });
+    gs = await gS();
+    check('recibo importado: recurso protocolado e o protocolo vai para a glosa', ir2.status === 200 && ir2.body.recurso.id === rc2.body.id && ir2.body.recurso.status === 'protocolado'
+          && ir2.body.recurso.protocolo === '990011' && gs.status === 'recorrida' && gs.appeal_protocol === '990011' && ir2.body.avisos.length === 0, [ir2.body, gs]);
+    check('importar o mesmo recibo de novo não muda nada', (await call('faturamento', 'POST', '/api/v1/tiss/recursos-recibos', { xml: rr })).body?.recurso?.status === 'protocolado');
+    check('recurso protocolado não é cancelado → 409', (await call('faturamento', 'POST', `/api/v1/tiss/recursos/${rc2.body.id}/cancelar`, { motivo: 'Tentativa indevida' })).body?.erro?.codigo === 'TISS_RECURSO_FECHADO');
+    const dec = await call('faturamento', 'POST', `/api/v1/denials/${glRm.id}/decision`, { resultado: 'revertida', observacao: 'Operadora acatou o recurso' });
+    check('decisão da operadora segue em Glosas: revertida recupera o valor', dec.status === 200 && dec.body?.situacao === 'revertida' && dec.body.valor_recuperado === glosaRm, dec.body);
+    const lr = await call('faturamento', 'GET', '/api/v1/tiss/recursos?status=protocolado');
+    check('lista de recursos por situação', lr.body?.recursos?.some((r: any) => r.id === rc2.body.id) && lr.body.recursos.every((r: any) => r.status === 'protocolado'));
+    const auR = await call('admin', 'GET', `/api/v1/audit?entidade_id=${rc2.body.id}`);
+    check('auditoria: recurso gerado e protocolado', ['recurso_gerado', 'recurso_protocolado'].every((a) => auR.body?.eventos?.some((e: any) => e.acao === a)), auR.body?.eventos?.map((e: any) => e.acao));
+    const vidaRec = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM tiss_appeals)::int + (SELECT count(*) FROM tiss_appeal_items)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga recursos', vidaRec === 0, vidaRec);
   }
 
   section('99. Desempenho: consultas por leitura');

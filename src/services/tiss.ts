@@ -161,7 +161,7 @@ function conferir(r: any, b: Pick<z.infer<typeof gerarSchema>, 'solicitante'>, h
 /** Próximo número de guia do prestador: um só sequencial para solicitações (tiss_guides) e cobranças (lotes). */
 export async function proximaGuia(db: Db, tenantId: string) {
   await db.query(`SELECT pg_advisory_xact_lock(hashtext('tiss:' || $1))`, [tenantId]);
-  return (await db.query(`SELECT greatest((SELECT max(seq) FROM tiss_guides), (SELECT max(guide_seq) FROM tiss_batch_items), 0) + 1 AS n`)).rows[0].n as number;
+  return (await db.query(`SELECT greatest((SELECT max(seq) FROM tiss_guides), (SELECT max(guide_seq) FROM tiss_batch_items), (SELECT max(seq) FROM tiss_appeals), 0) + 1 AS n`)).rows[0].n as number;
 }
 export const hojeEm = (tz: string) => new Date().toLocaleDateString('sv-SE', { timeZone: tz });
 export const horaEm = (tz: string) => new Date().toLocaleTimeString('sv-SE', { timeZone: tz, hour12: false });
