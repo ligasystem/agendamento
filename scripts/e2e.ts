@@ -3876,6 +3876,7 @@ async function main() {
     check('gerar de novo guia já respondida → 422', (await call('faturamento', 'POST', '/api/v1/tiss/guias', { agendamento_id: rm.body.id, solicitante: sol })).status === 422);
 
     const glosa = [...CODIGOS_GLOSA][0];
+    check('códigos de glosa do domínio: todos com 4 dígitos (só as enumerações do dm_tipoGlosa)', [...CODIGOS_GLOSA].every((c) => /^\d{4}$/.test(c)) && CODIGOS_GLOSA.size === 768, CODIGOS_GLOSA.size);
     const neg = await call('faturamento', 'POST', '/api/v1/tiss/respostas', { xml: resposta({ guia: g2.body.numero, status: '3', glosas: [glosa] }) });
     check('resposta "negado" com código de glosa: atendimento negado com o motivo', neg.body?.guia?.status === 'negada' && neg.body.guia.negativas[0] === glosa
           && neg.body.atendimento?.financeiro?.status === 'negado', neg.body);
