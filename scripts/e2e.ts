@@ -2207,6 +2207,57 @@ async function main() {
         && ro_pn.totais.enxoval === 166 && ro_pn.mes.indice_perda_pct === 2.4
         && ro_pn.mes.baixas.some((b: any) => b.motivo === 'extravio_lavanderia' && b.quantidade === 2), { ro_len, mes: ro_pn?.mes, totais: ro_pn?.totais });
 
+  section('11zn. Planejamento estratégico: plano 5W2H, andamento, reprogramação, conclusão com evidência e painel');
+  const pl_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => call(role, 'POST', `/api/v1/plans${path}`, b);
+  const pl_plano = { titulo: 'Reduzir o tempo de espera na recepção', objetivo: 'Atender 90% dos pacientes em até 15 minutos da chegada', origem: 'ouvidoria',
+    referencia: 'OUV-2026-000001', responsavel: 'Coordenação da recepção', inicio: today(), fim: addD(today(), 90) };
+  check('recepção não cria plano → 403', (await pl_post('', pl_plano, 'recepcao')).status === 403);
+  check('fim antes do início → 400; período já encerrado → 422', (await pl_post('', { ...pl_plano, fim: addD(today(), -1) })).status === 400
+        && (await pl_post('', { ...pl_plano, inicio: addD(today(), -60), fim: addD(today(), -1) })).body?.erro?.codigo === 'PLANO_NO_PASSADO');
+  const pl_p = await pl_post('', pl_plano);
+  check('plano criado com código PL', pl_p.status === 201 && /^PL-\d{4}-\d{6}$/.test(pl_p.body.codigo) && pl_p.body.situacao === 'ativo' && pl_p.body.resumo.acoes === 0, pl_p.body);
+  const pl_ac = (o: string, prazo: string, quanto = 0) => pl_post(`/${pl_p.body?.id}/actions`, { o_que: o, por_que: 'Fila na chegada passa de 30 minutos', onde: 'Recepção central',
+    quem: 'Fernanda (recepção)', prazo, como: 'Conforme o procedimento operacional da recepção', quanto });
+  check('prazo fora do período do plano → 422', (await pl_ac('Abrir guichê extra no pico', addD(today(), 120))).body?.erro?.codigo === 'PRAZO_FORA_DO_PLANO');
+  await pl_ac('Abrir guichê extra no pico da manhã', addD(today(), 10), 1500);
+  await pl_ac('Implantar senha preferencial por tipo', addD(today(), 20));
+  const pl_p3 = await pl_ac('Treinar a equipe no novo fluxo', addD(today(), 30), 800);
+  const [pl_a1, pl_a2, pl_a3] = pl_p3.body?.acoes ?? [];
+  check('três ações 5W2H numeradas, custo previsto somado', pl_p3.status === 201 && pl_a3?.numero === 3 && pl_p3.body.resumo.custo_previsto === 2300 && pl_a1.historico[0]?.tipo === 'criacao', pl_p3.body?.resumo);
+  check('andamento com 100% → 400; sem nota → 400', (await pl_post(`/actions/${pl_a1?.id}/progress`, { progresso: 100, nota: 'Tudo pronto já' }, 'recepcao')).status === 400
+        && (await pl_post(`/actions/${pl_a1?.id}/progress`, { progresso: 50 }, 'recepcao')).status === 400);
+  const pl_an = await pl_post(`/actions/${pl_a1?.id}/progress`, { progresso: 60, nota: 'Guichê montado, falta a escala' }, 'recepcao');
+  check('andamento: em andamento com 60%', pl_an.body?.acoes?.[0]?.situacao === 'em_andamento' && pl_an.body.acoes[0].progresso === 60 && pl_an.body.resumo.progresso_medio === 20, pl_an.body?.resumo);
+  check('recepção não reprograma → 403; prazo anterior → 422', (await pl_post(`/actions/${pl_a2?.id}/reschedule`, { prazo: addD(today(), 40), motivo: 'Fornecedor do totem atrasou' }, 'recepcao')).status === 403
+        && (await pl_post(`/actions/${pl_a2?.id}/reschedule`, { prazo: addD(today(), 15), motivo: 'Fornecedor do totem atrasou' })).body?.erro?.codigo === 'PRAZO_NAO_POSTERGA');
+  const pl_rp = await pl_post(`/actions/${pl_a2?.id}/reschedule`, { prazo: addD(today(), 40), motivo: 'Fornecedor do totem atrasou a entrega' });
+  check('reprogramada: prazo novo, original guardado, contagem', pl_rp.body?.acoes?.[1]?.prazo === addD(today(), 40) && pl_rp.body.acoes[1].prazo_original === addD(today(), 20)
+        && pl_rp.body.acoes[1].reprogramacoes === 1, pl_rp.body?.acoes?.[1]);
+  check('concluir sem evidência → 400', (await pl_post(`/actions/${pl_a1?.id}/done`, {}, 'recepcao')).status === 400);
+  const pl_cc = await pl_post(`/actions/${pl_a1?.id}/done`, { evidencia: 'Escala publicada e guichê 3 abrindo às 7h', custo_real: 1320.5 }, 'recepcao');
+  check('ação concluída no prazo com custo real', pl_cc.body?.acoes?.[0]?.situacao === 'concluida' && pl_cc.body.acoes[0].progresso === 100
+        && pl_cc.body.acoes[0].conclusao?.no_prazo_original === true && pl_cc.body.resumo.custo_realizado === 1320.5 && pl_cc.body.resumo.concluido_pct === 33, pl_cc.body?.resumo);
+  check('ação concluída não recebe andamento → 409', (await pl_post(`/actions/${pl_a1?.id}/progress`, { progresso: 10, nota: 'Nota depois de concluída' }, 'recepcao')).body?.erro?.codigo === 'ACAO_ENCERRADA');
+  check('concluir plano com ações abertas → 422', (await pl_post(`/${pl_p.body?.id}/complete`, { balanco: 'Tempo médio caiu para 12 minutos' })).body?.erro?.codigo === 'ACOES_ABERTAS');
+  await ov_sql(`UPDATE plan_actions SET due_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 3 WHERE id = $1`, [pl_a3?.id]);
+  const pl_pn = (await call('faturamento', 'GET', '/api/v1/plans/dashboard')).body;
+  check('painel: abertas, atrasada, por responsável, no prazo e custo', pl_pn?.planos_ativos === 1 && pl_pn.acoes_abertas === 2 && pl_pn.atrasadas === 1
+        && pl_pn.por_responsavel[0]?.atrasadas === 1 && pl_pn.no_prazo_original_pct === 100 && pl_pn.custo.realizado === 1320.5
+        && pl_pn.proximas[0]?.dias_atraso === 3 && pl_pn.por_origem[0]?.origem === 'ouvidoria', pl_pn);
+  check('recepção não cancela ação → 403', (await pl_post(`/actions/${pl_a3?.id}/cancel`, { motivo: 'Treinamento incorporado ao integração' }, 'recepcao')).status === 403);
+  await pl_post(`/actions/${pl_a3?.id}/cancel`, { motivo: 'Treinamento incorporado à integração de novos funcionários' });
+  await pl_post(`/actions/${pl_a2?.id}/done`, { evidencia: 'Totem de senhas instalado e funcionando' }, 'recepcao');
+  const pl_fim = await pl_post(`/${pl_p.body?.id}/complete`, { balanco: 'Tempo médio de espera caiu de 32 para 12 minutos' });
+  check('plano concluído com balanço; nova ação → 409', pl_fim.body?.situacao === 'concluido' && pl_fim.body.resumo.acoes === 2 && pl_fim.body.resumo.concluido_pct === 100
+        && (await pl_ac('Ação depois de concluído', addD(today(), 5))).body?.erro?.codigo === 'PLANO_ENCERRADO', pl_fim.body?.resumo);
+  const pl_q = await pl_post('', { ...pl_plano, titulo: 'Plano que será cancelado', origem: 'auditoria' });
+  await pl_post(`/${pl_q.body?.id}/actions`, { o_que: 'Ação qualquer do plano', por_que: 'Motivo qualquer', onde: 'Recepção', quem: 'Fulano de Tal', prazo: addD(today(), 5), como: 'De algum modo', quanto: 0 });
+  check('plano sem ação concluída não conclui → 422', (await pl_post(`/${pl_q.body?.id}/complete`, { balanco: 'Nada foi feito ainda aqui' })).body?.erro?.codigo === 'ACOES_ABERTAS');
+  const pl_cn = await pl_post(`/${pl_q.body?.id}/cancel`, { motivo: 'Auditoria reavaliou e retirou o apontamento' });
+  check('plano cancelado cancela as ações abertas', pl_cn.body?.situacao === 'cancelado' && pl_cn.body.acoes.every((a: any) => a.situacao === 'cancelada'), pl_cn.body?.acoes);
+  check('lista por situação', (await call('recepcao', 'GET', '/api/v1/plans?situacao=todos')).body?.planos?.length === 2
+        && (await call('recepcao', 'GET', '/api/v1/plans')).body?.planos?.length === 0);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

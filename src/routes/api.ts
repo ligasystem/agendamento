@@ -79,6 +79,7 @@ import * as ouv from '../services/ouvidoria.js';
 import * as tes from '../services/tesouraria.js';
 import * as same from '../services/same.js';
 import * as rou from '../services/rouparia.js';
+import * as pln from '../services/planejamento.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -838,6 +839,49 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Planejamento estratégico: planos de ação 5W2H
+api.get('/plans', allow(...STAFF), h(async (req, res) => {
+  const q = pln.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => pln.listar(db, req.ctx, q)));
+}));
+api.get('/plans/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => pln.painel(db, req.ctx))); }));
+api.post('/plans', allow('admin'), h(async (req, res) => {
+  const b = pln.planoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pln.criarPlano(db, req.ctx, b)));
+}));
+api.get('/plans/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => pln.obterPlano(db, req.ctx, id)));
+}));
+api.post('/plans/:id/actions', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.acaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => pln.adicionarAcao(db, req.ctx, id, b)));
+}));
+api.post('/plans/:id/complete', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.balancoSchema.parse(req.body);
+  res.json(await tx(req, (db) => pln.concluirPlano(db, req.ctx, id, b)));
+}));
+api.post('/plans/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => pln.cancelarPlano(db, req.ctx, id, b)));
+}));
+api.post('/plans/actions/:id/progress', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.andamentoSchema.parse(req.body);
+  res.json(await tx(req, (db) => pln.andamento(db, req.ctx, id, b)));
+}));
+api.post('/plans/actions/:id/done', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.conclusaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => pln.concluir(db, req.ctx, id, b)));
+}));
+api.post('/plans/actions/:id/reschedule', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.reprogramacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => pln.reprogramar(db, req.ctx, id, b)));
+}));
+api.post('/plans/actions/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = pln.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => pln.cancelarAcao(db, req.ctx, id, b)));
 }));
 
 // Rouparia: enxoval, distribuição por setor e lavanderia
