@@ -59,3 +59,13 @@ Quimioterapia, imunoterapia, PET-CT, ressonância e cirurgias de convênio preci
   - Financeiro → "Guias TISS": pendências, gerar e baixar a guia, importar a resposta e acompanhar a situação;
   - Convênios: código do prestador e o botão "Dados TISS do hospital".
 - Ao sair uma versão nova do TISS, troque os XSD e gere de novo `src/lib/tissDominios.ts` (ver `docs/tiss/README.md`).
+
+## Produção
+- 2026-12-09: migration `062_tiss` aplicada no Supabase de produção.
+- Conferência depois:
+  - RLS ligada em `tiss_guides` e `tenant_tiss`;
+  - o `ligasystem_app` grava, e `anon` não lê;
+  - a coluna `insurers.tiss_provider_code` foi criada;
+  - os jobs do pg_cron estão rodando com sucesso;
+  - os avisos de segurança do Supabase estão vazios.
+- Falta o hospital cadastrar o CNES, o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos.
