@@ -187,6 +187,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Desempenho: suspensão do plano de radioterapia em lote (63 → 13 consultas)
 - [x] Desempenho: painéis com indicadores numa consulta só (Contabilidade 21 → 13, Home Care 14 → 9, Transplantes 13 → 11, Hemodiálise 12 → 11)
 - [x] Revisão de segurança: SQL, RLS, senhas/tokens e painel conferidos; CSP, cabeçalhos de segurança e limite de requisições por credencial → [[ADR-057 Revisão de segurança]]
+- [x] CPF e telefone de pacientes cifrados no banco (Vault + pgcrypto, busca por HMAC; view `patients` transparente) → [[ADR-058 CPF e telefone cifrados]]
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
 - [x] Hospedar a API no Render Free (worker roda no Supabase) → [[Deploy no Render]] — no ar em https://ligasystem-api.onrender.com

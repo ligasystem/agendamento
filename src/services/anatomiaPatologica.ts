@@ -136,7 +136,7 @@ export async function painelAp(db: Db, ctx: Ctx, q: z.infer<typeof listaApSchema
                                           todos: ['coletado', 'enviado', 'laudado', 'comunicado', 'cancelado'] };
   const busca = q.busca ? `%${q.busca}%` : null;
   const { rows } = await db.query(
-    `${EXAME_SQL} WHERE e.status = ANY($2) AND ($3::text IS NULL OR e.code ILIKE $3 OR p.name ILIKE $3 OR p.cpf = $4)
+    `${EXAME_SQL} WHERE e.status = ANY($2) AND ($3::text IS NULL OR e.code ILIKE $3 OR p.name ILIKE $3 OR p.cpf_hash = private.pii_hash($4))
       ORDER BY CASE e.status WHEN 'laudado' THEN 0 WHEN 'coletado' THEN 1 WHEN 'enviado' THEN 2 ELSE 3 END, e.collected_at LIMIT 500`,
     [ctx.timezone, sit[q.situacao], busca, q.busca ?? null]);
   // casos do prazo de 60 dias: diagnósticos iniciais do último ano e os ainda sem tratamento
@@ -188,7 +188,7 @@ export async function registrarColeta(db: Db, ctx: Ctx, b: z.infer<typeof coleta
     appointmentId = a.id; patientId = a.patient_id;
   }
   if (b.paciente_cpf) {
-    const { rows: [p] } = await db.query(`SELECT id FROM patients WHERE cpf = $1`, [b.paciente_cpf]);
+    const { rows: [p] } = await db.query(`SELECT id FROM patients WHERE cpf_hash = private.pii_hash($1)`, [b.paciente_cpf]);
     if (!p) throw new AppError(404, 'PACIENTE_NAO_ENCONTRADO', 'Paciente não encontrado pelo CPF');
     if (patientId && patientId !== p.id) throw new AppError(422, 'PACIENTE_DIVERGENTE', 'O CPF não é do paciente do atendimento informado');
     patientId = p.id;

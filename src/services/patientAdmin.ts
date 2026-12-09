@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError } from '../lib/errors.js';
-import { isValidCpf, normalizePhone } from '../lib/format.js';
+import { isValidCpf, maskCpf, maskPhone, normalizePhone } from '../lib/format.js';
 import { cnsValido } from '../lib/cns.js';
 import { audit } from './audit.js';
 
@@ -40,9 +40,9 @@ export async function searchPatients(db: Db, term: string) {
   let where: string;
   let arg: string;
   if (/^[\d.\-\s]+$/.test(t) && digits.length === 11 && isValidCpf(digits)) {
-    where = 'p.cpf = $1'; arg = digits;
+    where = 'p.cpf_hash = private.pii_hash($1)'; arg = digits;
   } else if (/^[+\d()\-\s]+$/.test(t) && digits.length >= 10) {
-    where = 'p.phone_whatsapp = $1'; arg = normalizePhone(t);
+    where = 'p.phone_hash = private.pii_hash($1)'; arg = normalizePhone(t);
   } else {
     where = 'p.name ILIKE $1 OR p.medical_record ILIKE $1 OR p.cpf LIKE $1';
     arg = `%${t.replace(/[%_\\]/g, (c) => '\\' + c)}%`;
@@ -120,7 +120,9 @@ export async function updatePatient(db: Db, ctx: Ctx, id: string, b: UpdateInput
   const after = await getPatient(db, id);
   const diff = Object.fromEntries(Object.keys(after)
     .filter((k) => after[k] !== before[k])
-    .map((k) => [k, { de: before[k], para: after[k] }]));
+    // CPF e telefone ficam cifrados no banco: a auditoria guarda só a forma mascarada
+    .map((k) => [k, k === 'cpf' ? { de: maskCpf(before[k]), para: maskCpf(after[k]) }
+                  : k === 'telefone' ? { de: maskPhone(before[k]), para: maskPhone(after[k]) } : { de: before[k], para: after[k] }]));
   if (Object.keys(diff).length)
     await audit(db, ctx, { entity: 'patient', entityId: id, action: 'atualizacao_cadastro', diff });
   return after;
