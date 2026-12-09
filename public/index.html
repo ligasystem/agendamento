@@ -55,6 +55,7 @@
         <button data-tab="financeiro">Financeiro</button>
         <button data-tab="tesouraria" data-apac-sol>Caixa</button>
         <button data-tab="apac">SUS APAC</button>
+        <button data-tab="aih">SUS AIH</button>
         <button data-tab="bpa" data-apac-fat>SUS BPA</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
         <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
@@ -219,6 +220,21 @@
         <div id="finList"></div>
       </section>
       <!-- SUS APAC (oncologia) -->
+      <section id="tab-aih" class="tab" hidden>
+        <div class="toolbar">
+          <button id="aiNovo" class="primary">Novo laudo de AIH</button>
+          <select id="aiSituacao"><option value="abertas">Em andamento</option><option value="solicitada">Laudos solicitados</option><option value="internado">Internados</option><option value="alta">Altas aguardando lote</option><option value="apresentada">Apresentadas</option><option value="rejeitada">Rejeitadas</option><option value="aprovada">Aprovadas</option><option value="todas">Todas</option></select>
+          <input id="aiComp" type="month" title="Competência do lote">
+          <button id="aiLote">Fechar lote da competência</button>
+          <button id="aiRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Laudo com CNS, procedimento SIGTAP hospitalar e CID; o faturamento registra a AIH autorizada pelo gestor (13 dígitos). A alta informa o motivo de saída do SIH, o procedimento realizado (mudança só autorizada), as diárias de UTI e a justificativa de longa permanência. O lote por competência reúne as altas no prazo de 6 competências e gera o CSV para o SISAIH01; o retorno do SIH registra aprovação com valor ou rejeição, e a rejeitada é corrigida para o próximo lote.</p>
+        <div id="aiResumo" class="ld-resumo"></div>
+        <div id="aiLista"></div>
+        <h3 class="mn-h">Lotes por competência</h3>
+        <div id="aiLotes"></div>
+      </section>
+
       <section id="tab-apac" class="tab" hidden>
         <div class="toolbar">
           <select id="apSituacao">

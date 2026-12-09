@@ -2946,6 +2946,112 @@ async function main() {
   check('autorização revogada; de novo → 409', cf_rv.body?.revogada === true
         && (await call('admin', 'POST', `/api/v1/comfort/companion-auth/${cf_au.body?.id}/revoke`)).body?.erro?.codigo === 'JA_REVOGADA');
 
+  section('11zw. SUS AIH: laudo com CNS e caráter, autorização do gestor, internação, alta, lote por competência e retorno do SIH');
+  const ai_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'faturamento') => call(role, 'POST', `/api/v1/aih${path}`, b);
+  const ai_pac = async (n: number, nome: string) => (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(n), nome })).body?.id;
+  const ai_E = await ai_pac(1040, 'Elisa Eletiva AIH'), ai_U = await ai_pac(1041, 'Ulisses Urgência AIH'), ai_L = await ai_pac(1042, 'Lauro Longa AIH'),
+        ai_N = await ai_pac(1043, 'Nair Negada AIH'), ai_O = await ai_pac(1044, 'Otto Antiga AIH');
+  const ai_comp = today().slice(0, 7);
+  const ai_cs = (c: string, n: number) => { const [a, m] = c.split('-').map(Number); const t = a * 12 + (m - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+  const ai_base = { carater: 'eletivo', procedimento_sigtap: '04.07.03.002-6', procedimento_nome: 'Colecistectomia', cid_principal: 'k802',
+    justificativa: 'Colelitíase sintomática com cólicas biliares de repetição, indicação cirúrgica', medico_id: '30000000-0000-4000-8000-000000000001', media_permanencia: 3 };
+  const ai_laudo = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => ai_post('', b, role);
+  check('laudo: sem CNS → 422; SIGTAP do grupo 02 → 400; enfermeira como médica → 422; faturamento não emite → 403',
+        (await ai_laudo({ ...ai_base, paciente: { id: ai_E } })).body?.erro?.codigo === 'CNS_OBRIGATORIO'
+        && (await ai_laudo({ ...ai_base, paciente: { id: ai_E }, cns_paciente: '700000000000005', procedimento_sigtap: '0201010011' })).status === 400
+        && (await ai_laudo({ ...ai_base, paciente: { id: ai_E }, cns_paciente: '700000000000005', medico_id: '30000000-0000-4000-8000-000000000006' })).body?.erro?.codigo === 'MEDICO_INVALIDO'
+        && (await ai_laudo({ ...ai_base, paciente: { id: ai_E }, cns_paciente: '700000000000005' }, 'faturamento')).status === 403);
+  check('eletivo com data de internação → 400; urgência internada há 4 dias → 422',
+        (await ai_laudo({ ...ai_base, paciente: { id: ai_E }, cns_paciente: '700000000000005', data_internacao: today() })).status === 400
+        && (await ai_laudo({ ...ai_base, paciente: { id: ai_U }, cns_paciente: '700000001000009', carater: 'urgencia', data_internacao: addD(today(), -4) })).body?.erro?.codigo === 'LAUDO_FORA_DO_PRAZO');
+  const ai_e1 = await ai_laudo({ ...ai_base, paciente: { id: ai_E }, cns_paciente: '700000000000005' });
+  check('laudo eletivo: LA-AAAA-NNNNNN, CID normalizado K80.2, SIGTAP formatado, CNS gravado no cadastro', ai_e1.status === 201 && /^LA-\d{4}-000001$/.test(ai_e1.body.codigo)
+        && ai_e1.body.cid_principal === 'K80.2' && ai_e1.body.procedimento.codigo === '04.07.03.002-6' && ai_e1.body.paciente.cns === '700000000000005' && ai_e1.body.situacao === 'solicitada', ai_e1.body);
+  check('segundo laudo com AIH em aberto → 409', (await ai_laudo({ ...ai_base, paciente: { id: ai_E } })).body?.erro?.codigo === 'AIH_EM_ABERTO');
+  const ai_aut = (id: string, numero: string, data = today(), role: Parameters<typeof call>[0] = 'faturamento') => ai_post(`/${id}/authorize`, { numero, data }, role);
+  check('autorização: recepção → 403; 12 dígitos → 400; data futura → 422', (await ai_aut(ai_e1.body?.id, '3526100000011', today(), 'recepcao')).status === 403
+        && (await ai_aut(ai_e1.body?.id, '352610000001')).status === 400 && (await ai_aut(ai_e1.body?.id, '3526100000011', addD(today(), 1))).body?.erro?.codigo === 'DATA_INVALIDA');
+  const ai_ea = await ai_aut(ai_e1.body?.id, '3526100000011');
+  check('eletiva autorizada (aguarda internação)', ai_ea.body?.situacao === 'autorizada' && ai_ea.body.aih === '3526100000011' && ai_ea.body.autorizada_em === today(), ai_ea.body);
+  check('internação antes da autorização → 422; internada hoje', (await ai_post(`/${ai_e1.body?.id}/admit`, { data: addD(today(), -1) }, 'recepcao')).body?.erro?.codigo === 'ANTES_DA_AUTORIZACAO'
+        && (await ai_post(`/${ai_e1.body?.id}/admit`, { data: today() }, 'recepcao')).body?.situacao === 'internado');
+  const ai_u1 = await ai_laudo({ ...ai_base, paciente: { id: ai_U }, cns_paciente: '700000001000009', carater: 'urgencia', data_internacao: addD(today(), -2),
+    procedimento_sigtap: '0303140151', procedimento_nome: 'Tratamento de pneumonias ou influenza', cid_principal: 'J18.9', media_permanencia: 6 });
+  check('urgência: número já usado → 409; autorizada vai direto para internado', ai_u1.status === 201
+        && (await ai_aut(ai_u1.body?.id, '3526100000011')).body?.erro?.codigo === 'NUMERO_EM_USO'
+        && (await ai_aut(ai_u1.body?.id, '3526100000022')).body?.situacao === 'internado', ai_u1.body);
+  const ai_alta = (id: string, b: Record<string, unknown>) => ai_post(`/${id}/discharge`, { data: today(), motivo_saida: '12', ...b }, 'recepcao');
+  check('alta: antes da internação → 422; futura → 422; procedimento trocado sem autorização → 422; UTI acima das diárias → 422',
+        (await ai_alta(ai_u1.body?.id, { data: addD(today(), -3) })).body?.erro?.codigo === 'ALTA_ANTES_DA_INTERNACAO'
+        && (await ai_alta(ai_u1.body?.id, { data: addD(today(), 1) })).body?.erro?.codigo === 'DATA_FUTURA'
+        && (await ai_alta(ai_u1.body?.id, { procedimento_realizado: '0303140160', procedimento_realizado_nome: 'Outro tratamento' })).body?.erro?.codigo === 'MUDANCA_SEM_AUTORIZACAO'
+        && (await ai_alta(ai_u1.body?.id, { uti_dias: 5 })).body?.erro?.codigo === 'UTI_EXCEDE');
+  const ai_ua = await ai_alta(ai_u1.body?.id, { uti_dias: 1 });
+  check('alta melhorado: 2 diárias, 1 de UTI, competência do mês da alta', ai_ua.body?.situacao === 'alta' && ai_ua.body.permanencia === 2 && ai_ua.body.uti_dias === 1
+        && ai_ua.body.competencia === ai_comp && ai_ua.body.motivo_saida_nome === 'Alta melhorado' && ai_ua.body.apresentar_ate === ai_cs(ai_comp, 5), ai_ua.body);
+  const ai_ma = await ai_alta(ai_e1.body?.id, { procedimento_realizado: '0407030034', procedimento_realizado_nome: 'Colecistectomia videolaparoscópica',
+    autorizacao_mudanca: 'Laudo de mudança autorizado pelo gestor em ' + today() });
+  check('mudança de procedimento com autorização: registrada e avisada', ai_ma.body?.realizado?.mudanca === true && ai_ma.body.realizado.codigo === '04.07.03.003-4'
+        && ai_ma.body.avisos.some((a: string) => /Mudança de procedimento/.test(a)), ai_ma.body);
+  const ai_l1 = await ai_laudo({ ...ai_base, paciente: { id: ai_L }, cns_paciente: '700000002000029', carater: 'urgencia', data_internacao: addD(today(), -3),
+    procedimento_sigtap: '0303060212', procedimento_nome: 'Tratamento de insuficiência cardíaca', cid_principal: 'I50.0', media_permanencia: 1 });
+  await ai_aut(ai_l1.body?.id, '3526100000033');
+  check('3 diárias com média de 1: sem justificativa → 422', (await ai_alta(ai_l1.body?.id, { motivo_saida: '41' })).body?.erro?.codigo === 'PERMANENCIA_SEM_JUSTIFICATIVA');
+  const ai_la = await ai_alta(ai_l1.body?.id, { motivo_saida: '41', justificativa_permanencia: 'Instabilidade hemodinâmica com necessidade de drogas vasoativas' });
+  check('óbito com longa permanência justificada: avisos de DO e de longa permanência', ai_la.body?.situacao === 'alta' && ai_la.body.longa_permanencia
+        && ai_la.body.avisos.some((a: string) => /Declaração de Óbito/.test(a)) && ai_la.body.avisos.some((a: string) => /Longa permanência \(3 dias/.test(a)), ai_la.body);
+  const ai_n1 = await ai_laudo({ ...ai_base, paciente: { id: ai_N }, cns_paciente: '700000003000049' });
+  check('negativa com motivo; cancelar a negada → 409', (await ai_post(`/${ai_n1.body?.id}/deny`, { motivo: 'Procedimento sem cota no mês' })).body?.situacao === 'negada'
+        && (await ai_post(`/${ai_n1.body?.id}/cancel`, { motivo: 'Desistência do paciente' }, 'recepcao')).body?.erro?.codigo === 'TRANSICAO_INVALIDA');
+  const ai_n2 = await ai_laudo({ ...ai_base, paciente: { id: ai_N } });
+  check('novo laudo após a negativa; cancelado com motivo', ai_n2.status === 201
+        && (await ai_post(`/${ai_n2.body?.id}/cancel`, { motivo: 'Paciente transferido para outro hospital' }, 'recepcao')).body?.situacao === 'cancelada');
+
+  // alta antiga, fora do prazo de apresentação
+  const ai_o1 = await ai_laudo({ ...ai_base, paciente: { id: ai_O }, cns_paciente: '700000004000069', carater: 'urgencia', data_internacao: today(), media_permanencia: 2 });
+  await ai_aut(ai_o1.body?.id, '3526100000044'); await ai_alta(ai_o1.body?.id, {});
+  const ai_velha = ai_cs(ai_comp, -7);
+  const ai_cl = await pool.connect();
+  await ai_cl.query('BEGIN'); await ai_cl.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await ai_cl.query(`UPDATE aih_requests SET admission_date = $2::date, discharge_date = $2::date + 1, authorized_on = $2::date, competence = $3 WHERE id = $1`, [ai_o1.body?.id, `${ai_velha}-05`, ai_velha]);
+  await ai_cl.query('COMMIT'); ai_cl.release();
+  const ai_p0 = (await call('faturamento', 'GET', '/api/v1/aih/dashboard')).body;
+  check('painel: 3 altas no prazo da competência e 1 fora do prazo', ai_p0?.altas_aguardando_lote?.por_competencia?.[ai_comp] === 3
+        && ai_p0.altas_aguardando_lote.fora_do_prazo.some((a: any) => a.id === ai_o1.body?.id) && ai_p0.por_situacao.negada === 1 && ai_p0.por_situacao.cancelada === 1, ai_p0?.altas_aguardando_lote);
+  check('lote: recepção → 403; competência futura → 422', (await ai_post('/batches', { competencia: ai_comp }, 'recepcao')).status === 403
+        && (await ai_post('/batches', { competencia: ai_cs(ai_comp, 1) })).body?.erro?.codigo === 'COMPETENCIA_FUTURA');
+  const ai_lt = await ai_post('/batches', { competencia: ai_comp });
+  check('lote da competência: 3 AIHs, a antiga fica fora do prazo', ai_lt.status === 201 && ai_lt.body.aihs === 3 && ai_lt.body.fora_do_prazo.length === 1
+        && ai_lt.body.fora_do_prazo[0].competencia === ai_velha, ai_lt.body);
+  check('lote repetido → 409; competência anterior sem altas no prazo → 422', (await ai_post('/batches', { competencia: ai_comp })).body?.erro?.codigo === 'LOTE_JA_FECHADO'
+        && (await ai_post('/batches', { competencia: ai_cs(ai_comp, -1) })).body?.erro?.codigo === 'LOTE_VAZIO');
+  const ai_csv = await fetch(`${BASE}/api/v1/aih/batches/${ai_lt.body?.id}/export`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+  const ai_txt = await ai_csv.text();
+  check('CSV do lote: 3 linhas, número da AIH, CID, mudança autorizada e motivo de saída', ai_csv.status === 200 && ai_csv.headers.get('x-total-linhas') === '3'
+        && /numero_aih;carater/.test(ai_txt) && ai_txt.includes('3526100000011') && ai_txt.includes('K80.2') && ai_txt.includes('Laudo de mudança autorizado') && ai_txt.includes('41-Óbito'), ai_txt.slice(0, 300));
+  const ai_ret = (id: string, b: Record<string, unknown>) => ai_post(`/${id}/return`, b);
+  check('retorno: AIH fora do lote → 409; aprovada sem valor → 400', (await ai_ret(ai_o1.body?.id, { resultado: 'aprovada', valor: 100 })).body?.erro?.codigo === 'TRANSICAO_INVALIDA'
+        && (await ai_ret(ai_u1.body?.id, { resultado: 'aprovada' })).status === 400);
+  const ai_r1 = await ai_ret(ai_u1.body?.id, { resultado: 'aprovada', valor: 1234.56 });
+  const ai_r2 = await ai_ret(ai_e1.body?.id, { resultado: 'rejeitada', motivo: 'CID principal incompatível com o procedimento' });
+  check('aprovada com valor; rejeitada com motivo', ai_r1.body?.situacao === 'aprovada' && ai_r1.body.valor_aprovado === 1234.56 && ai_r2.body?.situacao === 'rejeitada', [ai_r1.body, ai_r2.body]);
+  const ai_rp = await ai_post(`/${ai_e1.body?.id}/resubmit`, { correcao: 'CID principal corrigido conforme a descrição cirúrgica', cid_principal: 'K80.1' });
+  check('rejeitada corrigida: volta para o próximo lote com o novo CID', ai_rp.body?.situacao === 'alta' && ai_rp.body.cid_principal === 'K80.1' && ai_rp.body.lote === null && ai_rp.body.apresentacoes === 1, ai_rp.body);
+  await ai_ret(ai_l1.body?.id, { resultado: 'rejeitada', motivo: 'Permanência incompatível' });
+  const ai_c2 = await pool.connect();
+  await ai_c2.query('BEGIN'); await ai_c2.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+  await ai_c2.query(`UPDATE aih_requests SET competence = $2 WHERE id = $1`, [ai_l1.body?.id, ai_velha]);
+  await ai_c2.query('COMMIT'); ai_c2.release();
+  check('reapresentação fora do prazo de 6 competências → 422', (await ai_post(`/${ai_l1.body?.id}/resubmit`, { correcao: 'Justificativa ampliada' })).body?.erro?.codigo === 'FORA_DO_PRAZO');
+  const ai_ls = (await call('faturamento', 'GET', '/api/v1/aih/batches')).body?.lotes?.find((l: any) => l.id === ai_lt.body?.id);
+  check('lote: 1 aprovada, 1 rejeitada, valor aprovado', ai_ls?.aprovadas === 1 && ai_ls.rejeitadas === 1 && ai_ls.valor_aprovado === 1234.56 && ai_ls.aihs === 3, ai_ls);
+  const ai_p1 = (await call('recepcao', 'GET', '/api/v1/aih/dashboard')).body;
+  check('painel: rejeição, valor, mortalidade, mudança de procedimento e rejeitada para corrigir', ai_p1?.doze_meses?.retornadas === 3 && ai_p1.doze_meses.rejeicao_pct === 66.7
+        && ai_p1.doze_meses.valor_aprovado === 1234.56 && ai_p1.doze_meses.mortalidade_pct > 0 && ai_p1.doze_meses.mudancas_de_procedimento === 1
+        && ai_p1.rejeitadas_para_corrigir.some((a: any) => a.id === ai_l1.body?.id) && ai_p1.altas_aguardando_lote.total === 2, ai_p1?.doze_meses);
+  const ai_lst = (await call('recepcao', 'GET', `/api/v1/aih?situacao=todas&competencia=${ai_comp}`)).body;
+  check('lista por competência', ai_lst?.aihs?.length === 2 && ai_lst.aihs.every((a: any) => a.competencia === ai_comp), ai_lst?.aihs?.map((a: any) => a.competencia));
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
