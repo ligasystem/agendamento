@@ -20,7 +20,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
-import { depreciacaoCompetencia } from './patrimonio.js';
+import { depreciacaoCompetencias } from './patrimonio.js';
 
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
 const hojeDe = (ctx: Ctx) => new Date().toLocaleDateString('sv-SE', { timeZone: ctx.timezone });
@@ -295,7 +295,13 @@ type Estorno = { id: string; codigo: string; motivo: string };
 
 /** Fatos do operacional da competência ainda sem lançamento, e lançamentos de integração cujo fato deixou de existir. */
 async function pendencias(db: Db, ctx: Ctx, comp: string) {
-  const ini = `${comp}-01`, fim = fimDoMes(comp);
+  return (await pendenciasDe(db, ctx, [comp])).get(comp)!;
+}
+
+/** Mesma apuração para várias competências, com as consultas cobrindo o intervalo todo. */
+async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
+  const ord = [...new Set(comps)].sort();
+  const ini = `${ord[0]}-01`, fim = fimDoMes(ord[ord.length - 1]);
   const fatos: Fato[] = [];
   const { rows: prov } = await db.query(
     `SELECT p.id, p.category, p.description, p.amount::float AS amount, p.due_date::text AS d, s.name AS fornecedor, p.installment, p.installments
@@ -330,11 +336,14 @@ async function pendencias(db: Db, ctx: Ctx, comp: string) {
     if (c.v <= 0) continue;
     fatos.push({ origem: 'convenio', ref: c.id, data: c.d, historico: `Repasse ${c.name}: demonstrativo ${c.statement_number}`, partidas: [['bancos', r2(c.v), 'D'], ['receita_convenios', r2(c.v), 'C']] });
   }
-  const dep = await depreciacaoCompetencia(db, comp);
-  const totalDep = r2([...dep.porCentro.values()].reduce((s, v) => s + v, 0) + dep.semCentro);
-  if (totalDep > 0)
-    fatos.push({ origem: 'depreciacao', ref: comp, data: fim, historico: `Depreciação do imobilizado ${comp.slice(5)}/${comp.slice(0, 4)}`,
-      partidas: [['depreciacao_despesa', totalDep, 'D'], ['depreciacao_acumulada', totalDep, 'C']] });
+  const deps = await depreciacaoCompetencias(db, ord);
+  for (const comp of ord) {
+    const dep = deps.get(comp)!;
+    const totalDep = r2([...dep.porCentro.values()].reduce((s, v) => s + v, 0) + dep.semCentro);
+    if (totalDep > 0)
+      fatos.push({ origem: 'depreciacao', ref: comp, data: fimDoMes(comp), historico: `Depreciação do imobilizado ${comp.slice(5)}/${comp.slice(0, 4)}`,
+        partidas: [['depreciacao_despesa', totalDep, 'D'], ['depreciacao_acumulada', totalDep, 'C']] });
+  }
   // Uma consulta só para saber o que já foi lançado (em qualquer competência: a data do fato pode ter mudado).
   const { rows: ja } = fatos.length ? await db.query(
     `SELECT origin || ':' || source_ref AS k FROM accounting_entries WHERE status = 'lancado' AND source_ref = ANY($1::text[])`,
@@ -342,18 +351,20 @@ async function pendencias(db: Db, ctx: Ctx, comp: string) {
   const lancados = new Set(ja.map((r: any) => r.k));
   fatos.splice(0, fatos.length, ...fatos.filter((f) => !lancados.has(`${f.origem}:${f.ref}`)));
   // lançamentos de integração cujo fato foi desfeito (título cancelado, demonstrativo estornado)
-  const estornos: Estorno[] = [];
+  const out = new Map(ord.map((c) => [c, { fatos: [] as Fato[], estornos: [] as Estorno[] }]));
+  for (const f of fatos) out.get(f.data.slice(0, 7))?.fatos.push(f);
   const { rows: desfeitos } = await db.query(
-    `SELECT e.id, e.code, e.origin FROM accounting_entries e
-      WHERE e.status = 'lancado' AND e.competence = $1 AND (
+    `SELECT e.id, e.code, e.origin, e.competence FROM accounting_entries e
+      WHERE e.status = 'lancado' AND e.competence = ANY($1::text[]) AND (
         (e.origin = 'contas_pagar_provisao' AND EXISTS (SELECT 1 FROM payables p WHERE p.id::text = e.source_ref AND p.status = 'cancelado'))
-        OR (e.origin = 'convenio' AND EXISTS (SELECT 1 FROM insurer_payments ip WHERE ip.id::text = e.source_ref AND ip.status = 'estornado')))`, [comp]);
-  for (const d of desfeitos) estornos.push({ id: d.id, codigo: d.code, motivo: d.origin === 'convenio' ? 'Demonstrativo de convênio estornado' : 'Conta a pagar cancelada' });
-  return { fatos, estornos };
+        OR (e.origin = 'convenio' AND EXISTS (SELECT 1 FROM insurer_payments ip WHERE ip.id::text = e.source_ref AND ip.status = 'estornado')))`, [ord]);
+  for (const d of desfeitos)
+    out.get(d.competence)?.estornos.push({ id: d.id, codigo: d.code, motivo: d.origin === 'convenio' ? 'Demonstrativo de convênio estornado' : 'Conta a pagar cancelada' });
+  return out;
 }
 
-export async function previaIntegracao(db: Db, ctx: Ctx, comp: string) {
-  const { fatos, estornos } = await pendencias(db, ctx, comp);
+export async function previaIntegracao(db: Db, ctx: Ctx, comp: string, pronta?: { fatos: Fato[]; estornos: Estorno[] }) {
+  const { fatos, estornos } = pronta ?? await pendencias(db, ctx, comp);
   const porOrigem: Record<string, { quantidade: number; valor: number }> = {};
   for (const f of fatos) {
     const v = f.partidas.filter((p) => p[2] === 'D').reduce((s, p) => s + p[1], 0);
@@ -495,12 +506,14 @@ export async function painel(db: Db, ctx: Ctx) {
   const anterior = m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`;
   const plano = await listarContas(db);
   const vazio = plano.contas.length === 0;
-  const prev = vazio ? null : { atual: await previaIntegracao(db, ctx, atual), anterior: await previaIntegracao(db, ctx, anterior) };
+  const pend = vazio ? null : await pendenciasDe(db, ctx, [anterior, atual]);
+  const prev = pend ? { atual: await previaIntegracao(db, ctx, atual, pend.get(atual)), anterior: await previaIntegracao(db, ctx, anterior, pend.get(anterior)) } : null;
   const { periodos } = await listarPeriodos(db);
   const bal = vazio ? null : await balancete(db, ctx, { de: atual, ate: atual });
   const d = bal ? await dre(db, ctx, { de: atual, ate: atual }, bal) : null;
   const disp = bal?.contas.find((c) => c.codigo === '1.1.01')?.saldo_atual ?? null;
-  const { rows: [n] } = await db.query(`SELECT count(*)::int AS n FROM accounting_entries WHERE competence = $1`, [atual]);
+  // listarPeriodos já traz os lançamentos por competência (as mais recentes primeiro)
+  const n = { n: periodos.find((p) => p.competencia === atual)?.lancamentos ?? 0 };
   return {
     competencia: atual, plano_vazio: vazio, contas: plano.contas.length, integracao_sem_conta: plano.integracao_pendente.map((k) => ({ chave: k, nome: CHAVES[k as Chave] })),
     pendencias: prev ? { [atual]: { fatos: prev.atual.pendentes, estornos: prev.atual.a_estornar }, [anterior]: { fatos: prev.anterior.pendentes, estornos: prev.anterior.a_estornar } } : {},

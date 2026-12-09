@@ -435,12 +435,15 @@ export async function painel(db: Db, ctx: Ctx) {
   const d = await dia(db, ctx, {});
   const doDia = d.turnos.flatMap((t) => t.pacientes);
   const maquinas = d.maquinas;
-  const { rows: [s30] } = await db.query(
-    `SELECT count(*) FILTER (WHERE status IN ('concluida','interrompida'))::int AS sessoes, count(*) FILTER (WHERE status = 'falta')::int AS faltas,
-            count(*) FILTER (WHERE status = 'interrompida')::int AS interrompidas
-       FROM dialysis_sessions WHERE session_date > $1::date - 30`, [hoje]);
-  const { rows: comp } = await db.query(
-    `SELECT c AS tipo, count(*)::int AS n FROM dialysis_sessions, unnest(complications) c WHERE session_date > $1::date - 30 GROUP BY 1 ORDER BY 2 DESC`, [hoje]);
+  const { rows: [k] } = await db.query(
+    `SELECT
+       (SELECT row_to_json(x) FROM (
+          SELECT count(*) FILTER (WHERE status IN ('concluida','interrompida'))::int AS sessoes, count(*) FILTER (WHERE status = 'falta')::int AS faltas,
+                 count(*) FILTER (WHERE status = 'interrompida')::int AS interrompidas
+            FROM dialysis_sessions WHERE session_date > $1::date - 30) x) AS s30,
+       (SELECT COALESCE(json_agg(x ORDER BY x.n DESC), '[]') FROM (
+          SELECT c AS tipo, count(*)::int AS n FROM dialysis_sessions, unnest(complications) c WHERE session_date > $1::date - 30 GROUP BY 1) x) AS comp`, [hoje]);
+  const { s30, comp } = k;
   const mesAnt = `${somaDias(`${hoje.slice(0, 7)}-01`, -1).slice(0, 7)}-01`;
   const { rows: labs } = await db.query(
     `SELECT DISTINCT ON (l.program_id) l.* FROM dialysis_labs l JOIN dialysis_patients p ON p.id = l.program_id

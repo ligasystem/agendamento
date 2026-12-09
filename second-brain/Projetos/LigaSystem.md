@@ -185,7 +185,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Importador: fornecedores, estoque com saldo inicial (uma vez, pela contagem física) e itens por procedimento/protocolo → [[Cadastrar hospital]]
 - [x] Desempenho: cada ida ao banco custa ~95 ms (Render Virginia ↔ Supabase São Paulo); transação numa ida, pool com conexões vivas, listas e lotes sem N+1, teto de consultas por GET no e2e → [[ADR-056 Idas ao banco]]
 - [x] Desempenho: suspensão do plano de radioterapia em lote (63 → 13 consultas)
-- [ ] Desempenho: painéis com 10–20 consultas fixas (Contabilidade, Home Care, Transplantes, Hemodiálise)
+- [x] Desempenho: painéis com indicadores numa consulta só (Contabilidade 21 → 13, Home Care 14 → 9, Transplantes 13 → 11, Hemodiálise 12 → 11)
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`
 - [x] Criar API keys reais por tenant: `npm run key:create` (as de demonstração estão **desativadas** no Supabase)
 - [x] Hospedar a API no Render Free (worker roda no Supabase) → [[Deploy no Render]] — no ar em https://ligasystem-api.onrender.com

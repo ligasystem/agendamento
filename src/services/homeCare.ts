@@ -397,25 +397,29 @@ export async function painel(db: Db, ctx: Ctx) {
   const seg = segundaDe(hoje), dom = somaDias(seg, 6);
   const { admissoes } = await listar(db, ctx, { situacao: 'abertas' });
   const ativos = admissoes.filter((a) => a.situacao === 'ativo');
-  const { rows: [sem] } = await db.query(
-    `SELECT count(*) FILTER (WHERE status <> 'cancelada')::int AS previstas, count(*) FILTER (WHERE status = 'realizada')::int AS realizadas,
-            count(*) FILTER (WHERE status = 'nao_realizada')::int AS nao_realizadas, count(*) FILTER (WHERE status = 'agendada' AND scheduled_on < $3)::int AS atrasadas,
-            count(*) FILTER (WHERE status = 'agendada' AND scheduled_on = $3)::int AS hoje
-       FROM homecare_visits WHERE scheduled_on BETWEEN $1 AND $2`, [seg, dom, hoje]);
-  const { rows: [atr] } = await db.query(`SELECT count(*)::int AS n FROM homecare_visits WHERE status = 'agendada' AND scheduled_on < $1`, [hoje]);
-  const { rows: motivos } = await db.query(
-    `SELECT missed_reason AS motivo, count(*)::int AS n FROM homecare_visits WHERE status = 'nao_realizada' AND scheduled_on > $1::date - 28 GROUP BY 1 ORDER BY 2 DESC`, [hoje]);
-  const { rows: inter } = await db.query(
-    `SELECT v.id, v.scheduled_on::text AS data, v.category, v.intercurrence_note, v.professional, a.id AS adm_id, a.code, pt.name
-       FROM homecare_visits v JOIN homecare_admissions a ON a.id = v.admission_id JOIN patients pt ON pt.id = a.patient_id
-      WHERE v.intercurrence AND v.scheduled_on > $1::date - 7 ORDER BY v.scheduled_on DESC`, [hoje]);
-  const { rows: altas } = await db.query(
-    `SELECT discharge_reason AS motivo, count(*)::int AS n FROM homecare_admissions
-      WHERE status = 'alta' AND date_trunc('month', discharged_at AT TIME ZONE $2) = date_trunc('month', $1::date) GROUP BY 1 ORDER BY 2 DESC`, [hoje, ctx.timezone]);
-  const { rows: [sem_agenda] } = await db.query(
-    `SELECT count(*)::int AS n FROM homecare_admissions a WHERE a.status = 'ativo'
-        AND EXISTS (SELECT 1 FROM homecare_plan p WHERE p.admission_id = a.id AND p.visits_per_week > 0)
-        AND NOT EXISTS (SELECT 1 FROM homecare_visits v WHERE v.admission_id = a.id AND v.scheduled_on BETWEEN $1 AND $2)`, [seg, dom]);
+  // indicadores numa ida ao banco: cada bloco é uma subconsulta (linha ou lista em JSON)
+  const { rows: [k] } = await db.query(
+    `SELECT
+       (SELECT row_to_json(x) FROM (
+          SELECT count(*) FILTER (WHERE status <> 'cancelada')::int AS previstas, count(*) FILTER (WHERE status = 'realizada')::int AS realizadas,
+                 count(*) FILTER (WHERE status = 'nao_realizada')::int AS nao_realizadas, count(*) FILTER (WHERE status = 'agendada' AND scheduled_on < $3)::int AS atrasadas,
+                 count(*) FILTER (WHERE status = 'agendada' AND scheduled_on = $3)::int AS hoje
+            FROM homecare_visits WHERE scheduled_on BETWEEN $1 AND $2) x) AS sem,
+       (SELECT count(*)::int FROM homecare_visits WHERE status = 'agendada' AND scheduled_on < $3) AS atrasadas,
+       (SELECT COALESCE(json_agg(x ORDER BY x.n DESC), '[]') FROM (
+          SELECT missed_reason AS motivo, count(*)::int AS n FROM homecare_visits WHERE status = 'nao_realizada' AND scheduled_on > $3::date - 28 GROUP BY 1) x) AS motivos,
+       (SELECT COALESCE(json_agg(x ORDER BY x.data DESC), '[]') FROM (
+          SELECT v.id, v.scheduled_on::text AS data, v.category, v.intercurrence_note, v.professional, a.id AS adm_id, a.code, pt.name
+            FROM homecare_visits v JOIN homecare_admissions a ON a.id = v.admission_id JOIN patients pt ON pt.id = a.patient_id
+           WHERE v.intercurrence AND v.scheduled_on > $3::date - 7) x) AS inter,
+       (SELECT COALESCE(json_agg(x ORDER BY x.n DESC), '[]') FROM (
+          SELECT discharge_reason AS motivo, count(*)::int AS n FROM homecare_admissions
+           WHERE status = 'alta' AND date_trunc('month', discharged_at AT TIME ZONE $4) = date_trunc('month', $3::date) GROUP BY 1) x) AS altas,
+       (SELECT count(*)::int FROM homecare_admissions a WHERE a.status = 'ativo'
+           AND EXISTS (SELECT 1 FROM homecare_plan p WHERE p.admission_id = a.id AND p.visits_per_week > 0)
+           AND NOT EXISTS (SELECT 1 FROM homecare_visits v WHERE v.admission_id = a.id AND v.scheduled_on BETWEEN $1 AND $2)) AS sem_agenda`,
+    [seg, dom, hoje, ctx.timezone]);
+  const { sem, motivos, inter, altas } = k, atr = { n: k.atrasadas }, sem_agenda = { n: k.sem_agenda };
   return {
     ativos: ativos.length, suspensos: admissoes.filter((a) => a.situacao === 'suspenso').length,
     por_complexidade: { alta: ativos.filter((a) => a.complexidade === 'alta').length, media: ativos.filter((a) => a.complexidade === 'media').length,
