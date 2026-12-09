@@ -229,6 +229,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Planejamento estratégico:** planos de ação com origem (planejamento, auditoria, acreditação, ouvidoria, segurança do
   paciente, indicador), responsável e período; ações 5W2H dentro do período; andamento, conclusão com evidência e custo real,
   reprogramação com motivo guardando o prazo original; painel de atrasos, % no prazo e custo. Ver ADR-045.
+- **BSC (Balanced Scorecard):** objetivos nas 4 perspectivas e indicadores com fórmula, fonte, sentido, periodicidade,
+  meta e tolerância; medição por período guardando a meta da época; farol verde/amarelo/vermelho com análise crítica
+  obrigatória no vermelho; correção e troca de meta só pelo admin, com motivo; alertas de medição pendente e de vermelho
+  sem plano de ação (vínculo com o Planejamento). Ver ADR-046.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,122 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ BSC (Balanced Scorecard)
+const SC_PERSP = { financeira: 'Financeira', clientes: 'Clientes (pacientes)', processos: 'Processos internos', aprendizado: 'Aprendizado e crescimento' };
+const SC_UN = { percentual: '%', numero: '', moeda: 'R$', dias: 'dias', horas: 'h', minutos: 'min' };
+const SC_TEND = { melhorou: '▲ melhorou', piorou: '▼ piorou', estavel: '= estável' };
+const scAdm = () => state.me.papel === 'admin';
+const scNum = (v) => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+const scVal = (v, u) => (v == null ? '—' : u === 'moeda' ? brl(v) : `${scNum(v)}${SC_UN[u] ? (u === 'percentual' ? '%' : ` ${SC_UN[u]}`) : ''}`);
+const scPer = (p) => (p ? p.split('-').reverse().join('/') : '—');
+let scMapa = null, scAberto = null;
+const scMedir = async (i) => {
+  const f = await ask(`Medição · ${i.codigo} ${i.nome}`, `<p class="muted small">Meta ${scVal(i.meta, i.unidade)} (${i.sentido === 'maior_melhor' ? 'maior é melhor' : 'menor é melhor'}, tolerância ${num(i.tolerancia_pct)}%) · ${i.periodicidade}${i.periodicidade === 'trimestral' ? ': informe o 1º mês do trimestre' : ''}. Fora da tolerância exige análise crítica.</p>`, [
+    { name: 'periodo', label: 'Período', type: 'month', required: true, value: (i.alertas?.medicao_pendente ?? today().slice(0, 7)) },
+    { name: 'valor', label: `Valor${SC_UN[i.unidade] ? ` (${SC_UN[i.unidade]})` : ''}`, type: 'number', step: 'any', required: true },
+    { name: 'analise', label: 'Análise crítica (causa e o que será feito)' }]);
+  if (!f) return;
+  await api('POST', `/bsc/indicators/${i.id}/measurements`, { periodo: f.periodo, valor: Number(f.valor), ...(f.analise ? { analise: f.analise } : {}) });
+  toast('Medição registrada'); scAtualizar();
+};
+const scIndTabela = (is) => table([
+  ['Indicador', (i) => `<b>${esc(i.codigo)}</b> ${esc(i.nome)}<div class="sub">${esc(i.responsavel)} · ${esc(i.periodicidade)}</div>`],
+  ['Meta', (i) => `${i.sentido === 'maior_melhor' ? '≥' : '≤'} ${scVal(i.meta, i.unidade)}<div class="sub">tolerância ${num(i.tolerancia_pct)}%</div>`],
+  ['Último', (i) => (i.ultima ? `${scVal(i.ultima.valor, i.unidade)}<div class="sub">${scPer(i.ultima.periodo)}${i.ultima.atingimento_pct != null ? ` · ${num(i.ultima.atingimento_pct)}% da meta` : ''}</div>` : '<span class="muted">sem medição</span>')],
+  ['Farol', (i) => `${badge(i.farol) || '—'}${i.tendencia ? `<div class="sub">${SC_TEND[i.tendencia]}</div>` : ''}`],
+  ['Série', (i) => `<div class="sc-serie">${i.serie.map((m) => `<span class="${m.farol}" title="${scPer(m.periodo)}">${scNum(m.valor)}</span>`).join('')}</div>`
+    + `${i.alertas.medicao_pendente ? `<div class="ps-alerta">medição de ${scPer(i.alertas.medicao_pendente)} pendente</div>` : ''}${i.alertas.vermelho_sem_plano ? '<div class="ps-alerta">vermelho sem plano de ação</div>' : ''}`],
+  ['', (i) => `<button class="sm primary" data-sc-med="${i.id}">Medir</button> <button class="sm" data-sc-abrir="${i.id}">Abrir</button>`],
+], is);
+const loadBsc = run(async () => {
+  const m = scMapa = await api('GET', '/bsc');
+  const r = m.resumo;
+  $('#scResumo').innerHTML = `<div><b>${r.objetivos}</b>objetivos</div><div><b>${r.indicadores}</b>indicadores</div>
+    <div><b>${r.verde}</b>verdes</div><div class="${r.amarelo ? 'warn' : ''}"><b>${r.amarelo}</b>amarelos</div><div class="${r.vermelho ? 'err' : ''}"><b>${r.vermelho}</b>vermelhos</div>
+    <div><b>${r.sem_medicao}</b>sem medição</div><div class="${r.medicao_pendente ? 'err' : ''}"><b>${r.medicao_pendente}</b>medições pendentes</div>
+    <div class="${r.vermelho_sem_plano ? 'err' : ''}"><b>${r.vermelho_sem_plano}</b>vermelhos sem plano</div>`;
+  $('#scAlertas').innerHTML = m.alertas.length ? table([
+    ['Indicador', (a) => `<b>${esc(a.codigo)}</b> ${esc(a.nome)}<div class="sub">${esc(a.responsavel)}</div>`], ['Farol', (a) => badge(a.farol) || '—'],
+    ['Alerta', (a) => [a.medicao_pendente && `medição de ${scPer(a.medicao_pendente)} pendente`, a.vermelho_seguido && 'vermelho em 2 períodos seguidos', a.vermelho_sem_plano && 'vermelho sem plano de ação']
+      .filter(Boolean).map((t) => `<div class="ps-alerta">${t}</div>`).join('')],
+    ['', (a) => `<button class="sm" data-sc-abrir="${a.id}">Abrir</button>`],
+  ], m.alertas) : '<p class="muted small">Nenhum alerta.</p>';
+  $('#scMapa').innerHTML = m.perspectivas.map((p) => `<h3 class="sc-persp">${esc(p.nome)}</h3>${p.objetivos.length ? p.objetivos.map((o) =>
+    `<div class="sc-obj"><h4>${esc(o.codigo)} · ${esc(o.titulo)} ${badge(o.farol)} <span class="sub">${esc(o.responsavel)}</span></h4>
+     ${o.indicadores.length ? scIndTabela(o.indicadores) : '<p class="muted small">Sem indicador.</p>'}</div>`).join('') : '<p class="muted small">Nenhum objetivo nesta perspectiva.</p>'}`).join('');
+  const todos = m.perspectivas.flatMap((p) => p.objetivos.flatMap((o) => o.indicadores));
+  document.querySelectorAll('#scMapa [data-sc-med]').forEach((b) => b.onclick = run(() => scMedir(todos.find((i) => i.id === b.dataset.scMed))));
+  document.querySelectorAll('#tab-bsc [data-sc-abrir]').forEach((b) => b.onclick = () => scDetalhe(b.dataset.scAbrir));
+});
+const scDetalhe = run(async (id) => {
+  const i = await api('GET', `/bsc/indicators/${id}`);
+  scAberto = id;
+  $('#scDet').hidden = false;
+  $('#scDet').innerHTML = `<h3>${esc(i.codigo)} · ${esc(i.nome)} ${badge(i.farol)} ${i.ativo ? '' : badge('inativo')}</h3>
+    <p class="small">${esc(SC_PERSP[i.objetivo.perspectiva])} · objetivo ${esc(i.objetivo.codigo)} ${esc(i.objetivo.titulo)} · responsável ${esc(i.responsavel)}</p>
+    <p class="small"><b>Fórmula:</b> ${esc(i.formula)} · <b>Fonte:</b> ${esc(i.fonte)} · ${esc(i.periodicidade)} · linha de base ${scVal(i.linha_base, i.unidade)}
+      · meta ${i.sentido === 'maior_melhor' ? '≥' : '≤'} ${scVal(i.meta, i.unidade)} (tolerância ${num(i.tolerancia_pct)}%)</p>
+    ${i.motivo_inativacao ? `<p class="small">Inativado: ${esc(i.motivo_inativacao)}</p>` : ''}
+    <p class="small"><b>Planos de ação:</b> ${i.planos_de_acao.length ? i.planos_de_acao.map((p) => `${esc(p.codigo)} ${esc(p.titulo)}`).join('; ') : 'nenhum ativo'}</p>
+    <div class="toolbar">${i.ativo ? `<button class="sm primary" id="scMed">Medir</button>${scAdm() ? `<button class="sm" id="scMeta">Alterar meta</button>${i.farol === 'vermelho' && !i.planos_de_acao.length ? '<button class="sm" id="scPlano">Criar plano de ação</button>' : ''}<button class="sm" id="scInat">Inativar</button>` : ''}` : ''}<button class="sm" id="scFechar">Fechar</button></div>
+    ${table([
+      ['Período', (m) => scPer(m.periodo)], ['Valor', (m) => `<b>${scVal(m.valor, i.unidade)}</b>${m.correcao ? `<div class="sub">corrigido de ${scVal(m.correcao.valor_anterior, i.unidade)}: ${esc(m.correcao.motivo)}</div>` : ''}`],
+      ['Meta da época', (m) => `${scVal(m.meta, i.unidade)}<div class="sub">tol. ${num(m.tolerancia_pct)}%</div>`], ['Farol', (m) => `${badge(m.farol)}${m.atingimento_pct != null ? `<div class="sub">${num(m.atingimento_pct)}%</div>` : ''}`],
+      ['Análise crítica', (m) => esc(m.analise ?? '')], ['Registro', (m) => `${dataHora(m.registrado.em)}<div class="sub">${esc(m.registrado.por)}</div>`],
+      ['', (m) => (scAdm() ? `<button class="sm" data-sc-cor="${m.id}">Corrigir</button>` : '')],
+    ], i.serie)}`;
+  $('#scFechar').onclick = () => { $('#scDet').hidden = true; scAberto = null; };
+  if (i.ativo) $('#scMed').onclick = run(() => scMedir(i));
+  if (i.ativo && scAdm()) {
+    $('#scMeta').onclick = run(async () => {
+      const f = await ask('Alterar meta', '<p class="muted small">Vale para as próximas medições; as anteriores mantêm a meta da época.</p>', [
+        { name: 'meta', label: 'Nova meta', type: 'number', step: 'any', required: true, value: i.meta }, { name: 'tolerancia_pct', label: 'Tolerância (%)', type: 'number', step: 'any', value: i.tolerancia_pct },
+        { name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/bsc/indicators/${i.id}/target`, { meta: Number(f.meta), tolerancia_pct: Number(f.tolerancia_pct), motivo: f.motivo }); toast('Meta alterada'); scAtualizar();
+    });
+    $('#scInat').onclick = run(async () => {
+      const f = await ask('Inativar indicador', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/bsc/indicators/${i.id}/deactivate`, f); toast('Indicador inativado'); scAtualizar();
+    });
+    if ($('#scPlano')) $('#scPlano').onclick = run(async () => {
+      const f = await ask(`Plano de ação · ${i.codigo}`, '<p class="muted small">O plano fica na aba Planos de ação com origem "Indicador".</p>', [
+        { name: 'titulo', label: 'Título', required: true, value: `Recuperar ${i.nome}` }, { name: 'objetivo', label: 'Objetivo (meta mensurável)', required: true, value: `Voltar à meta de ${scVal(i.meta, i.unidade)}` },
+        { name: 'responsavel', label: 'Responsável', required: true, value: i.responsavel }, { name: 'inicio', label: 'Início', type: 'date', required: true, value: today() },
+        { name: 'fim', label: 'Fim', type: 'date', required: true, value: addDays(today(), 90) }]);
+      if (!f) return; const p = await api('POST', '/plans', { ...f, origem: 'indicador', referencia: i.codigo }); toast(`Plano ${p.codigo} criado: inclua as ações na aba Planos de ação`); scAtualizar();
+    });
+    document.querySelectorAll('#scDet [data-sc-cor]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask('Corrigir medição', '<p class="muted small">O valor anterior fica guardado.</p>', [{ name: 'valor', label: 'Valor correto', type: 'number', step: 'any', required: true },
+        { name: 'motivo', label: 'Motivo', required: true }, { name: 'analise', label: 'Análise crítica (se ficar fora da meta)' }]);
+      if (!f) return; await api('POST', `/bsc/measurements/${b.dataset.scCor}/correct`, { valor: Number(f.valor), motivo: f.motivo, ...(f.analise ? { analise: f.analise } : {}) });
+      toast('Medição corrigida'); scAtualizar();
+    }));
+  }
+});
+const scAtualizar = () => { loadBsc(); if (scAberto) scDetalhe(scAberto); };
+$('#scNovoObj').onclick = run(async () => {
+  const f = await ask('Novo objetivo estratégico', '', [{ name: 'codigo', label: 'Código (ex.: F1, C2)', required: true }, { name: 'perspectiva', label: 'Perspectiva', options: Object.entries(SC_PERSP) },
+    { name: 'titulo', label: 'Objetivo', required: true }, { name: 'descricao', label: 'Descrição' }, { name: 'responsavel', label: 'Responsável', required: true }]);
+  if (!f) return; if (!f.descricao) delete f.descricao;
+  await api('POST', '/bsc/objectives', f); toast('Objetivo criado'); loadBsc();
+});
+$('#scNovoInd').onclick = run(async () => {
+  const objs = (scMapa?.perspectivas ?? []).flatMap((p) => p.objetivos.map((o) => [o.id, `${o.codigo} · ${o.titulo}`]));
+  if (!objs.length) { toast('Cadastre um objetivo antes', true); return; }
+  const f = await ask('Novo indicador', '', [{ name: 'objetivo_id', label: 'Objetivo', options: objs }, { name: 'codigo', label: 'Código (ex.: F1.1)', required: true },
+    { name: 'nome', label: 'Nome', required: true }, { name: 'formula', label: 'Fórmula', required: true }, { name: 'fonte', label: 'Fonte do dado', required: true },
+    { name: 'unidade', label: 'Unidade', options: [['percentual', 'Percentual'], ['numero', 'Número'], ['moeda', 'Moeda (R$)'], ['dias', 'Dias'], ['horas', 'Horas'], ['minutos', 'Minutos']] },
+    { name: 'sentido', label: 'Sentido', options: [['maior_melhor', 'Maior é melhor'], ['menor_melhor', 'Menor é melhor']] },
+    { name: 'periodicidade', label: 'Periodicidade', options: [['mensal', 'Mensal'], ['trimestral', 'Trimestral']] },
+    { name: 'linha_base', label: 'Linha de base', type: 'number', step: 'any' }, { name: 'meta', label: 'Meta', type: 'number', step: 'any', required: true },
+    { name: 'tolerancia_pct', label: 'Tolerância (%)', type: 'number', step: 'any', value: 10 }, { name: 'responsavel', label: 'Responsável', required: true }]);
+  if (!f) return;
+  const b = { ...f, meta: Number(f.meta), tolerancia_pct: Number(f.tolerancia_pct || 0), ...(f.linha_base ? { linha_base: Number(f.linha_base) } : {}) };
+  if (!f.linha_base) delete b.linha_base;
+  const i = await api('POST', '/bsc/indicators', b); toast(`Indicador ${i.codigo} criado`); loadBsc();
+});
+$('#scRefresh').onclick = () => loadBsc();
 
 // ------------------------------------------------------------------ Planejamento estratégico (planos 5W2H)
 const PJ_ORIG = { planejamento: 'Planejamento estratégico', auditoria: 'Auditoria', acreditacao: 'Acreditação', ouvidoria: 'Ouvidoria', seguranca_paciente: 'Segurança do paciente', indicador: 'Indicador', outros: 'Outros' };
