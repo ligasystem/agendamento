@@ -27,6 +27,7 @@ A busca de pacientes é por CPF ou telefone exatos (recepção, agente do WhatsA
 ## Consequências
 - Aplicada em produção em 09/12/2026 (migration `056_pii_cifrada`). Os 6 pacientes decifram com a mesma impressão digital (md5) de antes. Lembretes e webhooks do pg_cron seguem sem erro. O Supabase não apontou avisos de segurança.
 - Um dump, backup ou exportação da tabela mostra só bytes cifrados e hashes.
+- Troca da chave: `SELECT private.pii_rotacionar();` como dono do banco (migration 057, [[Trocar a chave de cifra de pacientes]]). Cifra de novo e recalcula os hashes numa transação, depois atualiza o Vault.
 - **Perder o segredo do Vault = perder CPF e telefone.** Ele vai junto nos backups do projeto, cifrado. Não apagar nem recriar `ligasystem_pii_key`.
 - Coluna nova em pacientes: `ALTER TABLE patients_data` mais recriar a view `patients` e a função `private.patients_dml` (ver o fim de `056_pii_cifrada.sql`).
 - Continuam em claro, por necessidade ou por prazo:
