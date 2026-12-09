@@ -252,6 +252,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Transplantes:** lista de espera com RGCT, PRA e soro de 90 dias, ofertas da central com compatibilidade ABO e prova
   cruzada (aceite pela equipe médica, recusa com motivo), transplante de doador falecido ou vivo com isquemia fria,
   seguimento com função tardia do enxerto e painel. Ver ADR-052.
+- **Conforto e Dietas:** cardápio por refeição e consistência, mapa de dietas a partir dos leitos ocupados e da prescrição
+  da Nutrição (restrições, suplemento e alergias alimentares), jejum que suspende as refeições, refeição de acompanhante
+  por direito legal ou autorização, entrega e aceitação, pedidos de conforto com prazo e painel. Ver ADR-053.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

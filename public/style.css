@@ -245,3 +245,7 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; pad
 .checks { display: flex; flex-wrap: wrap; gap: .25rem .9rem; margin-top: .3rem; }
 .checks label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; color: var(--ink); }
 .checks input { width: auto; margin: 0; }
+/* Conforto e Dietas */
+.chip { display: inline-block; padding: 2px 8px; margin: 2px 2px 2px 0; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
+.b-prevista, .b-aberto { background: var(--warn-bg); color: var(--warn); }
+.b-atendido { background: var(--ok-bg); color: var(--ok); }

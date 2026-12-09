@@ -87,6 +87,7 @@ import * as chk from '../services/checkup.js';
 import * as hc from '../services/homeCare.js';
 import * as hd from '../services/hemodialise.js';
 import * as tpl from '../services/transplantes.js';
+import * as cd from '../services/confortoDietas.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -846,6 +847,65 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Conforto e Dietas: cardápio, mapa de dietas por refeição, jejum, refeição de acompanhante e pedidos de conforto
+api.get('/comfort/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => cd.painel(db, req.ctx))); }));
+api.get('/comfort/menus', allow(...STAFF), h(async (req, res) => {
+  const de = req.query.de ? z.string().regex(/^\d{4}-\d{2}-\d{2}$/).parse(req.query.de) : undefined;
+  res.json(await tx(req, (db) => cd.listarCardapio(db, req.ctx, de)));
+}));
+api.put('/comfort/menus', allow(...STAFF), h(async (req, res) => {
+  const b = cd.cardapioSchema.parse(req.body);
+  res.json(await tx(req, (db) => cd.salvarCardapio(db, req.ctx, b)));
+}));
+api.get('/comfort/map', allow(...STAFF), h(async (req, res) => {
+  const q = cd.mapaSchema.parse(req.query);
+  res.json(await tx(req, (db) => cd.obterMapa(db, req.ctx, q)));
+}));
+api.post('/comfort/map', allow(...STAFF), h(async (req, res) => {
+  const b = cd.mapaSchema.parse(req.body);
+  res.json(await tx(req, (db) => cd.gerarMapa(db, req.ctx, b)));
+}));
+api.post('/comfort/trays/:id/deliver', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => cd.entregar(db, req.ctx, id)));
+}));
+api.post('/comfort/trays/:id/acceptance', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = cd.aceitacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => cd.registrarAceitacao(db, req.ctx, id, b)));
+}));
+api.post('/comfort/fasts', allow(...STAFF), h(async (req, res) => {
+  const b = cd.jejumSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => cd.registrarJejum(db, req.ctx, b)));
+}));
+api.post('/comfort/fasts/:id/lift', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => cd.liberarJejum(db, req.ctx, id)));
+}));
+api.post('/comfort/companion-auth', allow('admin'), h(async (req, res) => {
+  const b = cd.autorizacaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => cd.autorizarAcompanhante(db, req.ctx, b)));
+}));
+api.post('/comfort/companion-auth/:id/revoke', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => cd.revogarAutorizacao(db, req.ctx, id)));
+}));
+api.get('/comfort/requests', allow(...STAFF), h(async (req, res) => {
+  const situacao = z.enum(['aberto', 'atendido', 'cancelado', 'todos']).default('aberto').parse(req.query.situacao);
+  res.json(await tx(req, (db) => cd.listarPedidos(db, req.ctx, situacao)));
+}));
+api.post('/comfort/requests', allow(...STAFF), h(async (req, res) => {
+  const b = cd.pedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => cd.abrirPedido(db, req.ctx, b)));
+}));
+api.post('/comfort/requests/:id/close', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = cd.fecharPedidoSchema.parse(req.body);
+  res.json(await tx(req, (db) => cd.fecharPedido(db, req.ctx, id, b)));
+}));
+api.get('/comfort/patients/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => cd.obterPaciente(db, req.ctx, id)));
 }));
 
 // Transplantes: lista de espera, ofertas da central (ABO e prova cruzada), transplante e seguimento
