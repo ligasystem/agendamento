@@ -83,6 +83,7 @@ import * as pln from '../services/planejamento.js';
 import * as bsc from '../services/bsc.js';
 import * as lic from '../services/licitacoes.js';
 import * as inv from '../services/investimentos.js';
+import * as chk from '../services/checkup.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -842,6 +843,46 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Check-up: pacotes, pedidos, vínculo com a agenda, devolutiva e rateio do preço
+api.get('/checkup/packages', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => chk.listarPacotes(db))); }));
+api.post('/checkup/packages', allow('admin'), h(async (req, res) => {
+  const b = chk.pacoteSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => chk.criarPacote(db, req.ctx, b)));
+}));
+api.post('/checkup/packages/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = chk.pacoteAjusteSchema.parse(req.body);
+  res.json(await tx(req, (db) => chk.ajustarPacote(db, req.ctx, id, b)));
+}));
+api.get('/checkup/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => chk.painel(db, req.ctx))); }));
+api.get('/checkup/orders', allow(...STAFF), h(async (req, res) => {
+  const q = chk.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => chk.listar(db, req.ctx, q)));
+}));
+api.post('/checkup/orders', allow('recepcao'), h(async (req, res) => {
+  const b = chk.pedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => chk.abrirPedido(db, req.ctx, b)));
+}));
+api.get('/checkup/orders/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => chk.obterPedido(db, req.ctx, id)));
+}));
+api.post('/checkup/items/:id/link', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = chk.vinculoSchema.parse(req.body);
+  res.json(await tx(req, (db) => chk.vincular(db, req.ctx, id, b)));
+}));
+api.post('/checkup/items/:id/waive', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = chk.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => chk.dispensar(db, req.ctx, id, b)));
+}));
+api.post('/checkup/orders/:id/complete', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => chk.concluir(db, req.ctx, id)));
+}));
+api.post('/checkup/orders/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = chk.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => chk.cancelar(db, req.ctx, id, b)));
 }));
 
 // Projetos de investimento: fluxo de caixa, VPL/TIR/payback, aprovação, desembolsos e pós-avaliação

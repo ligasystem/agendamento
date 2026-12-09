@@ -169,7 +169,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2200,6 +2200,107 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Check-up
+const CK_ETAPA = { agendando: 'agendando', em_exames: 'em exames', aguardando_devolutiva: 'aguardando devolutiva', pronto_para_concluir: 'pronto para concluir', concluido: 'concluído', cancelado: 'cancelado',
+  pendente: 'pendente', agendado: 'agendado', realizado: 'realizado', dispensado: 'dispensado' };
+const ckAdm = () => state.me.papel === 'admin';
+const ckRec = () => ['admin', 'recepcao'].includes(state.me.papel);
+const ckData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const ckEtapa = (e) => `<span class="badge">${esc(CK_ETAPA[e] ?? e)}</span>`;
+let ckAberto = null, ckPacotes = [];
+const loadCheckup = run(async () => {
+  $('#ckNovoPacote').hidden = !ckAdm(); $('#ckNovo').hidden = !ckRec();
+  const [p, k, l] = await Promise.all([api('GET', '/checkup/dashboard'), api('GET', '/checkup/packages'), api('GET', `/checkup/orders?situacao=${$('#ckSituacao').value}`)]);
+  ckPacotes = k.pacotes;
+  const et = (e) => p.por_etapa[e] ?? 0;
+  $('#ckResumo').innerHTML = `<div><b>${p.abertos}</b>pedidos abertos</div><div><b>${et('agendando')}</b>agendando</div><div><b>${et('em_exames')}</b>em exames</div>
+    <div><b>${et('aguardando_devolutiva')}</b>aguardando devolutiva</div><div class="${et('pronto_para_concluir') ? 'warn' : ''}"><b>${et('pronto_para_concluir')}</b>prontos para concluir</div>
+    <div class="${p.vencidos.length ? 'err' : ''}"><b>${p.vencidos.length}</b>vencidos</div><div class="${p.vencem_em_7_dias.length ? 'warn' : ''}"><b>${p.vencem_em_7_dias.length}</b>vencem em 7 dias</div>
+    <div><b>${p.mes.concluidos}</b>concluídos no mês${p.mes.dias_medios_ate_concluir != null ? ` (${num(p.mes.dias_medios_ate_concluir)} dias em média)` : ''}</div>`;
+  $('#ckPacotesLista').innerHTML = table([
+    ['Pacote', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.nome)}${x.descricao ? `<div class="sub">${esc(x.descricao)}</div>` : ''}`],
+    ['Itens', (x) => x.itens.map((i) => `${esc(i.procedimento.nome)}${i.devolutiva ? ' <span class="sub">(devolutiva)</span>' : ''}`).join('<br>')],
+    ['Preço', (x) => `${brl(x.preco)}<div class="sub">avulso ${brl(x.preco_avulso)}${x.desconto_pct != null ? ` · desconto ${num(x.desconto_pct)}%` : ''}</div>`],
+    ['Validade', (x) => `${x.validade_dias} dias`],
+    ['Receita 12 meses', (x) => { const r = p.por_pacote.find((y) => y.codigo === x.codigo); return r ? `${brl(r.receita_12_meses)}<div class="sub">${r.abertos} aberto(s), ${r.concluidos} concluído(s)</div>` : '—'; }],
+    ['Situação', (x) => badge(x.ativo ? 'ativo' : 'inativo')], ['', (x) => (ckAdm() ? `<button class="sm" data-ck-pk="${x.id}">Ajustar</button>` : '')],
+  ], ckPacotes);
+  document.querySelectorAll('#ckPacotesLista [data-ck-pk]').forEach((b) => b.onclick = run(async () => {
+    const x = ckPacotes.find((y) => y.id === b.dataset.ckPk);
+    const f = await ask(`Ajustar ${x.codigo}`, '<p class="muted small">O novo preço vale para pedidos abertos daqui em diante; os pedidos já abertos mantêm o preço e o rateio.</p>', [
+      { name: 'preco', label: 'Preço (R$)', type: 'number', step: '0.01', value: x.preco }, { name: 'validade_dias', label: 'Validade (dias)', type: 'number', step: '1', value: x.validade_dias },
+      { name: 'ativo', label: 'Situação', options: [['1', 'Ativo'], ['0', 'Inativo']], value: x.ativo ? '1' : '0' }]);
+    if (!f) return;
+    await api('POST', `/checkup/packages/${x.id}`, { preco: reaisCampo(f.preco), validade_dias: Number(f.validade_dias), ativo: f.ativo === '1' }); toast('Pacote ajustado'); loadCheckup();
+  }));
+  $('#ckPedidos').innerHTML = table([
+    ['Pedido', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.paciente.nome)}<div class="sub">${esc(x.pacote.nome)}${x.empresa ? ` · ${esc(x.empresa)}` : ''}</div>`],
+    ['Preço', (x) => brl(x.preco)],
+    ['Itens', (x) => `${x.resumo.realizados + x.resumo.dispensados} de ${x.resumo.itens} feitos<div class="sub">${x.resumo.pendentes} a agendar</div>`],
+    ['Validade', (x) => `<span class="${x.vencido ? 'ps-alerta' : ''}">${ckData(x.validade)}</span>${x.dias_para_vencer != null ? `<div class="sub ${x.dias_para_vencer <= 7 ? 'ps-alerta' : ''}">${x.vencido ? 'vencido' : `${x.dias_para_vencer} dia(s)`}</div>` : ''}`],
+    ['Etapa', (x) => ckEtapa(x.etapa)], ['', (x) => `<button class="sm" data-ck-abrir="${x.id}">Abrir</button>`],
+  ], l.pedidos);
+  document.querySelectorAll('#ckPedidos [data-ck-abrir]').forEach((b) => b.onclick = () => ckDetalhe(b.dataset.ckAbrir));
+});
+const ckDetalhe = run(async (id) => {
+  const p = await api('GET', `/checkup/orders/${id}`);
+  ckAberto = id;
+  const aberto = p.situacao === 'aberto';
+  $('#ckDet').hidden = false;
+  $('#ckDet').innerHTML = `<h3>${esc(p.codigo)} · ${esc(p.paciente.nome)} ${ckEtapa(p.etapa)}</h3>
+    <p class="small">${esc(p.pacote.codigo)} ${esc(p.pacote.nome)} · ${brl(p.preco)}${p.empresa ? ` · empresa ${esc(p.empresa)}` : ''} · prontuário ${esc(p.paciente.prontuario ?? '—')} · aberto por ${esc(p.por)}</p>
+    <p class="small ${p.vencido ? 'ps-alerta' : ''}">Válido até ${ckData(p.validade)}${p.vencido ? ' (vencido: os itens não podem mais ser vinculados)' : ''}</p>
+    ${p.encerramento ? `<p class="small"><b>${p.situacao === 'cancelado' ? 'Cancelamento' : 'Conclusão'}:</b> ${esc(p.encerramento.nota ?? '')} — ${esc(p.encerramento.por)} em ${dataHora(p.encerramento.em)}</p>` : ''}
+    <div class="toolbar">${aberto && ckRec() ? '<button class="sm primary" id="ckConcluir">Concluir</button>' : ''}${aberto && ckAdm() ? '<button class="sm" id="ckCancelar">Cancelar pedido</button>' : ''}<button class="sm" id="ckFechar">Fechar</button></div>
+    <p class="muted small">Agende cada item pela agenda normal (com o mesmo paciente) e vincule aqui. Na vinculação, o valor particular previsto do agendamento passa a ser a parte do item no preço do pacote. A devolutiva só depois de todos os exames.</p>
+    ${table([['#', (i) => i.numero], ['Item', (i) => `${esc(i.procedimento.nome)}<div class="sub">${esc(i.procedimento.codigo)}${i.devolutiva ? ' · devolutiva' : ''}</div>`], ['Parte do preço', (i) => brl(i.parte)],
+      ['Agendamento', (i) => (i.agendamento ? `${esc(i.agendamento.protocolo)} · ${dataHora(i.agendamento.inicio)}<div class="sub">${esc(i.agendamento.situacao)}${i.agendamento.financeiro ? ` · ${esc(i.agendamento.financeiro.situacao.replace(/_/g, " "))} ${brl(i.agendamento.financeiro.valor_previsto)}` : ''}</div>`
+        : i.dispensa ? `<span class="sub">${esc(i.dispensa.motivo)} — ${esc(i.dispensa.por)}</span>` : '—')],
+      ['Etapa', (i) => `${ckEtapa(i.etapa)}${i.ultimo_agendamento_inativo ? `<div class="sub ps-alerta">último agendamento ${esc(i.ultimo_agendamento_inativo)}</div>` : ''}`],
+      ['', (i) => (aberto && i.etapa === 'pendente' ? `${ckRec() ? `<button class="sm" data-ck-vinc="${i.id}">Vincular</button>` : ''}${ckAdm() && !i.devolutiva ? `<button class="sm" data-ck-disp="${i.id}">Dispensar</button>` : ''}` : '')]], p.itens)}`;
+  const acao = (sel, fn) => { if ($(sel)) $(sel).onclick = run(fn); };
+  $('#ckFechar').onclick = () => { $('#ckDet').hidden = true; ckAberto = null; };
+  acao('#ckConcluir', async () => { if (!(await ask('Concluir check-up', '<p class="muted small">Todos os itens precisam estar realizados ou dispensados.</p>'))) return; await api('POST', `/checkup/orders/${p.id}/complete`, {}); toast('Check-up concluído'); ckAtualizar(); });
+  acao('#ckCancelar', async () => { const f = await ask('Cancelar pedido', '<p class="muted small">Os agendamentos já vinculados não são cancelados automaticamente.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return; await api('POST', `/checkup/orders/${p.id}/cancel`, f); toast('Pedido cancelado'); ckAtualizar(); });
+  $('#ckDet').querySelectorAll('[data-ck-vinc]').forEach((b) => b.onclick = run(async () => {
+    const i = p.itens.find((x) => x.id === b.dataset.ckVinc);
+    const cs = i.candidatos ?? [];
+    if (!cs.length) return toast(`Nenhum agendamento ativo de ${i.procedimento.nome} para ${p.paciente.nome} até ${ckData(p.validade)}: agende pela agenda e volte aqui`, 'err');
+    const f = await ask(`Vincular ${i.procedimento.nome}`, `<p class="muted small">Parte do pacote: ${brl(i.parte)}.</p>`, [{ name: 'agendamento_id', label: 'Agendamento', options: cs.map((c) => [c.id, `${c.protocolo} · ${dataHora(c.inicio)} · ${c.situacao}`]) }]);
+    if (!f) return; await api('POST', `/checkup/items/${i.id}/link`, f); toast('Item vinculado'); ckAtualizar();
+  }));
+  $('#ckDet').querySelectorAll('[data-ck-disp]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Dispensar item', '<p class="muted small">Ex.: exame recente feito em outro serviço. O preço do pacote não muda.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return;
+    await api('POST', `/checkup/items/${b.dataset.ckDisp}/waive`, f); toast('Item dispensado'); ckAtualizar();
+  }));
+});
+const ckAtualizar = () => { loadCheckup(); if (ckAberto) ckDetalhe(ckAberto); };
+$('#ckNovo').onclick = run(async () => {
+  const ativos = ckPacotes.filter((x) => x.ativo);
+  if (!ativos.length) return toast('Nenhum pacote ativo', 'err');
+  const b = await ask('Novo pedido de check-up', '<p class="muted small">Busque o paciente pelo nome, prontuário, CPF ou telefone (cadastre antes em Pacientes, se for novo).</p>', [{ name: 'busca', label: 'Paciente', required: true }]);
+  if (!b) return;
+  const { pacientes } = await api('GET', `/patients?busca=${encodeURIComponent(b.busca)}`);
+  if (!pacientes.length) return toast('Nenhum paciente encontrado', 'err');
+  const f = await ask('Novo pedido de check-up', '', [{ name: 'paciente_id', label: 'Paciente', options: pacientes.map((x) => [x.id, `${x.nome}${x.prontuario ? ` · ${x.prontuario}` : ''}${x.data_nascimento ? ` · ${ckData(x.data_nascimento)}` : ''}`]) },
+    { name: 'pacote_id', label: 'Pacote', options: ativos.map((x) => [x.id, `${x.codigo} · ${x.nome} · ${brl(x.preco)}`]) }, { name: 'empresa', label: 'Empresa (check-up ocupacional, opcional)' }]);
+  if (!f) return;
+  const o = await api('POST', '/checkup/orders', { paciente_id: f.paciente_id, pacote_id: f.pacote_id, ...(f.empresa ? { empresa: f.empresa } : {}) });
+  toast(`Pedido ${o.codigo} aberto`); loadCheckup(); ckDetalhe(o.id);
+});
+$('#ckNovoPacote').onclick = run(async () => {
+  const f = await ask('Novo pacote de check-up', '<p class="muted small">Procedimentos pelo código (um por linha, exames e consultas). A devolutiva é a consulta que fecha o pacote, depois dos exames. O preço é rateado entre os itens na proporção do preço particular de cada um.</p>', [
+    { name: 'codigo', label: 'Código', required: true }, { name: 'nome', label: 'Nome', required: true }, { name: 'descricao', label: 'Descrição' },
+    { name: 'preco', label: 'Preço do pacote (R$)', type: 'number', step: '0.01', required: true }, { name: 'validade_dias', label: 'Validade (dias)', type: 'number', step: '1', value: 30 },
+    { name: 'procedimentos', label: 'Procedimentos', type: 'textarea', rows: 6, required: true }, { name: 'devolutiva', label: 'Código da devolutiva (consulta)', required: true }]);
+  if (!f) return;
+  const k = await api('POST', '/checkup/packages', { codigo: f.codigo, nome: f.nome, ...(f.descricao ? { descricao: f.descricao } : {}), preco: reaisCampo(f.preco), validade_dias: Number(f.validade_dias || 30),
+    procedimentos: f.procedimentos.split('\n').map((x) => x.trim()).filter(Boolean), devolutiva: f.devolutiva.trim() });
+  toast(`Pacote ${k.codigo} criado`); loadCheckup();
+});
+$('#ckRefresh').onclick = () => loadCheckup();
+$('#ckSituacao').onchange = () => loadCheckup();
 
 // ------------------------------------------------------------------ Projetos de investimento
 const IV_CAT = { equipamento: 'Equipamento', obra_reforma: 'Obra / reforma', tecnologia: 'Tecnologia', expansao: 'Expansão', outros: 'Outros' };
