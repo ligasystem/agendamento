@@ -169,7 +169,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2200,6 +2200,165 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Home Care
+const HC_CAT = { medico: 'Médico', enfermeiro: 'Enfermeiro', tecnico_enfermagem: 'Técnico de enfermagem', fisioterapia: 'Fisioterapia', fonoaudiologia: 'Fonoaudiologia', nutricao: 'Nutrição', psicologia: 'Psicologia' };
+const HC_ORIG = { alta_hospitalar: 'Alta hospitalar', ambulatorio: 'Ambulatório', pronto_atendimento: 'Pronto-atendimento', externo: 'Encaminhamento externo' };
+const HC_FALTA = { paciente_ausente: 'Paciente ausente', paciente_internado: 'Paciente internado', recusa: 'Recusa', equipe_indisponivel: 'Equipe indisponível', acesso: 'Sem acesso ao domicílio', outros: 'Outros' };
+const HC_ALTA = { melhora: 'Melhora', obito: 'Óbito', internacao_prolongada: 'Internação prolongada', mudanca: 'Mudança de endereço', a_pedido: 'A pedido', outros: 'Outros' };
+const HC_CX = { alta: 'Alta', media: 'Média', baixa: 'Baixa' };
+const hcRec = () => ['admin', 'recepcao'].includes(state.me.papel);
+const hcFar = () => ['admin', 'farmacia'].includes(state.me.papel);
+const hcData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const hcSegunda = (d) => { const x = new Date(`${d}T12:00:00Z`); return addDays(d, -((x.getUTCDay() + 6) % 7)); };
+let hcAberto = null;
+const hcPlanoCampos = (plano = []) => Object.entries(HC_CAT).map(([k, v]) => ({ name: `vs_${k}`, label: `${v} (visitas por semana)`, type: 'number', step: '1', value: plano.find((p) => p.categoria === k)?.visitas_semana ?? 0 }));
+const hcPlanoLer = (f) => Object.keys(HC_CAT).map((k) => ({ categoria: k, visitas_semana: Number(f[`vs_${k}`] || 0) }));
+const hcRegistrar = async (v, depois) => {
+  const r = await ask(`Registrar visita · ${HC_CAT[v.categoria]}`, `<p class="muted small">${hcData(v.data)}</p>`, [{ name: 'resultado', label: 'Resultado', options: [['realizada', 'Realizada'], ['nao_realizada', 'Não realizada']] }]);
+  if (!r) return;
+  let body;
+  if (r.resultado === 'realizada') {
+    const f = await ask('Visita realizada', '<p class="muted small">Intercorrência: preencha só se houve (queda, dor não controlada, sangramento, piora respiratória...). Aparece no painel.</p>', [
+      { name: 'profissional', label: 'Profissional', required: true }, { name: 'duracao_min', label: 'Duração (min)', type: 'number', step: '1', required: true, value: 60 },
+      { name: 'evolucao', label: 'Evolução', type: 'textarea', rows: 5, required: true }, { name: 'intercorrencia', label: 'Intercorrência (opcional)', type: 'textarea', rows: 2 }]);
+    if (!f) return;
+    body = { resultado: 'realizada', profissional: f.profissional, duracao_min: Number(f.duracao_min), evolucao: f.evolucao, ...(f.intercorrencia ? { intercorrencia: f.intercorrencia } : {}) };
+  } else {
+    const f = await ask('Visita não realizada', '', [{ name: 'motivo', label: 'Motivo', options: Object.entries(HC_FALTA) }, { name: 'nota', label: 'Observação (opcional)' }]);
+    if (!f) return;
+    body = { resultado: 'nao_realizada', motivo: f.motivo, ...(f.nota ? { nota: f.nota } : {}) };
+  }
+  const p = await api('POST', `/homecare/visits/${v.id}/record`, body);
+  toast(p.aviso ?? 'Visita registrada', !!p.aviso); depois();
+};
+const loadHomeCare = run(async () => {
+  $('#hcNova').hidden = !hcRec(); $('#hcGerar').hidden = !hcRec(); $('#hcSemana').hidden = !hcRec();
+  if (!$('#hcDia').value) $('#hcDia').value = today();
+  if (!$('#hcSemana').options.length) {
+    const s = hcSegunda(today());
+    $('#hcSemana').innerHTML = [0, 7, 14, 21].map((n, i) => `<option value="${addDays(s, n)}">${['Esta semana', 'Próxima semana', 'Daqui a 2 semanas', 'Daqui a 3 semanas'][i]} (${hcData(addDays(s, n)).slice(0, 5)})</option>`).join('');
+  }
+  const [p, l, d] = await Promise.all([api('GET', '/homecare/dashboard'), api('GET', `/homecare/admissions?situacao=${$('#hcSituacao').value}`), api('GET', `/homecare/visits?data=${$('#hcDia').value}`)]);
+  const s = p.semana;
+  $('#hcResumo').innerHTML = `<div><b>${p.ativos}</b>em atendimento</div><div><b>${p.por_complexidade.alta} · ${p.por_complexidade.media} · ${p.por_complexidade.baixa}</b>alta · média · baixa complexidade</div>
+    <div><b>${p.suspensos}</b>suspensos (internados)</div><div><b>${s.realizadas} de ${s.previstas}</b>visitas da semana realizadas</div>
+    <div class="${p.visitas_atrasadas ? 'err' : ''}"><b>${p.visitas_atrasadas}</b>visitas atrasadas sem registro</div><div class="${s.admissoes_sem_agenda ? 'warn' : ''}"><b>${s.admissoes_sem_agenda}</b>ativos sem agenda nesta semana</div>
+    <div class="${p.aderencia_baixa.length ? 'warn' : ''}"><b>${p.aderencia_baixa.length}</b>com aderência ao plano abaixo de 80%</div><div class="${p.intercorrencias_7_dias.length ? 'err' : ''}"><b>${p.intercorrencias_7_dias.length}</b>intercorrências em 7 dias</div>`;
+  $('#hcAlertas').innerHTML = (p.intercorrencias_7_dias.length || p.aderencia_baixa.length)
+    ? `${p.intercorrencias_7_dias.map((i) => `<div class="ps-alerta small">⚠ ${hcData(i.data)} · ${esc(i.admissao.codigo)} ${esc(i.admissao.paciente)} · ${esc(HC_CAT[i.categoria])}: ${esc(i.nota)}</div>`).join('')}
+       ${p.aderencia_baixa.map((a) => `<div class="small">Aderência de ${num(a.aderencia_pct)}% em 28 dias: ${esc(a.codigo)} ${esc(a.paciente)}</div>`).join('')}` : '<p class="muted small">Sem intercorrências nem aderência baixa.</p>';
+  $('#hcAgenda').innerHTML = table([
+    ['Paciente', (v) => `<b>${esc(v.admissao.paciente)}</b><div class="sub">${esc(v.admissao.codigo)} · complexidade ${esc(HC_CX[v.admissao.complexidade])}</div>`],
+    ['Endereço', (v) => `${esc(v.admissao.endereco)}${v.admissao.regiao ? `<div class="sub">${esc(v.admissao.regiao)}</div>` : ''}`],
+    ['Cuidador', (v) => `${esc(v.admissao.cuidador)}<div class="sub">${esc(v.admissao.cuidador_telefone)}</div>`],
+    ['Categoria', (v) => `${esc(HC_CAT[v.categoria])}${v.avulsa ? ' <span class="sub">(avulsa)</span>' : ''}`],
+    ['Situação', (v) => `${badge(v.situacao)}${v.profissional ? `<div class="sub">${esc(v.profissional)}</div>` : ''}${v.motivo ? `<div class="sub">${esc(HC_FALTA[v.motivo])}</div>` : ''}${v.intercorrencia ? '<div class="sub ps-alerta">intercorrência</div>' : ''}`],
+    ['', (v) => (v.situacao === 'agendada' ? `<button class="sm" data-hc-reg="${v.id}">Registrar</button>${hcRec() ? `<button class="sm" data-hc-canc="${v.id}">Cancelar</button>` : ''}` : `<button class="sm" data-hc-abrir="${v.admissao.id}">Abrir</button>`)],
+  ], d.visitas);
+  $('#hcAgenda').querySelectorAll('[data-hc-reg]').forEach((b) => b.onclick = run(async () => { const v = d.visitas.find((x) => x.id === b.dataset.hcReg); await hcRegistrar({ ...v, data: d.data }, hcAtualizar); }));
+  $('#hcAgenda').querySelectorAll('[data-hc-canc]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Cancelar visita', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return;
+    await api('POST', `/homecare/visits/${b.dataset.hcCanc}/cancel`, f); toast('Visita cancelada'); hcAtualizar();
+  }));
+  $('#hcAgenda').querySelectorAll('[data-hc-abrir]').forEach((b) => b.onclick = () => hcDetalhe(b.dataset.hcAbrir));
+  $('#hcAdmissoes').innerHTML = table([
+    ['Admissão', (a) => `<b>${esc(a.codigo)}</b> ${esc(a.paciente.nome)}<div class="sub">${esc(a.diagnostico)}</div>`],
+    ['Complexidade', (a) => esc(HC_CX[a.complexidade])], ['Plano', (a) => a.plano.filter((x) => x.visitas_semana).map((x) => `${esc(HC_CAT[x.categoria])} ${x.visitas_semana}x`).join('<br>')],
+    ['Aderência 28 dias', (a) => (a.aderencia_pct == null ? '—' : `<span class="${a.aderencia_pct < 80 ? 'ps-alerta' : ''}">${num(a.aderencia_pct)}%</span>`)],
+    ['Próxima visita', (a) => `${hcData(a.proxima_visita)}${a.visitas_atrasadas ? `<div class="sub ps-alerta">${a.visitas_atrasadas} atrasada(s)</div>` : ''}`],
+    ['Situação', (a) => `${badge(a.situacao)}<div class="sub">${a.dias_em_atendimento} dia(s)</div>`], ['', (a) => `<button class="sm" data-hc-abrir="${a.id}">Abrir</button>`],
+  ], l.admissoes);
+  $('#hcAdmissoes').querySelectorAll('[data-hc-abrir]').forEach((b) => b.onclick = () => hcDetalhe(b.dataset.hcAbrir));
+});
+const hcDetalhe = run(async (id) => {
+  const a = await api('GET', `/homecare/admissions/${id}`);
+  hcAberto = id;
+  const ativo = a.situacao === 'ativo', aberta = a.situacao !== 'alta';
+  $('#hcDet').hidden = false;
+  $('#hcDet').innerHTML = `<h3>${esc(a.codigo)} · ${esc(a.paciente.nome)} ${badge(a.situacao)}</h3>
+    <p class="small">${esc(a.diagnostico)} · complexidade ${esc(HC_CX[a.complexidade])} · ${esc(HC_ORIG[a.origem])} · médico responsável ${esc(a.medico)} · início ${hcData(a.inicio)} (${a.dias_em_atendimento} dia(s))</p>
+    <p class="small">${esc(a.endereco)}${a.regiao ? ` · ${esc(a.regiao)}` : ''} · cuidador ${esc(a.cuidador)} ${esc(a.cuidador_telefone)}</p>
+    ${a.suspensao ? `<p class="small ps-alerta"><b>Suspensa:</b> ${esc(a.suspensao.motivo)} (${dataHora(a.suspensao.em)})</p>` : ''}
+    ${a.alta ? `<p class="small"><b>Alta (${esc(HC_ALTA[a.alta.motivo])}):</b> ${esc(a.alta.nota)} — ${esc(a.alta.por)} em ${dataHora(a.alta.em)}</p>` : ''}
+    <div class="toolbar">${aberta && hcRec() ? '<button class="sm" id="hcPlano">Ajustar plano</button>' : ''}${ativo ? '<button class="sm" id="hcAvulsa">Visita avulsa</button>' : ''}
+      ${aberta && hcFar() ? '<button class="sm" id="hcEnviar">Enviar insumo</button>' : ''}${hcFar() && a.insumos_no_domicilio.length ? '<button class="sm" id="hcDevolver">Devolver insumo</button>' : ''}
+      ${ativo && hcRec() ? '<button class="sm" id="hcSuspender">Suspender (internação)</button>' : ''}${a.situacao === 'suspenso' && hcRec() ? '<button class="sm primary" id="hcReativar">Reativar</button>' : ''}
+      ${aberta && hcRec() ? '<button class="sm" id="hcAlta">Dar alta</button>' : ''}<button class="sm" id="hcFechar">Fechar</button></div>
+    <h4>Plano e aderência (${hcData(a.aderencia.desde)} a hoje, ${a.aderencia.dias} dia(s))</h4>
+    ${table([['Categoria', (c) => esc(HC_CAT[c.categoria])], ['Visitas por semana', (c) => c.visitas_semana], ['Esperadas', (c) => c.esperadas], ['Realizadas', (c) => c.realizadas],
+      ['Aderência', (c) => (c.pct == null ? (a.aderencia.dias < 7 ? '<span class="sub">a partir de 7 dias</span>' : '—') : `<span class="${c.pct < 80 ? 'ps-alerta' : ''}">${num(c.pct)}%</span>`)]], a.aderencia.categorias)}
+    ${a.insumos_no_domicilio.length ? `<h4>Insumos no domicílio</h4>${table([['Item', (i) => `${esc(i.nome)}<div class="sub">${esc(i.codigo)}</div>`], ['Enviado', (i) => `${num(i.enviado)} ${esc(i.unidade)}`],
+      ['Devolvido', (i) => `${num(i.devolvido)} ${esc(i.unidade)}`], ['No domicílio', (i) => `<b>${num(i.saldo)} ${esc(i.unidade)}</b>`]], a.insumos_no_domicilio)}` : ''}
+    <h4>Visitas (últimos 60 dias e agendadas)</h4>
+    ${table([['Data', (v) => `${hcData(v.data)}${v.atrasada ? '<div class="sub ps-alerta">atrasada</div>' : ''}`], ['Categoria', (v) => `${esc(HC_CAT[v.categoria])}${v.avulsa ? ' <span class="sub">(avulsa)</span>' : ''}`],
+      ['Registro', (v) => (v.situacao === 'realizada' ? `${esc(v.profissional)} · ${v.duracao_min} min<div class="sub">${esc(v.evolucao)}</div>${v.intercorrencia ? `<div class="sub ps-alerta">⚠ ${esc(v.intercorrencia)}</div>` : ''}`
+        : v.motivo ? `${esc(HC_FALTA[v.motivo])}${v.nota ? `<div class="sub">${esc(v.nota)}</div>` : ''}` : v.nota ? `<span class="sub">${esc(v.nota)}</span>` : '—')],
+      ['Situação', (v) => badge(v.situacao)], ['', (v) => (v.situacao === 'agendada' ? `<button class="sm" data-hc-vreg="${v.id}">Registrar</button>` : '')]], a.visitas)}
+    ${a.insumos.length ? `<h4>Movimentos de insumos</h4>${table([['Quando', (s) => dataHora(s.em)], ['Tipo', (s) => (s.tipo === 'envio' ? 'Envio' : 'Devolução')], ['Item', (s) => esc(s.item.nome)],
+      ['Quantidade', (s) => `${num(s.quantidade)} ${esc(s.item.unidade)}`], ['Por', (s) => `${esc(s.por)}${s.nota ? `<div class="sub">${esc(s.nota)}</div>` : ''}`]], a.insumos)}` : ''}`;
+  const acao = (sel, fn) => { if ($(sel)) $(sel).onclick = run(fn); };
+  $('#hcFechar').onclick = () => { $('#hcDet').hidden = true; hcAberto = null; };
+  $('#hcDet').querySelectorAll('[data-hc-vreg]').forEach((b) => b.onclick = run(() => hcRegistrar(a.visitas.find((v) => v.id === b.dataset.hcVreg), hcAtualizar)));
+  acao('#hcPlano', async () => {
+    const f = await ask('Ajustar plano', '<p class="muted small">Complexidade alta exige médico e enfermeiro. A mudança vale para as próximas agendas geradas.</p>', [
+      { name: 'complexidade', label: 'Complexidade', options: Object.entries(HC_CX), value: a.complexidade }, ...hcPlanoCampos(a.plano)]);
+    if (!f) return; await api('POST', `/homecare/admissions/${a.id}/plan`, { complexidade: f.complexidade, plano: hcPlanoLer(f) }); toast('Plano ajustado'); hcAtualizar();
+  });
+  acao('#hcAvulsa', async () => {
+    const f = await ask('Visita avulsa (já realizada)', '', [{ name: 'categoria', label: 'Categoria', options: Object.entries(HC_CAT) }, { name: 'data', label: 'Data', type: 'date', required: true, value: today() },
+      { name: 'profissional', label: 'Profissional', required: true }, { name: 'duracao_min', label: 'Duração (min)', type: 'number', step: '1', required: true, value: 45 },
+      { name: 'evolucao', label: 'Evolução', type: 'textarea', rows: 5, required: true }, { name: 'intercorrencia', label: 'Intercorrência (opcional)', type: 'textarea', rows: 2 }]);
+    if (!f) return;
+    await api('POST', `/homecare/admissions/${a.id}/visits`, { categoria: f.categoria, data: f.data, profissional: f.profissional, duracao_min: Number(f.duracao_min), evolucao: f.evolucao, ...(f.intercorrencia ? { intercorrencia: f.intercorrencia } : {}) });
+    toast('Visita registrada'); hcAtualizar();
+  });
+  const insumo = async (titulo, rota, itens) => {
+    const f = await ask(titulo, '', [{ name: 'item_codigo', label: 'Item', options: itens }, { name: 'quantidade', label: 'Quantidade', type: 'number', step: 'any', required: true }, { name: 'nota', label: 'Observação (opcional)' }]);
+    if (!f) return;
+    const r = await api('POST', `/homecare/admissions/${a.id}/${rota}`, { item_codigo: f.item_codigo, quantidade: Number(String(f.quantidade).replace(',', '.')), ...(f.nota ? { nota: f.nota } : {}) });
+    toast(r.aviso ?? 'Estoque atualizado', !!r.aviso); hcAtualizar();
+  };
+  acao('#hcEnviar', async () => { const { itens } = await api('GET', '/inventory'); await insumo('Enviar insumo ao domicílio', 'supplies', itens.filter((i) => i.disponivel > 0).map((i) => [i.codigo, `${i.nome} · disponível ${num(i.disponivel)} ${i.unidade}`])); });
+  acao('#hcDevolver', () => insumo('Devolução do domicílio', 'supplies/return', a.insumos_no_domicilio.map((i) => [i.codigo, `${i.nome} · no domicílio ${num(i.saldo)} ${i.unidade}`])));
+  acao('#hcSuspender', async () => {
+    const f = await ask('Suspender atendimento', '<p class="muted small">Use quando o paciente for internado. As visitas agendadas a partir de hoje são canceladas.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return;
+    const r = await api('POST', `/homecare/admissions/${a.id}/suspend`, f); toast(`Suspensa: ${r.visitas_canceladas} visita(s) cancelada(s)`); hcAtualizar();
+  });
+  acao('#hcReativar', async () => { await api('POST', `/homecare/admissions/${a.id}/resume`, {}); toast('Atendimento reativado: gere a agenda da semana'); hcAtualizar(); });
+  acao('#hcAlta', async () => {
+    const f = await ask('Alta do home care', '<p class="muted small">As visitas agendadas a partir de hoje são canceladas.</p>', [{ name: 'motivo', label: 'Motivo', options: Object.entries(HC_ALTA) }, { name: 'nota', label: 'Resumo da alta', type: 'textarea', rows: 3, required: true }]);
+    if (!f) return; const r = await api('POST', `/homecare/admissions/${a.id}/discharge`, f); toast(r.aviso ?? 'Alta registrada', !!r.aviso); hcAtualizar();
+  });
+});
+const hcAtualizar = () => { loadHomeCare(); if (hcAberto) hcDetalhe(hcAberto); };
+$('#hcNova').onclick = run(async () => {
+  const b = await ask('Nova admissão no home care', '<p class="muted small">Busque o paciente pelo nome, prontuário, CPF ou telefone (cadastre antes em Pacientes, se for novo).</p>', [{ name: 'busca', label: 'Paciente', required: true }]);
+  if (!b) return;
+  const { pacientes } = await api('GET', `/patients?busca=${encodeURIComponent(b.busca)}`);
+  if (!pacientes.length) return toast('Nenhum paciente encontrado', true);
+  const sn = [['sim', 'Sim'], ['nao', 'Não']];
+  const f = await ask('Nova admissão no home care', '<p class="muted small">Elegibilidade: as três condições são obrigatórias. Complexidade alta exige médico e enfermeiro no plano.</p>', [
+    { name: 'paciente_id', label: 'Paciente', options: pacientes.map((x) => [x.id, `${x.nome}${x.prontuario ? ` · ${x.prontuario}` : ''}`]) },
+    { name: 'origem', label: 'Origem', options: Object.entries(HC_ORIG) }, { name: 'complexidade', label: 'Complexidade', options: Object.entries(HC_CX), value: 'media' },
+    { name: 'diagnostico', label: 'Diagnóstico / motivo', required: true }, { name: 'medico', label: 'Médico responsável', required: true },
+    { name: 'endereco', label: 'Endereço completo', required: true }, { name: 'regiao', label: 'Região (para a rota da equipe)' },
+    { name: 'cuidador', label: 'Cuidador', required: true }, { name: 'cuidador_telefone', label: 'Telefone do cuidador', required: true },
+    { name: 'el_cuidador', label: 'Cuidador definido e treinado?', options: sn }, { name: 'el_domicilio', label: 'Domicílio com energia, água e acesso?', options: sn },
+    { name: 'el_termo', label: 'Termo de consentimento assinado?', options: sn }, { name: 'inicio', label: 'Início', type: 'date', value: today() }, ...hcPlanoCampos()]);
+  if (!f) return;
+  const a = await api('POST', '/homecare/admissions', { paciente_id: f.paciente_id, origem: f.origem, complexidade: f.complexidade, diagnostico: f.diagnostico, medico: f.medico,
+    endereco: f.endereco, ...(f.regiao ? { regiao: f.regiao } : {}), cuidador: f.cuidador, cuidador_telefone: f.cuidador_telefone, inicio: f.inicio || today(),
+    elegibilidade: { cuidador: f.el_cuidador === 'sim', domicilio: f.el_domicilio === 'sim', termo: f.el_termo === 'sim' }, plano: hcPlanoLer(f) });
+  toast(`Admissão ${a.codigo} aberta: gere a agenda da semana`); loadHomeCare(); hcDetalhe(a.id);
+});
+$('#hcGerar').onclick = run(async () => {
+  const r = await api('POST', '/homecare/schedule', { semana: $('#hcSemana').value });
+  toast(`${r.visitas_criadas} visita(s) criada(s) de ${hcData(r.semana)} a ${hcData(r.ate)}`); hcAtualizar();
+});
+$('#hcRefresh').onclick = () => loadHomeCare();
+$('#hcSituacao').onchange = () => loadHomeCare();
+$('#hcDia').onchange = () => loadHomeCare();
 
 // ------------------------------------------------------------------ Check-up
 const CK_ETAPA = { agendando: 'agendando', em_exames: 'em exames', aguardando_devolutiva: 'aguardando devolutiva', pronto_para_concluir: 'pronto para concluir', concluido: 'concluído', cancelado: 'cancelado',

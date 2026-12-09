@@ -18,7 +18,7 @@ export const MODULOS = [
       { nome: 'Centro Cirúrgico', desc: 'Mapa cirúrgico do dia por sala: equipe, OPME, RPA e leito pós-operatório.', status: 'integrado', ir: { tab: 'cirurgico' } },
       { nome: 'Check-up', desc: 'Pacotes de exames com consulta de devolutiva, preço fechado rateado entre os itens, validade e acompanhamento por etapa.', status: 'integrado', ir: { tab: 'checkup' } },
       { nome: 'Consultório Médico', desc: 'Agenda de consultas por profissional e especialidade.', status: 'integrado', ir: { tab: 'agenda', agType: 'consulta' } },
-      { nome: 'Home Care', desc: 'Atendimento domiciliar: visitas, equipe e insumos.', status: 'em_breve' },
+      { nome: 'Home Care', desc: 'Atendimento domiciliar: elegibilidade, plano de visitas por categoria, agenda da semana, evolução com intercorrências e insumos que saem do estoque.', status: 'integrado', ir: { tab: 'homecare' } },
       { nome: 'Prescrição Eletrônica', desc: 'Prescrição de quimioterapia: dose por superfície corporal, peso ou AUC, dose máxima e cumulativa, dupla checagem da farmácia.', status: 'integrado', ir: { tab: 'quimio' } },
       { nome: 'Pronto-Atendimento', desc: 'Urgência oncológica: chegada, classificação de risco, neutropenia febril e sepse com antibiótico em 60 min, desfecho.', status: 'integrado', ir: { tab: 'pa' } },
       { nome: 'Prontuário Eletrônico (PEP)', desc: 'Alergias, problemas por CID-10, evoluções SOAP assinadas com adendo e linha do tempo de todos os módulos.', status: 'integrado', ir: { tab: 'prontuario' } },

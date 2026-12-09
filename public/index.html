@@ -79,6 +79,7 @@
         <button data-tab="licitacoes">Licitações e contratos</button>
         <button data-tab="investimentos">Investimentos</button>
         <button data-tab="checkup">Check-up</button>
+        <button data-tab="homecare">Home Care</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -761,6 +762,25 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-homecare" class="tab" hidden>
+        <div class="toolbar">
+          <button id="hcNova" class="primary">Nova admissão</button>
+          <select id="hcSemana"></select>
+          <button id="hcGerar">Gerar agenda da semana</button>
+          <label class="small">Agenda do dia <input type="date" id="hcDia"></label>
+          <select id="hcSituacao"><option value="abertas">Em atendimento e suspensos</option><option value="ativo">Em atendimento</option><option value="suspenso">Suspensos</option><option value="alta">Altas</option><option value="todos">Todos</option></select>
+          <button id="hcRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Admissão com elegibilidade (cuidador, domicílio e termo), complexidade e plano de visitas por categoria. A recepção gera a agenda da semana pelo plano; a equipe registra cada visita (evolução e intercorrência). A farmácia envia insumos ao domicílio, que saem do estoque, e recebe as devoluções. Internação suspende; alta cancela as visitas futuras.</p>
+        <div id="hcResumo" class="ld-resumo"></div>
+        <div id="hcAlertas"></div>
+        <div id="hcDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Agenda do dia</h3>
+        <div id="hcAgenda"></div>
+        <h3 class="mn-h">Admissões</h3>
+        <div id="hcAdmissoes"></div>
       </section>
 
       <section id="tab-checkup" class="tab" hidden>

@@ -149,6 +149,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Check-up: pacotes com devolutiva, preço rateado, pedido com vínculo dos agendamentos, dispensa e etapas (migration 049) → [[ADR-049 Check-up, pacotes com devolutiva]]
 - [x] Migration 049 aplicada no Supabase (09/12/2026), antes do merge do PR do Check-up
 - [ ] Cadastrar os pacotes de check-up em produção (admin, aba Check-up)
+- [x] Home Care: elegibilidade, plano de visitas, agenda da semana, registro das visitas, insumos do estoque, suspensão e alta (migration 050) → [[ADR-050 Home Care]]
+- [x] Migration 050 aplicada no Supabase (09/12/2026), antes do merge do PR do Home Care
+- [ ] Em produção, admitir os pacientes do home care e gerar a agenda toda semana (recepção, aba Home Care)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

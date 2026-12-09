@@ -243,6 +243,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Check-up:** pacotes de exames com consulta de devolutiva, preço fechado rateado entre os itens pelo preço
   particular e validade; pedido por paciente, vínculo de cada agendamento (devolutiva só depois do último exame),
   dispensa de exame com motivo, etapas e painel de vencidos e receita por pacote. Ver ADR-049.
+- **Home Care:** admissão com elegibilidade (cuidador, domicílio, termo), complexidade e plano de visitas por
+  categoria; agenda da semana gerada pelo plano, registro das visitas com evolução e intercorrência, suspensão por
+  internação e alta; insumos enviados ao domicílio saem do estoque e as devoluções voltam; aderência ao plano em 28 dias. Ver ADR-050.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
