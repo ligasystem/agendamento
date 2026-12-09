@@ -72,6 +72,7 @@ import * as sso from '../services/sso.js';
 import * as tiss from '../services/tiss.js';
 import * as tissLotes from '../services/tissLotes.js';
 import { demonstrativoSchema, importarDemonstrativo } from '../services/tissDemonstrativo.js';
+import * as tissRecursos from '../services/tissRecursos.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -901,6 +902,42 @@ api.post('/tiss/lotes/:id/cancelar', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = tissLotes.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => tissLotes.cancelarLote(db, req.ctx, id, b)));
+}));
+// recurso de glosa TISS (ADR-066)
+api.get('/tiss/recursos/glosas', allow('faturamento'), h(async (req, res) => {
+  const q = tissRecursos.glosasSchema.parse(req.query);
+  res.json(await tx(req, (db) => tissRecursos.glosasRecorriveis(db, req.ctx, q)));
+}));
+api.post('/tiss/recursos', allow('faturamento'), h(async (req, res) => {
+  const b = tissRecursos.recursoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tissRecursos.gerarRecurso(db, req.ctx, b)));
+}));
+api.get('/tiss/recursos', allow('faturamento'), h(async (req, res) => {
+  const q = tissRecursos.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => tissRecursos.listarRecursos(db, q)));
+}));
+api.get('/tiss/recursos/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tissRecursos.obterRecurso(db, id)));
+}));
+api.get('/tiss/recursos/:id/xml', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const f = await tx(req, (db) => tissRecursos.xmlDoRecurso(db, id));
+  res.attachment(f.nome).set('Content-Type', 'application/xml; charset=ISO-8859-1').send(f.corpo);
+}));
+api.post('/tiss/recursos/:id/protocolo', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tissRecursos.protocoloSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissRecursos.registrarProtocolo(db, req.ctx, id, b)));
+}));
+api.post('/tiss/recursos/:id/cancelar', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tissRecursos.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissRecursos.cancelarRecurso(db, req.ctx, id, b)));
+}));
+api.post('/tiss/recursos-recibos', allow('faturamento'), h(async (req, res) => {
+  const b = tissRecursos.reciboSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissRecursos.importarRecibo(db, req.ctx, b)));
 }));
 api.post('/tiss/demonstrativos', allow('faturamento'), h(async (req, res) => {
   const b = demonstrativoSchema.parse(req.body);

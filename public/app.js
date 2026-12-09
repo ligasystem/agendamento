@@ -1193,6 +1193,7 @@ const brl = (v) => (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currenc
 const CATEGORIA_GLOSA = { administrativa: 'Administrativa', tecnica: 'Técnica', linear: 'Linear' };
 let glCache = null;
 const loadDenials = run(async () => {
+  loadTissAppeals();
   const qs = new URLSearchParams({ situacao: $('#glSituacao').value, de: $('#glDe').value, ate: $('#glAte').value });
   if ($('#glConvenio').value) qs.set('convenio_id', $('#glConvenio').value);
   const r = glCache = await api('GET', `/denials?${qs}`);
@@ -1252,6 +1253,67 @@ const loadDenials = run(async () => {
       valor_recuperado: f.resultado === 'parcial' ? Number(f.valor_recuperado.replace(',', '.')) : undefined });
     toast('Decisão registrada'); return true;
   });
+});
+// ------------------------------------------------------------------ recurso de glosa TISS (ADR-066)
+const loadTissAppeals = run(async () => {
+  const [{ glosas }, { recursos }] = await Promise.all([api('GET', '/tiss/recursos/glosas'), api('GET', '/tiss/recursos')]);
+  const lotes = [...new Map(glosas.filter((g) => g.lote && !g.pendencias.length).map((g) => [g.lote.id, g])).values()];
+  $('#glrGlosas').innerHTML = glosas.length ? table([
+    ['Glosa', (g) => `<b>${brl(g.valor)}</b> · cód. ${esc(g.codigo_tiss ?? '—')}<div class="sub">${esc(g.motivo)}</div>`],
+    ['Atendimento', (g) => `${esc(g.protocolo)}<div class="sub">${esc(g.paciente)} · ${esc(g.convenio.nome)}</div>`],
+    ['Lote', (g) => (g.lote ? `${esc(g.lote.numero)}<div class="sub">protocolo ${esc(g.lote.protocolo)} · guia ${esc(g.lote.guia)}</div>` : '<span class="muted">—</span>')],
+    ['Prazo', (g) => diaBR(g.prazo_recurso)],
+    ['', (g) => (g.pendencias.length ? g.pendencias.map((p) => `<div class="sub">⛔ ${esc(p.mensagem)}</div>`).join('') : '<span class="muted small">pronta</span>')],
+  ], glosas) + (lotes.length ? `<div class="toolbar">${lotes.map((g) => `<button class="sm" data-glr-lote="${g.lote.id}">Gerar recurso do lote ${esc(g.lote.numero)} (${esc(g.convenio.nome)})</button>`).join(' ')}</div>` : '')
+    : '<p class="muted">Nenhuma glosa aberta fora de recurso.</p>';
+  $('#glrLista').innerHTML = recursos.length ? table([
+    ['Recurso', (r) => `<b>${esc(r.numero)}</b><div class="sub">${esc(r.convenio)} · lote ${esc(r.lote)}</div>`],
+    ['Guias', (r) => `${r.guias} · ${brl(r.total)}`],
+    ['Situação', (r) => `${badge(r.status)}${r.protocolo ? `<div class="sub">protocolo ${esc(r.protocolo)} em ${esc(r.data_protocolo)}</div>` : ''}${
+      r.motivo_recusa ? `<div class="sub">${esc(r.motivo_recusa)}</div>` : ''}${r.motivo_cancelamento ? `<div class="sub">${esc(r.motivo_cancelamento)}</div>` : ''}`],
+    ['', (r) => `<button class="sm" data-glr-xml="${r.id}" data-num="${esc(r.numero)}">Baixar XML</button>${r.status === 'gerado'
+      ? ` <button class="sm" data-glr-prot="${r.id}">Protocolo</button> <button class="sm" data-glr-can="${r.id}">Cancelar</button>` : ''}`],
+  ], recursos) : '';
+  document.querySelectorAll('[data-glr-lote]').forEach((b) => b.onclick = run(async () => {
+    const doLote = glosas.filter((g) => g.lote?.id === b.dataset.glrLote && !g.pendencias.length);
+    const r = await ask(`Recurso de glosa · lote ${doLote[0].lote.numero}`, '<p class="muted">Justifique cada glosa (até 500 caracteres). Deixe em branco a que não vai recorrer.</p>',
+      doLote.map((g) => ({ name: g.glosa_id, label: `${g.protocolo} · cód. ${g.codigo_tiss} · ${brl(g.valor)} — ${g.motivo}`.slice(0, 160), type: 'textarea', rows: 3 })));
+    if (!r) return;
+    const sel = doLote.filter((g) => r[g.glosa_id]).map((g) => ({ glosa_id: g.glosa_id, justificativa: r[g.glosa_id] }));
+    if (!sel.length) return toast('Nenhuma glosa justificada', true);
+    const x = await api('POST', '/tiss/recursos', { lote_id: b.dataset.glrLote, glosas: sel });
+    await baixarGuia(x.xml_url, x.numero, `recurso-glosa-tiss-${x.numero}.xml`);
+    toast(`Recurso ${x.numero}: ${sel.length} glosa(s), ${brl(x.total)}. Envie o XML pelo portal da operadora`); loadDenials();
+  }));
+  document.querySelectorAll('[data-glr-xml]').forEach((b) => b.onclick = run(() => baixarGuia(`/api/v1/tiss/recursos/${b.dataset.glrXml}/xml`, b.dataset.num, `recurso-glosa-tiss-${b.dataset.num}.xml`)));
+  document.querySelectorAll('[data-glr-prot]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask('Protocolo do recurso', '<p class="muted">Número que a operadora deu ao receber o recurso.</p>',
+      [{ name: 'numero', label: 'Número do protocolo', required: true }, { name: 'data', label: 'Data', type: 'date', value: new Date().toLocaleDateString('sv-SE', { timeZone: state.tz }) }]);
+    if (!r) return; await api('POST', `/tiss/recursos/${b.dataset.glrProt}/protocolo`, { numero: r.numero, data: r.data || undefined }); toast('Protocolo registrado'); loadDenials();
+  }));
+  document.querySelectorAll('[data-glr-can]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask('Cancelar o recurso', '<p class="muted">Só antes de enviar. As glosas voltam a ficar abertas.</p>', [{ name: 'motivo', label: 'Motivo', type: 'textarea', rows: 3, required: true }]);
+    if (!r) return; await api('POST', `/tiss/recursos/${b.dataset.glrCan}/cancelar`, { motivo: r.motivo }); toast('Recurso cancelado'); loadDenials();
+  }));
+});
+$('#glrRecibo').onclick = () => $('#glrFile').click();
+$('#glrFile').onchange = run(async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  const bruto = new Uint8Array(await f.arrayBuffer());
+  const xml = new TextDecoder(/encoding=["']utf-8/i.test(new TextDecoder('latin1').decode(bruto.slice(0, 200))) ? 'utf-8' : 'latin1').decode(bruto);
+  let r;
+  try { r = await api('POST', '/tiss/recursos-recibos', { xml }); }
+  catch (e) {
+    if (!['TISS_INFORME_O_RECURSO', 'TISS_RECURSO_AMBIGUO'].includes(e.code)) throw e;
+    const { recursos } = await api('GET', '/tiss/recursos?status=gerado');
+    if (!recursos.length) throw e;
+    const q = await ask('Qual recurso?', `<p class="muted">${esc(e.message)}</p>`, [{ name: 'id', label: 'Recurso', options: recursos.map((x) => [x.id, `${x.numero} · ${x.convenio} · lote ${x.lote}`]) }]);
+    if (!q) return;
+    r = await api('POST', '/tiss/recursos-recibos', { xml, recurso_id: q.id });
+  }
+  toast(`Recurso ${r.recurso.numero}: ${r.recurso.status}${r.recurso.protocolo ? ` (protocolo ${r.recurso.protocolo})` : ''}${r.avisos.length ? ` · ${r.avisos.join(' · ')}` : ''}`, r.avisos.length > 0);
+  loadDenials();
 });
 ['#glSituacao', '#glConvenio', '#glDe', '#glAte'].forEach((s) => $(s).onchange = loadDenials); $('#glRefresh').onclick = loadDenials;
 
