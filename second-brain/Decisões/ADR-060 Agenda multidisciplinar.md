@@ -45,6 +45,7 @@ Na oncologia, a primeira consulta costuma envolver várias especialidades: masto
 - **Combinar no banco (SQL recursivo):** mais difícil de ler e de testar. Com 2 a 6 etapas e algumas centenas de horários, combinar em memória é imediato.
 
 ## Consequências
+- Aplicada em produção em 09/12/2026 (migration `059_jornadas`): três tabelas vazias com RLS e coluna `group_id` nula nos 14 agendamentos existentes. O pg_cron segue sem erro e o Supabase não apontou avisos de segurança.
 - O agente do WhatsApp não agenda jornadas. As etapas multiprofissionais do seed (nutrição e psico) não são agendáveis pelo bot, e a jornada exige escolher entre opções compostas, o que fica com a recepção.
 - Em produção, as jornadas são cadastradas pelo admin via API (`POST /pathways`). O seed de demonstração traz `MAMA-1A` (sequencial) e `CONJ-SUP` (conjunta), com uma psicóloga, uma agenda de nutrição e uma de psico-oncologia.
 - Reagendar a jornada inteira ainda é cancelar o grupo e agendar de novo. O reagendamento de uma etapa sozinha funciona normalmente.
