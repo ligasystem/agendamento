@@ -115,6 +115,7 @@ import {
   changePassword, changePasswordSchema, createUser, listUsers, logout, resetPassword, updateUser,
   userCreateSchema, userUpdateSchema,
 } from '../services/users.js';
+import { chaveCriarSchema, chaveTrocarSchema, criarChave, listarChaves, revogarChave, trocarChave } from '../services/apiKeys.js';
 
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
@@ -175,6 +176,23 @@ api.post('/users/:id/reset-password', allow('admin'), h(async (req, res) => {
   const id = uuidParam(req);
   if (id === req.ctx.actorId) throw new AppError(422, 'USE_TROCA_DE_SENHA', 'Para a sua própria senha, use "Trocar senha"');
   res.json(await tx(req, (db) => resetPassword(db, req.ctx, id)));
+}));
+
+// ------------------------------------------------------------------ chaves de API (somente admin)
+api.get('/api-keys', allow('admin'), h(async (req, res) => {
+  res.json(await tx(req, (db) => listarChaves(db, req.ctx)));
+}));
+api.post('/api-keys', allow('admin'), h(async (req, res) => {
+  const b = chaveCriarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => criarChave(db, req.ctx, b)));
+}));
+api.post('/api-keys/:id/rotate', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req), b = chaveTrocarSchema.parse(req.body ?? {});
+  res.status(201).json(await tx(req, (db) => trocarChave(db, req.ctx, id, b)));
+}));
+api.post('/api-keys/:id/revoke', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => revogarChave(db, req.ctx, id)));
 }));
 
 /** Catálogo para o agente: códigos de procedimentos, especialidades, convênios e protocolos. */

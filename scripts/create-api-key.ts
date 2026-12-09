@@ -28,7 +28,7 @@ if (!process.env.WORKER_DATABASE_URL) {
   process.exit(1);
 }
 
-const prefix = role.slice(0, 3).replace('_', '') + crypto.randomBytes(3).toString('hex');
+const prefix = (role === 'api_bot_whatsapp' ? 'bot' : role.slice(0, 3)) + crypto.randomBytes(3).toString('hex');
 const key = `ls_${prefix}_${crypto.randomBytes(24).toString('hex')}`;
 const hash = crypto.createHash('sha256').update(key).digest('hex');
 
