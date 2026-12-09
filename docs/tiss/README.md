@@ -10,6 +10,6 @@ O app não lê esses arquivos em produção. Os domínios usados nas guias (CBO-
 Para trocar de versão do TISS:
 1. Baixe o componente de comunicação novo e substitua a pasta (`schemas-<versão>`).
 2. Gere `src/lib/tissDominios.ts` de novo a partir do XSD novo e ajuste `TISS_VERSAO`.
-3. Rode o e2e (seções 98h, solicitação, e 98i, lote de faturamento).
+3. Rode o e2e (seções 98h, solicitação; 98i, lote de faturamento; 98j, demonstrativo).
 
 A Tabela 50 (tipo de atendimento) não está no XSD como lista de termos: os códigos usados no lote vêm da "TUSS - Demais terminologias" (Componente de Representação de Conceitos em Saúde, nov/2026). Os que o lote usa são 02, 03, 08, 09 e 23 (exame).

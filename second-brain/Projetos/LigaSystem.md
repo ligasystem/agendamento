@@ -194,6 +194,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Login pelo provedor do hospital (OIDC: Google, Microsoft, Keycloak) para usuários nominais, com senha bloqueável → [[ADR-062 Login pelo provedor do hospital]] · [[Ligar o login pelo provedor]]
 - [x] Guias TISS 4.03.00: solicitação SP/SADT em XML (validada no XSD da ANS), pendências antes de gerar e importação da resposta da operadora → [[ADR-063 Guias TISS]]
 - [x] Lote de faturamento TISS (ENVIO_LOTE_GUIAS): guias de cobrança SP/SADT e de consulta validadas no XSD, pendências, protocolo, recusa e cancelamento → [[ADR-064 Lote de faturamento TISS]]
+- [x] Demonstrativo de análise de conta TISS: prévia por guia, pago e glosa com código TISS pelo retorno de convênio → [[ADR-065 Demonstrativo TISS]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]

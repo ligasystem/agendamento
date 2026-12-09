@@ -71,6 +71,7 @@ import * as jornadas from '../services/jornadas.js';
 import * as sso from '../services/sso.js';
 import * as tiss from '../services/tiss.js';
 import * as tissLotes from '../services/tissLotes.js';
+import { demonstrativoSchema, importarDemonstrativo } from '../services/tissDemonstrativo.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -900,6 +901,10 @@ api.post('/tiss/lotes/:id/cancelar', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = tissLotes.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => tissLotes.cancelarLote(db, req.ctx, id, b)));
+}));
+api.post('/tiss/demonstrativos', allow('faturamento'), h(async (req, res) => {
+  const b = demonstrativoSchema.parse(req.body);
+  res.json(await tx(req, (db) => importarDemonstrativo(db, req.ctx, b)));
 }));
 api.post('/tiss/recibos', allow('faturamento'), h(async (req, res) => {
   const b = tissLotes.reciboSchema.parse(req.body);

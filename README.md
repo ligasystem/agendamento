@@ -348,6 +348,9 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
   - Antes de gerar, a tela mostra o que bloqueia cada conta.
   - Depois, importe o recibo da operadora ou registre o protocolo. Lote recusado ou cancelado devolve as contas, com o mesmo número de guia.
   - Decisão: ADR-064.
+- **Demonstrativo da operadora:** em **Retorno de convênio → Importar demonstrativo TISS (XML)**, o demonstrativo de análise de conta é conferido guia a guia, numa prévia.
+  - Ao confirmar, o valor liberado entra como pago e a diferença vira glosa, com o código TISS.
+  - Importar o mesmo arquivo de novo não duplica nada. Decisão: ADR-065.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):
