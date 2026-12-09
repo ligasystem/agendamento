@@ -75,7 +75,7 @@ export const MODULOS = [
       { nome: 'Compras', desc: 'Sugestão pelo estoque mínimo, pedido, aprovação, envio e recebimento com entrada no estoque.', status: 'integrado', ir: { tab: 'compras' } },
       { nome: 'Estoque', desc: 'Saldo, reservas por agendamento e alertas de mínimo e validade.', status: 'integrado', ir: { tab: 'estoque' } },
       { nome: 'Farmácia (Central e Satélite)', desc: 'Validação farmacêutica das infusões agendadas.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
-      { nome: 'Licitações', desc: 'Processos licitatórios e contratos com fornecedores.', status: 'em_breve' },
+      { nome: 'Licitações', desc: 'Cotação, pregão, dispensa e inexigibilidade: propostas, homologação pelo menor preço, contratos com aditivos até 25% e execução que lança o título a pagar.', status: 'integrado', ir: { tab: 'licitacoes' } },
       { nome: 'Consignados / OPME', desc: 'Saldo, reservas por cirurgia, lote e validade de órteses, próteses e materiais especiais.', status: 'integrado', ir: { tab: 'estoque', stockCat: 'opme' } },
     ],
   },

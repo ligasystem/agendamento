@@ -81,6 +81,7 @@ import * as same from '../services/same.js';
 import * as rou from '../services/rouparia.js';
 import * as pln from '../services/planejamento.js';
 import * as bsc from '../services/bsc.js';
+import * as lic from '../services/licitacoes.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -840,6 +841,65 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Licitações e contratos: processo, propostas, homologação, contrato, aditivos e execução
+api.get('/procurement/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => lic.painel(db, req.ctx))); }));
+api.get('/procurement', allow(...STAFF), h(async (req, res) => {
+  const q = lic.listaProcessosSchema.parse(req.query);
+  res.json(await tx(req, (db) => lic.listarProcessos(db, req.ctx, q)));
+}));
+api.post('/procurement', allow('admin'), h(async (req, res) => {
+  const b = lic.processoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lic.criarProcesso(db, req.ctx, b)));
+}));
+api.get('/procurement/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lic.obterProcesso(db, req.ctx, id)));
+}));
+api.post('/procurement/:id/bids', allow('farmacia', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.propostaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lic.registrarProposta(db, req.ctx, id, b)));
+}));
+api.post('/procurement/bids/:id/disqualify', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => lic.desclassificar(db, req.ctx, id, b)));
+}));
+api.post('/procurement/:id/award', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.homologacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => lic.homologar(db, req.ctx, id, b)));
+}));
+api.post('/procurement/:id/close', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.encerramentoSchema.parse(req.body);
+  res.json(await tx(req, (db) => lic.encerrarProcesso(db, req.ctx, id, b)));
+}));
+api.post('/procurement/:id/contracts', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.contratoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lic.gerarContrato(db, req.ctx, id, b)));
+}));
+api.get('/contracts', allow(...STAFF), h(async (req, res) => {
+  const q = lic.listaContratosSchema.parse(req.query);
+  res.json(await tx(req, (db) => lic.listarContratos(db, req.ctx, q)));
+}));
+api.get('/contracts/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lic.obterContrato(db, req.ctx, id)));
+}));
+api.post('/contracts/:id/amendments', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.aditivoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lic.aditar(db, req.ctx, id, b)));
+}));
+api.post('/contracts/:id/executions', allow('farmacia', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.execucaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lic.executar(db, req.ctx, id, b)));
+}));
+api.post('/contracts/executions/:id/reverse', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => lic.estornar(db, req.ctx, id, b)));
+}));
+api.post('/contracts/:id/close', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = lic.encerrarContratoSchema.parse(req.body);
+  res.json(await tx(req, (db) => lic.encerrarContrato(db, req.ctx, id, b)));
 }));
 
 // BSC: objetivos por perspectiva, indicadores, metas e medições

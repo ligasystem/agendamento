@@ -2313,6 +2313,105 @@ async function main() {
         && (await bs_med(bs_np.body?.id, { periodo: '2026-01', valor: 72 })).body?.erro?.codigo === 'INDICADOR_INATIVO'
         && (await call('recepcao', 'GET', '/api/v1/bsc')).body?.resumo?.indicadores === 2);
 
+  section('11zp. Licitações e contratos: propostas, homologação por menor preço, contrato, aditivos até 25%, execução com título a pagar');
+  const lc_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => call(role, 'POST', `/api/v1${path}`, b);
+  const lc_hoje = today();
+  const [lc_fa, lc_fb, lc_fc] = await Promise.all(['Medsul Distribuidora', 'Hospimais Produtos', 'Cirúrgica Norte'].map((nome) => lc_post('/suppliers', { nome }, 'farmacia')));
+  const lc_proc = { objeto: 'Aquisição de luvas e seringas para 6 meses', modalidade: 'cotacao_previa', categoria: 'materiais', propostas_ate: lc_hoje,
+    itens: [{ descricao: 'Luva de procedimento M (caixa 100)', unidade: 'cx', quantidade: 1000, preco_estimado: 20 }, { descricao: 'Seringa 10 ml', unidade: 'un', quantidade: 500, preco_estimado: 1.5 }] };
+  check('recepção não abre processo → 403; dispensa sem justificativa → 400', (await lc_post('/procurement', lc_proc, 'recepcao')).status === 403
+        && (await lc_post('/procurement', { ...lc_proc, modalidade: 'dispensa' })).status === 400);
+  const lc_p = await lc_post('/procurement', lc_proc);
+  const [lc_i1, lc_i2] = lc_p.body?.itens ?? [];
+  check('processo LIC aberto com estimado', lc_p.status === 201 && /^LIC-\d{4}-\d{6}$/.test(lc_p.body.codigo) && lc_p.body.resumo.estimado === 20750 && lc_p.body.prazo_aberto === true, lc_p.body?.resumo);
+  const lc_bid = (f: any, precos: [any, number][], role: Parameters<typeof call>[0] = 'farmacia', extra: Record<string, unknown> = {}) =>
+    lc_post(`/procurement/${lc_p.body?.id}/bids`, { fornecedor_id: f.body?.id, validade: addD(lc_hoje, 30), precos: precos.map(([i, v]) => ({ item_id: i?.id, preco_unitario: v })), ...extra }, role);
+  check('recepção não registra proposta → 403; validade vencida → 422; item de outro processo → 422', (await lc_bid(lc_fa, [[lc_i1, 19]], 'recepcao')).status === 403
+        && (await lc_bid(lc_fa, [[lc_i1, 19]], 'farmacia', { validade: addD(lc_hoje, -1) })).body?.erro?.codigo === 'PROPOSTA_VENCIDA'
+        && (await lc_bid(lc_fa, [[{ id: '00000000-0000-4000-8000-000000000001' }, 19]])).body?.erro?.codigo === 'ITEM_DE_OUTRO_PROCESSO');
+  await lc_bid(lc_fa, [[lc_i1, 19], [lc_i2, 1.6]]);
+  await lc_bid(lc_fb, [[lc_i1, 18.5]], 'faturamento');
+  const lc_b3 = await lc_bid(lc_fc, [[lc_i1, 18.5], [lc_i2, 1.4]]);
+  check('três propostas, cotações por item ordenadas', lc_b3.status === 201 && lc_b3.body.resumo.propostas === 3 && lc_b3.body.itens[0].cotacoes[0].preco_unitario === 18.5
+        && lc_b3.body.propostas[2].total === 19200, lc_b3.body?.propostas);
+  check('mesmo fornecedor de novo → 409', (await lc_bid(lc_fa, [[lc_i1, 17]])).body?.erro?.codigo === 'PROPOSTA_DUPLICADA');
+  check('homologar no prazo das propostas → 422', (await lc_post(`/procurement/${lc_p.body?.id}/award`, {})).body?.erro?.codigo === 'PRAZO_EM_ANDAMENTO');
+  await ov_sql(`UPDATE procurement_processes SET proposals_until = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = $1`, [lc_p.body?.id]);
+  check('proposta depois do prazo → 422', (await lc_bid(lc_fa, [[lc_i1, 17]], 'faturamento')).body?.erro?.codigo === 'PRAZO_ENCERRADO');
+  check('recepção não desclassifica → 403', (await lc_post(`/procurement/bids/${lc_b3.body?.propostas?.[0]?.id}/disqualify`, { motivo: 'Sem certidão negativa de débitos' }, 'recepcao')).status === 403);
+  await lc_post(`/procurement/bids/${lc_b3.body?.propostas?.[0]?.id}/disqualify`, { motivo: 'Sem certidão negativa de débitos válida' });
+  check('cotação prévia com 2 válidas sem justificativa → 422', (await lc_post(`/procurement/${lc_p.body?.id}/award`, {})).body?.erro?.codigo === 'MIN_PROPOSTAS');
+  const lc_h = await lc_post(`/procurement/${lc_p.body?.id}/award`, { justificativa_poucas_propostas: 'Só três distribuidores atendem a região; um foi desclassificado' });
+  check('homologado: menor preço por item, empate fica com a proposta que chegou antes, economia', lc_h.body?.situacao === 'homologado'
+        && lc_h.body.itens[0].vencedor?.fornecedor?.nome === 'Hospimais Produtos' && lc_h.body.itens[1].vencedor?.fornecedor?.nome === 'Cirúrgica Norte'
+        && lc_h.body.resumo.homologado === 19200 && lc_h.body.resumo.economia === 1550 && lc_h.body.resumo.economia_pct === 7.5 && lc_h.body.vencedores.length === 2, lc_h.body?.resumo);
+  // dispensa acima do estimado; inexigibilidade com fornecedor único; deserto e fracassado
+  const lc_d = await lc_post('/procurement', { ...lc_proc, objeto: 'Conserto emergencial da autoclave', modalidade: 'dispensa', categoria: 'servicos',
+    justificativa: 'Equipamento parado e risco de desabastecimento de material estéril', itens: [{ descricao: 'Troca da válvula', unidade: 'sv', quantidade: 1, preco_estimado: 100 }] });
+  await lc_post(`/procurement/${lc_d.body?.id}/bids`, { fornecedor_id: lc_fa.body?.id, validade: addD(lc_hoje, 10), precos: [{ item_id: lc_d.body?.itens?.[0]?.id, preco_unitario: 120 }] }, 'farmacia');
+  check('acima do estimado sem justificativa → 422; com ela homologa', (await lc_post(`/procurement/${lc_d.body?.id}/award`, {})).body?.erro?.codigo === 'ACIMA_DO_ESTIMADO'
+        && (await lc_post(`/procurement/${lc_d.body?.id}/award`, { justificativa_preco: 'Peça importada com variação cambial no mês' })).body?.justificativas?.preco?.startsWith('Peça'));
+  const lc_x = await lc_post('/procurement', { ...lc_proc, objeto: 'Manutenção do acelerador linear', modalidade: 'inexigibilidade', categoria: 'servicos',
+    justificativa: 'Fabricante é o único autorizado a manter o equipamento', itens: [{ descricao: 'Manutenção preventiva anual', unidade: 'sv', quantidade: 1, preco_estimado: 90000 }] });
+  const lc_xb = (f: any) => lc_post(`/procurement/${lc_x.body?.id}/bids`, { fornecedor_id: f.body?.id, validade: addD(lc_hoje, 10), precos: [{ item_id: lc_x.body?.itens?.[0]?.id, preco_unitario: 88000 }] }, 'farmacia');
+  await lc_xb(lc_fb);
+  check('inexigibilidade aceita uma só proposta → 422; deserto com proposta → 422; cancela', (await lc_xb(lc_fc)).body?.erro?.codigo === 'INEXIGIBILIDADE_UNICA'
+        && (await lc_post(`/procurement/${lc_x.body?.id}/close`, { situacao: 'deserto', motivo: 'Nenhum interessado apareceu' })).body?.erro?.codigo === 'TEM_PROPOSTA'
+        && (await lc_post(`/procurement/${lc_x.body?.id}/close`, { situacao: 'cancelado', motivo: 'Equipamento será substituído no ano que vem' })).body?.situacao === 'cancelado');
+  const lc_v = await lc_post('/procurement', { ...lc_proc, objeto: 'Aquisição de cadeiras de quimioterapia', modalidade: 'pregao_eletronico', itens: [{ descricao: 'Poltrona reclinável', unidade: 'un', quantidade: 4, preco_estimado: 7000 }] });
+  check('fracassado sem proposta → 422; deserto encerra', (await lc_post(`/procurement/${lc_v.body?.id}/close`, { situacao: 'fracassado', motivo: 'Todas desclassificadas no pregão' })).body?.erro?.codigo === 'NAO_FRACASSADO'
+        && (await lc_post(`/procurement/${lc_v.body?.id}/close`, { situacao: 'deserto', motivo: 'Pregão sem nenhum lance registrado' })).body?.situacao === 'deserto');
+  // contrato
+  const lc_ct = (f: any, extra: Record<string, unknown> = {}) => lc_post(`/procurement/${lc_p.body?.id}/contracts`,
+    { fornecedor_id: f.body?.id, inicio: addD(lc_hoje, -30), fim: addD(lc_hoje, 150), gestor: 'Marcos (suprimentos)', fiscal: 'Paula (farmácia)', ...extra });
+  check('contrato: não vencedor → 422; gestor = fiscal → 400; vigência > 60 meses → 422', (await lc_ct(lc_fa)).body?.erro?.codigo === 'FORNECEDOR_NAO_VENCEDOR'
+        && (await lc_ct(lc_fb, { fiscal: 'marcos (suprimentos)' })).status === 400 && (await lc_ct(lc_fb, { fim: addD(lc_hoje, 1900) })).body?.erro?.codigo === 'VIGENCIA_LONGA');
+  const lc_c = await lc_ct(lc_fb);
+  check('contrato CT com o valor dos itens vencidos', lc_c.status === 201 && /^CT-\d{4}-\d{6}$/.test(lc_c.body.codigo) && lc_c.body.valores.inicial === 18500
+        && lc_c.body.valores.limite_aditivo === 4625 && lc_c.body.dias_para_vencer === 150 && (await lc_ct(lc_fb)).body?.erro?.codigo === 'CONTRATO_EXISTENTE', lc_c.body?.valores);
+  const lc_ad = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => lc_post(`/contracts/${lc_c.body?.id}/amendments`, { motivo: 'Aumento do consumo no setor de infusão', ...b }, role);
+  check('recepção não adita → 403; acréscimo acima de 25% → 422', (await lc_ad({ tipo: 'acrescimo', valor: 1000 }, 'recepcao')).status === 403
+        && (await lc_ad({ tipo: 'acrescimo', valor: 5000 })).body?.erro?.codigo === 'ADITIVO_ACIMA_LIMITE');
+  await lc_ad({ tipo: 'acrescimo', valor: 3000 });
+  check('acréscimos somam no limite → 422', (await lc_ad({ tipo: 'acrescimo', valor: 2000 })).body?.erro?.codigo === 'ADITIVO_ACIMA_LIMITE');
+  const lc_pz = await lc_ad({ tipo: 'prazo', novo_fim: addD(lc_hoje, 400) });
+  check('aditivo de prazo e de valor: valor atual e fim novos', lc_pz.body?.valores?.atual === 21500 && lc_pz.body.fim === addD(lc_hoje, 400)
+        && lc_pz.body.aditivos.length === 2 && lc_pz.body.aditivos[1].fim_anterior === addD(lc_hoje, 150) && lc_pz.body.valores.acrescimo_disponivel === 1625, lc_pz.body?.valores);
+  const lc_ex = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'farmacia') => lc_post(`/contracts/${lc_c.body?.id}/executions`,
+    { data: lc_hoje, valor: 9000, nota_fiscal: '1234', descricao: 'Entrega de 486 caixas de luva', vencimento: addD(lc_hoje, 28), ...b }, role);
+  check('recepção não lança execução → 403; data futura → 422; acima do saldo → 422', (await lc_ex({}, 'recepcao')).status === 403
+        && (await lc_ex({ data: addD(lc_hoje, 1) })).body?.erro?.codigo === 'DATA_FUTURA' && (await lc_ex({ valor: 30000 })).body?.erro?.codigo === 'SALDO_INSUFICIENTE');
+  const lc_e1 = await lc_ex({});
+  const lc_t1 = (await ov_sql(`SELECT amount, status, category, document, supplier_id FROM payables WHERE id = $1`, [lc_e1.body?.execucoes?.[0]?.titulo?.id])).rows[0];
+  check('execução lança o título a pagar do fornecedor', lc_e1.status === 201 && lc_e1.body.valores.executado === 9000 && lc_e1.body.valores.saldo === 12500
+        && Number(lc_t1?.amount) === 9000 && lc_t1.status === 'aberto' && lc_t1.category === 'materiais' && lc_t1.document === 'NF 1234' && lc_t1.supplier_id === lc_fb.body?.id, lc_t1);
+  check('mesma nota de novo → 409', (await lc_ex({ valor: 100 })).body?.erro?.codigo === 'NOTA_DUPLICADA');
+  const lc_e2 = await lc_ex({ valor: 10000, nota_fiscal: '1235' }, 'faturamento');
+  check('supressão acima de 25% → 422; abaixo do executado → 422', (await lc_ad({ tipo: 'supressao', valor: 5000 })).body?.erro?.codigo === 'ADITIVO_ACIMA_LIMITE'
+        && (await lc_ad({ tipo: 'supressao', valor: 4000 })).body?.erro?.codigo === 'SUPRESSAO_ABAIXO_EXECUTADO');
+  const lc_sp = await lc_ad({ tipo: 'supressao', valor: 2000 });
+  check('supressão reduz o valor atual', lc_sp.body?.valores?.atual === 19500 && lc_sp.body.valores.saldo === 500 && lc_sp.body.valores.supressoes === 2000, lc_sp.body?.valores);
+  const lc_c2 = await lc_post(`/procurement/${lc_p.body?.id}/contracts`, { fornecedor_id: lc_fc.body?.id, inicio: lc_hoje, fim: addD(lc_hoje, 45), gestor: 'Marcos (suprimentos)', fiscal: 'Paula (farmácia)' });
+  const lc_pn = (await call('faturamento', 'GET', '/api/v1/procurement/dashboard')).body;
+  check('painel: economia, vigentes, saldo baixo e a vencer em 90 dias', lc_pn?.contratos?.vigentes === 2 && lc_pn.contratos.executado_no_mes === 19000
+        && lc_pn.saldo_baixo.some((c: any) => c.codigo === lc_c.body?.codigo && c.executado_pct === 97.4) && lc_pn.vencem_em_90_dias[0]?.codigo === lc_c2.body?.codigo
+        && lc_pn.processos.homologados_12_meses === 2 && lc_pn.processos.sem_vencedor_12_meses === 1 && lc_pn.economia.valor === 1530, lc_pn);
+  check('recepção não estorna → 403', (await lc_post(`/contracts/executions/${lc_e2.body?.execucoes?.[0]?.id}/reverse`, { motivo: 'Nota emitida com valor errado' }, 'recepcao')).status === 403);
+  const lc_es = await lc_post(`/contracts/executions/${lc_e2.body?.execucoes?.[0]?.id}/reverse`, { motivo: 'Nota emitida com valor errado' });
+  const lc_t2 = (await ov_sql(`SELECT status FROM payables WHERE id = $1`, [lc_e2.body?.execucoes?.[0]?.titulo?.id])).rows[0];
+  check('estorno devolve o saldo e cancela o título; de novo → 409', lc_es.body?.valores?.saldo === 10500 && lc_t2?.status === 'cancelado'
+        && (await lc_post(`/contracts/executions/${lc_e2.body?.execucoes?.[0]?.id}/reverse`, { motivo: 'Nota emitida com valor errado' })).body?.erro?.codigo === 'JA_ESTORNADA', lc_es.body?.valores);
+  await ov_sql(`UPDATE payables SET status = 'pago', paid_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date, paid_amount = amount, payment_method = 'pix' WHERE id = $1`, [lc_e1.body?.execucoes?.[0]?.titulo?.id]);
+  check('título já pago não estorna → 409', (await lc_post(`/contracts/executions/${lc_e1.body?.execucoes?.[0]?.id}/reverse`, { motivo: 'Tentativa de estorno indevida' })).body?.erro?.codigo === 'TITULO_NAO_ABERTO');
+  await ov_sql(`UPDATE contracts SET starts_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 40, ends_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = $1`, [lc_c2.body?.id]);
+  const lc_c2v = (await call('recepcao', 'GET', `/api/v1/contracts/${lc_c2.body?.id}`)).body;
+  check('contrato vencido não adita → 422', lc_c2v?.vencido === true
+        && (await lc_post(`/contracts/${lc_c2.body?.id}/amendments`, { tipo: 'prazo', novo_fim: addD(lc_hoje, 90), motivo: 'Prorrogar o fornecimento de seringas' })).body?.erro?.codigo === 'CONTRATO_VENCIDO');
+  const lc_rs = await lc_post(`/contracts/${lc_c.body?.id}/close`, { situacao: 'rescindido', motivo: 'Atrasos recorrentes nas entregas' });
+  check('rescindido: sem execução nova; listas', lc_rs.body?.situacao === 'rescindido' && (await lc_ex({ valor: 10, nota_fiscal: '9999' })).body?.erro?.codigo === 'CONTRATO_ENCERRADO'
+        && (await call('recepcao', 'GET', '/api/v1/contracts')).body?.contratos?.length === 1 && (await call('recepcao', 'GET', '/api/v1/contracts?situacao=todos')).body?.contratos?.length === 2
+        && (await call('recepcao', 'GET', '/api/v1/procurement?situacao=todos')).body?.processos?.length === 4);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

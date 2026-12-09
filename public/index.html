@@ -76,6 +76,7 @@
         <button data-tab="rouparia">Rouparia</button>
         <button data-tab="planejamento">Planos de ação</button>
         <button data-tab="bsc">BSC</button>
+        <button data-tab="licitacoes">Licitações e contratos</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -758,6 +759,24 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-licitacoes" class="tab" hidden>
+        <div class="toolbar">
+          <button id="lcNovo" class="primary" data-admin>Novo processo</button>
+          <select id="lcSituacao"><option value="aberto">Processos abertos</option><option value="homologado">Homologados</option><option value="deserto">Desertos</option><option value="fracassado">Fracassados</option><option value="cancelado">Cancelados</option><option value="todos">Todos os processos</option></select>
+          <select id="lcCtSituacao"><option value="vigente">Contratos vigentes</option><option value="encerrado">Encerrados</option><option value="rescindido">Rescindidos</option><option value="todos">Todos os contratos</option></select>
+          <button id="lcRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Processo com itens e preço estimado; propostas registradas por compras (farmácia ou faturamento) até o prazo; homologação pelo admin com o menor preço por item. Contrato do vencedor com gestor e fiscal; aditivos de prazo e de valor (até 25% do inicial); cada execução com nota fiscal lança o título em Contas a pagar.</p>
+        <div id="lcResumo" class="ld-resumo"></div>
+        <div id="lcDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Contratos que pedem atenção</h3>
+        <div id="lcAtencao"></div>
+        <h3 class="mn-h">Processos</h3>
+        <div id="lcProcessos"></div>
+        <h3 class="mn-h">Contratos</h3>
+        <div id="lcContratos"></div>
       </section>
 
       <section id="tab-bsc" class="tab" hidden>
