@@ -3542,6 +3542,75 @@ async function main() {
     check('jornada desativada some da disponibilidade → 404', (await dispJ('ONC-1A', { data_inicio: di, data_fim: df })).status === 404);
   }
 
+  section('98f. FHIR R4 somente leitura: metadata, Patient, Practitioner, Location, Schedule, Slot e Appointment');
+  {
+    const fk = (await call('admin', 'POST', '/api/v1/api-keys', { nome: 'Prontuário (FHIR)', papel: 'integracao_fhir', validade_dias: 30 })).body;
+    const F = async (path: string, key: string | null = fk?.chave, method = 'GET') => {
+      const r = await fetch(BASE + '/fhir/R4' + path, { method, headers: key ? { authorization: `Bearer ${key}` } : {} });
+      return { status: r.status, ct: r.headers.get('content-type') ?? '', body: await r.json().catch(() => null) as any };
+    };
+    check('admin cria chave de integração FHIR (prefixo fhir)', /^ls_fhir[a-f0-9]{6}_/.test(fk?.chave ?? ''), fk);
+    const meta = await F('/metadata', null);
+    check('metadata público: CapabilityStatement 4.0.1 em application/fhir+json', meta.status === 200 && meta.ct.startsWith('application/fhir+json')
+          && meta.body?.fhirVersion === '4.0.1' && meta.body.rest[0].resource.some((r: any) => r.type === 'Slot'), meta.body);
+    const sem = await F('/Patient?name=Maria', null);
+    check('sem credencial → 401 OperationOutcome', sem.status === 401 && sem.body?.resourceType === 'OperationOutcome' && sem.body.issue[0].code === 'login', sem.body);
+    check('chave FHIR não usa a API do backoffice → 403', (await fetch(BASE + '/api/v1/appointments/patient?cpf=52998224725', { headers: { authorization: `Bearer ${fk.chave}` } })).status === 403);
+    check('farmácia não lê FHIR → 403', (await F('/Location', KEYS.farmacia)).status === 403);
+
+    const pac = await F('/Patient?identifier=' + encodeURIComponent('http://rnds.saude.gov.br/fhir/r4/NamingSystem/cpf|52998224725'));
+    const maria = pac.body?.entry?.[0]?.resource;
+    check('Patient por CPF (busca pelo hash): Maria, com CPF, prontuário e telefone', pac.status === 200 && pac.body.resourceType === 'Bundle'
+          && pac.body.total === 1 && maria?.name?.[0]?.text?.startsWith('Maria') && maria.identifier.some((i: any) => i.value === '52998224725')
+          && maria.telecom.some((t: any) => t.value === MARIA), pac.body);
+    check('Patient/:id lê o mesmo recurso', (await F(`/Patient/${maria?.id}`)).body?.id === maria?.id);
+    const nf = await F('/Patient/00000000-0000-4000-8000-000000000000');
+    check('Patient inexistente → 404 not-found', nf.status === 404 && nf.body?.issue?.[0]?.code === 'not-found', nf.body);
+    check('busca de Patient sem filtro → 400', (await F('/Patient')).status === 400);
+    check('isolamento: a mesma paciente no outro hospital (mesmo CPF) não aparece nem por id', pac.body?.total === 1
+          && (await F('/Patient/90000000-0000-4000-8000-000000000101')).status === 404);
+
+    const carla = (await F('/Practitioner?name=Carla')).body?.entry?.[0]?.resource;
+    check('Practitioner por nome, com conselho', carla?.name?.[0]?.text === 'Dra. Carla Mendes' && carla.identifier.some((i: any) => i.value === 'CRM-SP 100003'), carla);
+    const locs = (await F('/Location')).body;
+    check('Location lista as salas', locs?.total >= 10 && locs.entry.every((e: any) => e.resource.resourceType === 'Location'), locs?.total);
+    const sch = (await F(`/Schedule?actor=Practitioner/${carla.id}`)).body;
+    const agenda = sch?.entry?.[0]?.resource;
+    check('Schedule do profissional com a grade da semana', sch?.total === 1 && agenda.id === `prof-${carla.id}` && /seg 08:00-12:00/.test(agenda.comment), agenda);
+    check('agendas de sala (exames) também aparecem', (await F('/Schedule?_count=200')).body?.entry?.some((e: any) => e.resource.id.startsWith('sala-')));
+
+    // Slot: agenda uma mastologia e vê a célula ficar ocupada.
+    const dia = weekday(35, [1, 3, 5]);
+    const ms = (await avail('recepcao', { tipo: 'consulta', procedimento_codigo: '10101012-MAS1', data_inicio: dia, data_fim: dia, limite: 3 })).body.resultados[0].slots;
+    const bk = await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: ms[1].slot_token, paciente: newPatient(4821), aceita_particular: true });
+    const fim = new Date(Date.parse(dia) + 86_400_000).toISOString().slice(0, 10);
+    const sl = (await F(`/Slot?schedule=Schedule/prof-${carla.id}&start=ge${dia}&start=lt${fim}`)).body;
+    const cel = sl?.entry?.map((e: any) => e.resource) ?? [];
+    check('Slot: grade do dia com a célula agendada ocupada e as outras livres', bk.status === 201 && cel.length === 8
+          && cel.find((s: any) => s.start === ms[1].inicio)?.status === 'busy' && cel.find((s: any) => s.start === ms[0].inicio)?.status === 'free', cel.map((s: any) => [s.start, s.status]));
+    check('Slot?status=free filtra', (await F(`/Slot?schedule=Schedule/prof-${carla.id}&start=ge${dia}&start=lt${fim}&status=free`)).body?.total === 7);
+    check('Slot sem intervalo → 400', (await F(`/Slot?schedule=Schedule/prof-${carla.id}`)).status === 400);
+
+    // Appointment
+    const ap = (await F(`/Appointment?identifier=${bk.body.protocolo}`)).body?.entry?.[0]?.resource;
+    check('Appointment pelo protocolo: booked, procedimento, paciente, profissional e sala', ap?.status === 'booked' && ap.start === ms[1].inicio
+          && ap.serviceType[0].coding[0].code === '10101012-MAS1' && ap.participant.length === 3
+          && ap.participant.some((p: any) => p.actor.reference === `Practitioner/${carla.id}`), ap);
+    const doDia = (await F(`/Appointment?practitioner=${carla.id}&date=${dia}`)).body;
+    check('Appointment por profissional e dia (fuso do hospital)', doDia?.total === 1 && doDia.entry[0].resource.id === ap.id, doDia?.total);
+    const daMaria = (await F(`/Appointment?patient=Patient/${maria.id}&_count=1`)).body;
+    check('paginação: total, 1 por página e link next', daMaria?.total > 1 && daMaria.entry.length === 1 && daMaria.link.some((l: any) => l.relation === 'next'), daMaria?.link);
+    const prox = daMaria.link.find((l: any) => l.relation === 'next').url.replace(/^https?:\/\/[^/]+\/fhir\/R4/, '');
+    const pag2 = (await F(prox)).body;
+    check('página seguinte traz outro agendamento', pag2?.entry?.[0]?.resource?.id && pag2.entry[0].resource.id !== daMaria.entry[0].resource.id);
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${bk.body.id}/cancel`, { motivo: 'teste FHIR' });
+    const canc = (await F(`/Appointment?identifier=${bk.body.protocolo}&status=cancelled`)).body;
+    check('cancelado aparece como cancelled, com motivo', canc?.total === 1 && canc.entry[0].resource.cancelationReason?.text === 'teste FHIR', canc);
+    check('data inválida → 400', (await F('/Appointment?date=ontem')).status === 400);
+    const esc = await F('/Patient', fk.chave, 'POST');
+    check('escrita → 405 (somente leitura)', esc.status === 405 && esc.body?.issue?.[0]?.code === 'not-supported', esc.body);
+  }
+
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));
