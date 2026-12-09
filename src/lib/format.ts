@@ -11,6 +11,8 @@ export function weekdayLocal(d: Date | string, tz: string): string {
 }
 
 export const maskCpf = (cpf?: string | null) => (cpf ? `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**` : null);
+/** Telefone para logs e auditoria: só os 4 últimos dígitos. */
+export const maskPhone = (tel?: string | null) => (tel ? `***${tel.slice(-4)}` : null);
 
 export function normalizePhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');

@@ -179,7 +179,7 @@ export async function painelPa(db: Db, ctx: Ctx, q: z.infer<typeof listaPaSchema
 
 export async function registrarChegada(db: Db, ctx: Ctx, b: z.infer<typeof chegadaSchema>) {
   let p: any = null;
-  if (b.paciente.cpf) p = (await db.query(`SELECT id FROM patients WHERE cpf = $1`, [b.paciente.cpf])).rows[0];
+  if (b.paciente.cpf) p = (await db.query(`SELECT id FROM patients WHERE cpf_hash = private.pii_hash($1)`, [b.paciente.cpf])).rows[0];
   if (!p && b.paciente.prontuario) p = (await db.query(`SELECT id FROM patients WHERE medical_record = $1`, [b.paciente.prontuario])).rows[0];
   if (!p) {
     if (!b.paciente.nome) throw new AppError(404, 'PACIENTE_NAO_ENCONTRADO', 'Paciente não encontrado: informe o nome para o cadastro de urgência');

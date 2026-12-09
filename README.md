@@ -94,7 +94,7 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 - **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
 - **Integração HL7/FHIR** com o prontuário: prescrição oncológica eletrônica e resultados de exames.
 - **Usuários nominais** (SSO/OIDC) na UI. Hoje a UI usa API keys por estação.
-- **Gestão de segredos:** rotação de chaves e criptografia de PII em repouso (CPF/telefone com `pgcrypto` ou KMS).
+- **Gestão de segredos:** rotação das chaves de API e da chave de cifra de CPF/telefone (hoje cifrados com `pgcrypto` e chave no Supabase Vault, ADR-058).
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 - **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
 

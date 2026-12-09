@@ -14,9 +14,9 @@ export interface PatientLookup { id?: string; cpf?: string; telefone?: string; p
 
 export async function findPatients(db: Db, q: PatientLookup) {
   if (q.id) return (await db.query(`SELECT * FROM patients WHERE id = $1`, [q.id])).rows;
-  if (q.cpf) return (await db.query(`SELECT * FROM patients WHERE cpf = $1`, [q.cpf.replace(/\D/g, '')])).rows;
+  if (q.cpf) return (await db.query(`SELECT * FROM patients WHERE cpf_hash = private.pii_hash($1)`, [q.cpf.replace(/\D/g, '')])).rows;
   if (q.prontuario) return (await db.query(`SELECT * FROM patients WHERE medical_record = $1`, [q.prontuario])).rows;
-  if (q.telefone) return (await db.query(`SELECT * FROM patients WHERE phone_whatsapp = $1 ORDER BY name`, [normalizePhone(q.telefone)])).rows;
+  if (q.telefone) return (await db.query(`SELECT * FROM patients WHERE phone_hash = private.pii_hash($1) ORDER BY name`, [normalizePhone(q.telefone)])).rows;
   throw new AppError(400, 'IDENTIFICACAO_OBRIGATORIA', 'Informe telefone, cpf ou prontuario');
 }
 

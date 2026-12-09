@@ -213,7 +213,7 @@ export async function solicitarTransfusao(db: Db, ctx: Ctx, b: z.infer<typeof so
     appointmentId = a.id; patientId = a.patient_id;
   }
   if (b.paciente_cpf) {
-    const { rows: [p] } = await db.query(`SELECT id FROM patients WHERE cpf = $1`, [b.paciente_cpf]);
+    const { rows: [p] } = await db.query(`SELECT id FROM patients WHERE cpf_hash = private.pii_hash($1)`, [b.paciente_cpf]);
     if (!p) throw new AppError(404, 'PACIENTE_NAO_ENCONTRADO', 'Paciente não encontrado pelo CPF');
     if (patientId && patientId !== p.id) throw new AppError(422, 'PACIENTE_DIVERGENTE', 'O CPF não é do paciente do atendimento informado');
     patientId = p.id;

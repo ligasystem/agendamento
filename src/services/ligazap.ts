@@ -220,13 +220,13 @@ const plain = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerC
 async function resolveLigazapPatient(db: Db, ctx: Ctx, b: { paciente_nome: string; paciente_nascimento?: string; paciente_cpf?: string; telefone?: string }) {
   if (b.paciente_cpf && !isValidCpf(b.paciente_cpf)) throw new AppError(422, 'CPF_INVALIDO', 'CPF inválido');
   if (b.paciente_cpf) {
-    const { rows } = await db.query(`SELECT * FROM patients WHERE cpf = $1 FOR UPDATE`, [b.paciente_cpf]);
+    const { rows } = await db.query(`SELECT * FROM patients WHERE cpf_hash = private.pii_hash($1) FOR UPDATE`, [b.paciente_cpf]);
     if (rows[0]) return rows[0];
   }
   const phone = b.telefone && b.telefone.length >= 10 ? normalizePhone(b.telefone) : null;
   if (phone) {
     const { rows } = await db.query(
-      `SELECT * FROM patients WHERE phone_whatsapp = $1 AND ($2::date IS NULL OR birth_date IS NULL OR birth_date = $2::date)`,
+      `SELECT * FROM patients WHERE phone_hash = private.pii_hash($1) AND ($2::date IS NULL OR birth_date IS NULL OR birth_date = $2::date)`,
       [phone, b.paciente_nascimento ?? null]);
     const same = rows.filter((r: any) => plain(r.name) === plain(b.paciente_nome));
     if (same.length === 1 && (!b.paciente_cpf || !same[0].cpf))
