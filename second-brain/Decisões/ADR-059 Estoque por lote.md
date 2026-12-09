@@ -44,6 +44,7 @@ O estoque tinha um saldo por item, com um campo de lote e outro de validade que 
 - **Lote só no movimento, sem tabela de saldo:** o saldo por lote vira uma soma do histórico em toda leitura, e o FEFO precisa travar o histórico inteiro.
 
 ## Consequências
+- Aplicada em produção em 09/12/2026 (migration `058_estoque_lotes`): 17 itens viraram 17 lotes. O saldo por item ficou idêntico (mesma impressão md5) e o pg_cron segue sem erro. O Supabase não apontou avisos de segurança.
 - A migração cria um lote por item com saldo, usando o lote e a validade que o item tinha.
 - Itens cadastrados já com saldo (seed, importador) ganham o primeiro lote por gatilho. O importador de tenant (`saldo_inicial`) passou a usar `inventory_entrada`.
 - A devolução de insumo do home care volta como lote sem identificação, porque o domicílio não informa de qual lote veio.
