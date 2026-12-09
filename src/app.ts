@@ -5,6 +5,11 @@ import { api } from './routes/api.js';
 import { errorHandler } from './middleware/errors.js';
 import { pool } from './db.js';
 import { login, loginSchema } from './services/users.js';
+import { config } from './config.js';
+
+/** Content-Security-Policy do painel. style 'unsafe-inline' só por causa de atributos style= no HTML. */
+export const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+  "connect-src 'self'", "font-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
 
 export function buildApp() {
   const app = express();
@@ -14,6 +19,13 @@ export function buildApp() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
+    // O painel só carrega scripts próprios (sem inline, sem CDN): um texto malicioso que escape para o HTML não executa.
+    res.setHeader('Content-Security-Policy', CSP);
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    if (config.isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     next();
   });
 
