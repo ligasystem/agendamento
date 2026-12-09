@@ -456,7 +456,20 @@ function showGrupo(g) {
   $('#searchResult').innerHTML = `<h2>${esc(g.jornada.nome)}</h2>${table([
     ['Protocolo', (a) => esc(a.protocolo)], ['Horário', (a) => esc(a.inicio_local)], ['Procedimento', (a) => esc(a.procedimento.nome)],
     ['Profissional', (a) => esc(a.profissional?.nome ?? '—')], ['Situação', (a) => badge(a.status)],
-  ], g.agendamentos)}${ativas ? '<button id="jrnCancel">Cancelar a jornada inteira</button>' : ''}`;
+  ], g.agendamentos)}${ativas ? '<button id="jrnResched">Reagendar a jornada inteira</button> <button id="jrnCancel">Cancelar a jornada inteira</button>' : ''}`;
+  if (ativas) $('#jrnResched').onclick = run(async () => {
+    const qs = new URLSearchParams({ data_inicio: $('#nvIni').value, data_fim: $('#nvFim').value, limite: '15' });
+    const r = await api('GET', `/pathways/${encodeURIComponent(g.jornada.codigo)}/availability?${qs}`);
+    if (!r.opcoes.length) throw new Error(r.sugestao ?? 'Sem horários no período escolhido (ajuste De/Até)');
+    const esc2 = await ask('Reagendar a jornada inteira', '<p class="muted">As etapas atuais ficam como reagendadas e as novas mantêm convênio, guia e autorização.</p>', [
+      { name: 'opcao', label: 'Novo horário', options: r.opcoes.map((o, i) => [i, `${o.inicio_local} · ${o.etapas.map((e) => `${hhmm(e.inicio)} ${e.procedimento}`).join(' → ')}`]) },
+      { name: 'motivo', label: 'Motivo', required: true },
+    ]);
+    if (!esc2?.motivo) return;
+    const o = r.opcoes[Number(esc2.opcao)];
+    showGrupo(await api('POST', `/appointment-groups/${g.id}/reschedule`, { slot_tokens: o.etapas.map((e) => e.slot_token), motivo: esc2.motivo }));
+    toast('Jornada reagendada');
+  });
   if (ativas) $('#jrnCancel').onclick = run(async () => {
     const r = await ask('Cancelar jornada', `<p class="muted">Cancela as ${ativas} etapa(s) ainda agendadas.</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
     if (!r?.motivo) return;
