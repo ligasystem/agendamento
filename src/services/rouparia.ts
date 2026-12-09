@@ -186,23 +186,34 @@ export async function enviar(db: Db, ctx: Ctx, b: z.infer<typeof remessaSchema>)
   return obterRemessa(db, ctx, r.id);
 }
 
-async function pendentes(db: Db, batchId: string) {
+async function pendentes(db: Db, batchId: string) { return (await pendentesDe(db, [batchId])).get(batchId) ?? []; }
+
+/** Peças por remessa (enviadas, devolvidas, pendentes) de várias remessas numa consulta: mapa remessa → itens. */
+async function pendentesDe(db: Db, batchIds: string[]) {
   const { rows } = await db.query(
-    `SELECT m.item_id, i.name, i.unit_weight_kg::float AS peso,
+    `SELECT m.batch_id, m.item_id, i.name, i.unit_weight_kg::float AS peso,
             sum(CASE WHEN m.kind = 'envio' THEN m.qty ELSE 0 END)::int AS enviadas,
             sum(CASE WHEN m.kind = 'retorno' THEN m.qty ELSE 0 END)::int AS limpas,
             sum(CASE WHEN m.kind = 'relave' THEN m.qty ELSE 0 END)::int AS relave,
             sum(CASE WHEN m.kind = 'baixa' AND m.reason = 'condenada' THEN m.qty ELSE 0 END)::int AS condenadas,
             sum(CASE WHEN m.kind = 'baixa' AND m.reason = 'extravio_lavanderia' THEN m.qty ELSE 0 END)::int AS extraviadas
-       FROM linen_movements m JOIN linen_items i ON i.id = m.item_id WHERE m.batch_id = $1 GROUP BY 1, 2, 3 ORDER BY 2`, [batchId]);
-  return rows.map((r: any) => ({ item_id: r.item_id, nome: r.name, enviadas: r.enviadas, limpas: r.limpas, relave: r.relave, condenadas: r.condenadas,
-    extraviadas: r.extraviadas, pendentes: r.enviadas - r.limpas - r.relave - r.condenadas - r.extraviadas, peso: r.peso }));
+       FROM linen_movements m JOIN linen_items i ON i.id = m.item_id WHERE m.batch_id = ANY($1::uuid[]) GROUP BY 1, 2, 3, 4 ORDER BY 3`, [batchIds]);
+  const out = new Map<string, any[]>();
+  for (const r of rows) {
+    const l = out.get(r.batch_id) ?? []; out.set(r.batch_id, l);
+    l.push({ item_id: r.item_id, nome: r.name, enviadas: r.enviadas, limpas: r.limpas, relave: r.relave, condenadas: r.condenadas,
+      extraviadas: r.extraviadas, pendentes: r.enviadas - r.limpas - r.relave - r.condenadas - r.extraviadas, peso: r.peso });
+  }
+  return out;
 }
 
-export async function obterRemessa(db: Db, ctx: Ctx, id: string) {
+export async function obterRemessa(db: Db, _ctx: Ctx, id: string) {
   const { rows: [b] } = await db.query(`SELECT * FROM linen_batches WHERE id = $1`, [id]);
   if (!b) throw notFound('Remessa');
-  const itens = await pendentes(db, id);
+  return remessaView(b, await pendentes(db, id));
+}
+
+function remessaView(b: any, itens: Awaited<ReturnType<typeof pendentes>>) {
   const dias = Math.floor((Date.now() - new Date(b.sent_at).getTime()) / 864e5);
   const aberta = b.status === 'enviada' || b.status === 'parcial';
   return {
@@ -260,10 +271,9 @@ export async function baixar(db: Db, ctx: Ctx, b: z.infer<typeof baixaSchema>) {
 }
 
 export async function remessas(db: Db, ctx: Ctx, abertas: boolean) {
-  const { rows } = await db.query(`SELECT id FROM linen_batches WHERE ($1::boolean IS NOT TRUE OR status IN ('enviada','parcial')) ORDER BY sent_at DESC LIMIT 100`, [abertas]);
-  const out = [];
-  for (const r of rows) out.push(await obterRemessa(db, ctx, r.id));
-  return { remessas: out };
+  const { rows } = await db.query(`SELECT * FROM linen_batches WHERE ($1::boolean IS NOT TRUE OR status IN ('enviada','parcial')) ORDER BY sent_at DESC LIMIT 100`, [abertas]);
+  const itens = rows.length ? await pendentesDe(db, rows.map((b: any) => b.id)) : new Map<string, any[]>();
+  return { remessas: rows.map((b: any) => remessaView(b, itens.get(b.id) ?? [])) };
 }
 
 export async function painel(db: Db, ctx: Ctx) {

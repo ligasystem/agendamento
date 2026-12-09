@@ -14,7 +14,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
-import { relatorio } from './custos.js';
+import { realizadoDireto } from './custos.js';
 
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -34,14 +34,6 @@ export const linhaSchema = z.object({
 });
 export const reabrirSchema = z.object({ motivo: z.string().trim().min(10).max(500) });
 
-/** Realizado de uma competência por centro: { despesa, receita } (custo direto, antes da absorção). */
-async function realizadoMes(db: Db, ctx: Ctx, competencia: string) {
-  const r = await relatorio(db, ctx, { competencia });
-  return {
-    porCentro: new Map<string, { despesa: number; receita: number }>(r.centros.map((c: any) => [c.id, { despesa: c.despesas_diretas + c.materiais + c.depreciacao, receita: c.receita ?? 0 }])),
-    pendencias: r.pendencias,
-  };
-}
 const comp = (ano: number, mes: number) => `${ano}-${String(mes).padStart(2, '0')}`;
 
 async function centrosAtivos(db: Db) {
@@ -58,15 +50,16 @@ export async function criar(db: Db, ctx: Ctx, b: z.infer<typeof criarSchema>) {
     `INSERT INTO budgets (tenant_id, year, base, adjustment_pct, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
     [ctx.tenantId, b.ano, b.base, b.reajuste_pct, ator(ctx)]);
   const f = 1 + b.reajuste_pct / 100;
-  for (let m = 1; m <= 12; m++) {
-    const real = b.base === 'realizado_anterior' ? (await realizadoMes(db, ctx, comp(b.ano - 1, m))).porCentro : null;
-    for (const c of centros) {
-      const x = real?.get(c.id);
-      await db.query(
-        `INSERT INTO budget_lines (tenant_id, budget_id, cost_center_id, month, expense, revenue, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [ctx.tenantId, o.id, c.id, m, r2((x?.despesa ?? 0) * f), c.kind === 'produtivo' ? r2((x?.receita ?? 0) * f) : 0, ator(ctx)]);
-    }
-  }
+  // Realizado do ano anterior (custo direto, antes da absorção) com consultas agrupadas por mês, e as 12 × centros linhas num INSERT só.
+  const real = b.base === 'realizado_anterior' ? await realizadoDireto(db, ctx, [...Array(12)].map((_, i) => comp(b.ano - 1, i + 1))) : null;
+  const ls = [...Array(12)].flatMap((_, i) => centros.map((c: any) => {
+    const x = real?.get(comp(b.ano - 1, i + 1))?.porCentro.get(c.id);
+    return { m: i + 1, c: c.id, d: r2((x?.despesa ?? 0) * f), r: c.kind === 'produtivo' ? r2((x?.receita ?? 0) * f) : 0 };
+  }));
+  await db.query(
+    `INSERT INTO budget_lines (tenant_id, budget_id, cost_center_id, month, expense, revenue, updated_by)
+     SELECT $1, $2, l.c, l.m, l.d, l.r, $3 FROM unnest($4::uuid[], $5::int[], $6::numeric[], $7::numeric[]) AS l(c, m, d, r)`,
+    [ctx.tenantId, o.id, ator(ctx), ls.map((l) => l.c), ls.map((l) => l.m), ls.map((l) => l.d), ls.map((l) => l.r)]);
   await audit(db, ctx, { entity: 'budget', entityId: o.id, action: 'criacao', newStatus: 'rascunho', diff: b });
   return obter(db, ctx, { ano: b.ano });
 }
@@ -89,11 +82,12 @@ export async function definirLinha(db: Db, ctx: Ctx, id: string, b: z.infer<type
   if (c.kind !== 'produtivo' && b.receita?.some((x) => x > 0))
     throw new AppError(422, 'RECEITA_SO_PRODUTIVO', 'Só centro produtivo tem receita prevista');
   const { rows: antes } = await db.query(`SELECT month, expense::float AS d, revenue::float AS r FROM budget_lines WHERE budget_id = $1 AND cost_center_id = $2 ORDER BY month`, [id, b.centro_id]);
-  for (let m = 1; m <= 12; m++)
-    await db.query(
-      `INSERT INTO budget_lines (tenant_id, budget_id, cost_center_id, month, expense, revenue, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (tenant_id, budget_id, cost_center_id, month) DO UPDATE SET expense = EXCLUDED.expense, revenue = EXCLUDED.revenue, updated_by = EXCLUDED.updated_by`,
-      [ctx.tenantId, id, b.centro_id, m, r2(b.despesa[m - 1]), c.kind === 'produtivo' ? r2(b.receita?.[m - 1] ?? 0) : 0, ator(ctx)]);
+  await db.query(
+    `INSERT INTO budget_lines (tenant_id, budget_id, cost_center_id, month, expense, revenue, updated_by)
+     SELECT $1, $2, $3, l.m, l.d, l.r, $4 FROM unnest($5::int[], $6::numeric[], $7::numeric[]) AS l(m, d, r)
+     ON CONFLICT (tenant_id, budget_id, cost_center_id, month) DO UPDATE SET expense = EXCLUDED.expense, revenue = EXCLUDED.revenue, updated_by = EXCLUDED.updated_by`,
+    [ctx.tenantId, id, b.centro_id, ator(ctx), [...Array(12)].map((_, i) => i + 1), b.despesa.map((v) => r2(v)),
+     [...Array(12)].map((_, i) => (c.kind === 'produtivo' ? r2(b.receita?.[i] ?? 0) : 0))]);
   await audit(db, ctx, { entity: 'budget', entityId: id, action: 'linha', diff: {
     centro_id: b.centro_id, despesa_antes: r2(antes.reduce((s: number, x: any) => s + x.d, 0)), despesa: r2(b.despesa.reduce((s, x) => s + x, 0)),
     receita_antes: r2(antes.reduce((s: number, x: any) => s + x.r, 0)), receita: r2((b.receita ?? []).reduce((s, x) => s + x, 0)) } });
@@ -137,8 +131,9 @@ export async function obter(db: Db, ctx: Ctx, q: z.infer<typeof anoSchema>) {
 
   const pend = { contas_sem_rateio: 0, valor_sem_rateio: 0, itens_sem_preco: new Set<string>() };
   let foraDoOrcamento = 0;
+  const reais = await realizadoDireto(db, ctx, [...Array(ate)].map((_, i) => comp(q.ano, i + 1)));
   for (let m = 1; m <= ate; m++) {
-    const r = await realizadoMes(db, ctx, comp(q.ano, m));
+    const r = reais.get(comp(q.ano, m))!;
     pend.contas_sem_rateio += r.pendencias.contas_sem_rateio; pend.valor_sem_rateio += r.pendencias.valor_sem_rateio;
     for (const i of r.pendencias.itens_sem_preco) pend.itens_sem_preco.add(i);
     for (const [id, v] of r.porCentro) {

@@ -27,7 +27,14 @@ interface PatientFin { insurer_id: string | null; plan_id: string | null; card_v
 export async function evaluateCoverage(db: Db, args: {
   procedure: Procedure; insurerId?: string | null; planId?: string | null;
   patient?: PatientFin | null; startAt?: Date | null; acceptParticular?: boolean;
+  /** Memória da transação (vários agendamentos seguidos): convênio, plano e regra não mudam entre eles. */
+  memo?: Map<string, Promise<unknown>>;
 }): Promise<Coverage> {
+  const umaVez = <T>(k: string, f: () => Promise<T>): Promise<T> => {
+    if (!args.memo) return f();
+    if (!args.memo.has(k)) args.memo.set(k, f());
+    return args.memo.get(k) as Promise<T>;
+  };
   const { procedure: p, patient, startAt } = args;
   const insurerId = args.insurerId ?? patient?.insurer_id ?? null;
   const planId = args.planId ?? (args.insurerId ? null : patient?.plan_id) ?? null;
@@ -39,14 +46,14 @@ export async function evaluateCoverage(db: Db, args: {
   });
 
   if (!insurerId) return particular();
-  const ins = (await db.query(`SELECT id, name, kind FROM insurers WHERE id = $1 AND active`, [insurerId])).rows[0];
+  const ins: any = await umaVez(`convenio:${insurerId}`, async () => (await db.query(`SELECT id, name, kind FROM insurers WHERE id = $1 AND active`, [insurerId])).rows[0]);
   if (!ins) return { ...particular(), bloqueios: [{ codigo: 'CONVENIO_INVALIDO', mensagem: 'Convênio não encontrado ou inativo' }] };
   if (ins.kind === 'particular') return particular();
 
-  const plan = planId ? (await db.query(`SELECT id, name FROM insurance_plans WHERE id = $1`, [planId])).rows[0] : null;
-  const rule = (await db.query(
+  const plan: any = planId ? await umaVez(`plano:${planId}`, async () => (await db.query(`SELECT id, name FROM insurance_plans WHERE id = $1`, [planId])).rows[0]) : null;
+  const rule: any = await umaVez(`regra:${insurerId}:${p.id}:${planId}`, async () => (await db.query(
     `SELECT * FROM coverage_rules WHERE insurer_id = $1 AND procedure_id = $2 AND (plan_id = $3 OR plan_id IS NULL)
-     ORDER BY plan_id NULLS LAST LIMIT 1`, [insurerId, p.id, planId])).rows[0];
+     ORDER BY plan_id NULLS LAST LIMIT 1`, [insurerId, p.id, planId])).rows[0]);
 
   const base: Coverage = {
     tipo_pagamento: 'convenio', convenio: { id: ins.id, nome: ins.name },

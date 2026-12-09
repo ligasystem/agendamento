@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app.js';
-import { pool } from '../src/db.js';
+import { pool, observarConsultas } from '../src/db.js';
 import { somaDiasUteis } from '../src/services/laudos.js';
 import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
 
@@ -57,6 +57,11 @@ const newPatient = (i: number) => ({ cpf: cpf(i), telefone: `+55119888${String(1
 const avail = (key: keyof typeof KEYS, qs: Record<string, string | number>) =>
   call(key, 'GET', '/api/v1/availability?' + new URLSearchParams(Object.entries(qs).map(([k, v]) => [k, String(v)])));
 const waitFor = async (pred: () => boolean, ms = 8000) => { const t = Date.now(); while (!pred() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 200)); return pred(); };
+
+/** Teto de consultas por leitura (GET): cada ida ao banco custa ~90 ms em produção, e uma consulta por linha (N+1) cresce com os dados. */
+const TETO_CONSULTAS_GET = 30;
+const consultasGet = new Map<string, number>();
+observarConsultas((rota, n) => { if (rota.startsWith('GET ')) consultasGet.set(rota, Math.max(n, consultasGet.get(rota) ?? 0)); });
 
 async function main() {
   const server = buildApp().listen(3999);
@@ -3270,6 +3275,10 @@ async function main() {
   await cli.query('ROLLBACK'); cli.release();
   check('banco guarda só hashes (scrypt da senha, sha256 do token)',
         dbu.rows[0]?.password_hash.startsWith('scrypt$') && /^[0-9a-f]{64}$/.test(ses.rows[0]?.token_hash ?? ''), dbu.rows[0]);
+
+  section('99. Desempenho: consultas por leitura');
+  const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
+  check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));
 
   console.log(`\n${failed ? '❌' : '✅'} ${passed} verificações OK, ${failed} falha(s)`);
   worker.kill(); receiver.close(); server.close(); await pool.end();

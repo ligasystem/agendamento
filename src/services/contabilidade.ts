@@ -86,13 +86,15 @@ export const razaoSchema = z.object({ conta_id: z.string().uuid(), de: competenc
 export const balancoSchema = z.object({ competencia });
 export const listaSchema = z.object({ competencia: competencia.optional(), origem: z.enum(Object.keys(ORIGENS) as [string, ...string[]]).optional() });
 
-async function contador(db: Db, ctx: Ctx, prefixo: string) {
+/** Reserva n códigos seguidos (PREFIXO-AAAA-NNNNNN) numa consulta só. */
+async function reservarCodigos(db: Db, ctx: Ctx, prefixo: string, n: number) {
   const ano = hojeDe(ctx).slice(0, 4);
   const { rows: [k] } = await db.query(
-    `INSERT INTO tenant_counters (tenant_id, name, value) VALUES ($1, $2, 1)
-     ON CONFLICT (tenant_id, name) DO UPDATE SET value = tenant_counters.value + 1 RETURNING value`, [ctx.tenantId, `${prefixo.toLowerCase()}_${ano}`]);
-  return `${prefixo}-${ano}-${String(k.value).padStart(6, '0')}`;
+    `INSERT INTO tenant_counters (tenant_id, name, value) VALUES ($1, $2, $3)
+     ON CONFLICT (tenant_id, name) DO UPDATE SET value = tenant_counters.value + $3 RETURNING value`, [ctx.tenantId, `${prefixo.toLowerCase()}_${ano}`, n]);
+  return Array.from({ length: n }, (_, i) => `${prefixo}-${ano}-${String(k.value - n + 1 + i).padStart(6, '0')}`);
 }
+const contador = async (db: Db, ctx: Ctx, prefixo: string) => (await reservarCodigos(db, ctx, prefixo, 1))[0];
 
 // ------------------------------------------------------------------ plano de contas
 const contaDto = (c: any) => ({
@@ -185,38 +187,62 @@ async function periodoFechado(db: Db, comp: string) {
 }
 
 type Partida = { conta_id: string; debito?: number; credito?: number; memo?: string };
-async function gravar(db: Db, ctx: Ctx, e: { data: string; historico: string; origem: string; ref?: string | null; estornoDe?: string; motivo?: string }, partidas: Partida[]) {
+/**
+ * Grava um lançamento e as partidas numa consulta só. A integração passa `validado` (competência aberta e contas de
+ * integração ativas e analíticas já conferidas uma vez) e o `codigo` já reservado, para não repetir idas ao banco.
+ */
+async function gravar(db: Db, ctx: Ctx, e: { data: string; historico: string; origem: string; ref?: string | null; estornoDe?: string; motivo?: string },
+                      partidas: Partida[], opts: { validado?: boolean; codigo?: string } = {}) {
   const comp = e.data.slice(0, 7);
-  if (await periodoFechado(db, comp)) throw new AppError(422, 'PERIODO_FECHADO', `A competência ${comp} está fechada`);
-  const ids = [...new Set(partidas.map((p) => p.conta_id))];
-  const { rows: contas } = await db.query(`SELECT id, code, kind, active FROM accounting_accounts WHERE id = ANY($1::uuid[])`, [ids]);
-  for (const id of ids) {
-    const c = contas.find((x: any) => x.id === id);
-    if (!c) throw new AppError(422, 'CONTA_INEXISTENTE', 'Conta contábil não encontrada');
-    if (c.kind !== 'analitica') throw new AppError(422, 'CONTA_SINTETICA', `A conta ${c.code} é sintética: lance numa conta analítica`);
-    if (!c.active) throw new AppError(422, 'CONTA_INATIVA', `A conta ${c.code} está inativa`);
+  if (!opts.validado) {
+    if (await periodoFechado(db, comp)) throw new AppError(422, 'PERIODO_FECHADO', `A competência ${comp} está fechada`);
+    const ids = [...new Set(partidas.map((p) => p.conta_id))];
+    const { rows: contas } = await db.query(`SELECT id, code, kind, active FROM accounting_accounts WHERE id = ANY($1::uuid[])`, [ids]);
+    for (const id of ids) {
+      const c = contas.find((x: any) => x.id === id);
+      if (!c) throw new AppError(422, 'CONTA_INEXISTENTE', 'Conta contábil não encontrada');
+      if (c.kind !== 'analitica') throw new AppError(422, 'CONTA_SINTETICA', `A conta ${c.code} é sintética: lance numa conta analítica`);
+      if (!c.active) throw new AppError(422, 'CONTA_INATIVA', `A conta ${c.code} está inativa`);
+    }
   }
   const deb = partidas.reduce((s, p) => s + cents(p.debito ?? 0), 0), cred = partidas.reduce((s, p) => s + cents(p.credito ?? 0), 0);
   if (deb !== cred) throw new AppError(422, 'PARTIDAS_DESIGUAIS', `Débitos (${(deb / 100).toFixed(2)}) diferentes dos créditos (${(cred / 100).toFixed(2)})`);
   if (!partidas.some((p) => p.debito) || !partidas.some((p) => p.credito)) throw new AppError(422, 'PARTIDAS_DESIGUAIS', 'O lançamento precisa de ao menos um débito e um crédito');
-  const code = await contador(db, ctx, 'LC');
+  const code = opts.codigo ?? await contador(db, ctx, 'LC');
   const { rows: [x] } = await db.query(
-    `INSERT INTO accounting_entries (tenant_id, code, entry_date, competence, history, origin, source_ref, amount, reversal_of, reversal_reason, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-    [ctx.tenantId, code, e.data, comp, e.historico, e.origem, e.ref ?? null, deb / 100, e.estornoDe ?? null, e.motivo ?? null, ator(ctx)]);
-  for (const p of partidas)
-    await db.query(`INSERT INTO accounting_entry_lines (tenant_id, entry_id, account_id, debit, credit, memo) VALUES ($1,$2,$3,$4,$5,$6)`,
-      [ctx.tenantId, x.id, p.conta_id, p.debito ?? 0, p.credito ?? 0, p.memo ?? null]);
+    `WITH e AS (
+       INSERT INTO accounting_entries (tenant_id, code, entry_date, competence, history, origin, source_ref, amount, reversal_of, reversal_reason, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id)
+     , l AS (
+       INSERT INTO accounting_entry_lines (tenant_id, entry_id, account_id, debit, credit, memo)
+       SELECT $1, e.id, p.conta, p.deb, p.cred, p.memo FROM e, unnest($12::uuid[], $13::numeric[], $14::numeric[], $15::text[]) AS p(conta, deb, cred, memo))
+     SELECT id FROM e`,
+    [ctx.tenantId, code, e.data, comp, e.historico, e.origem, e.ref ?? null, deb / 100, e.estornoDe ?? null, e.motivo ?? null, ator(ctx),
+     partidas.map((p) => p.conta_id), partidas.map((p) => p.debito ?? 0), partidas.map((p) => p.credito ?? 0), partidas.map((p) => p.memo ?? null)]);
   return x.id as string;
 }
 
-export async function obterLancamento(db: Db, id: string) {
-  const { rows: [e] } = await db.query(
+/** Lançamentos com as partidas em duas consultas, para qualquer número de lançamentos. */
+async function carregarLancamentos(db: Db, where: string, params: unknown[]) {
+  const { rows: es } = await db.query(
     `SELECT e.*, r.code AS reversal_code, (SELECT x.code FROM accounting_entries x WHERE x.reversal_of = e.id) AS reversed_by_code
-       FROM accounting_entries e LEFT JOIN accounting_entries r ON r.id = e.reversal_of WHERE e.id = $1`, [id]);
-  if (!e) throw notFound('Lançamento contábil');
+       FROM accounting_entries e LEFT JOIN accounting_entries r ON r.id = e.reversal_of WHERE ${where} ORDER BY e.entry_date, e.code LIMIT 500`, params);
+  if (!es.length) return [];
   const { rows: ls } = await db.query(
-    `SELECT l.*, a.code, a.name FROM accounting_entry_lines l JOIN accounting_accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY l.credit > 0, a.code`, [id]);
+    `SELECT l.*, a.code, a.name FROM accounting_entry_lines l JOIN accounting_accounts a ON a.id = l.account_id
+      WHERE l.entry_id = ANY($1::uuid[]) ORDER BY l.credit > 0, a.code`, [es.map((e: any) => e.id)]);
+  const porLanc = new Map<string, any[]>();
+  for (const l of ls) { const x = porLanc.get(l.entry_id) ?? []; x.push(l); porLanc.set(l.entry_id, x); }
+  return es.map((e: any) => lancamentoDto(e, porLanc.get(e.id) ?? []));
+}
+
+export async function obterLancamento(db: Db, id: string) {
+  const [e] = await carregarLancamentos(db, 'e.id = $1', [id]);
+  if (!e) throw notFound('Lançamento contábil');
+  return e;
+}
+
+function lancamentoDto(e: any, ls: any[]) {
   return {
     id: e.id, codigo: e.code, data: ymd(e.entry_date), competencia: e.competence, historico: e.history, origem: e.origin, origem_nome: ORIGENS[e.origin],
     referencia: e.source_ref, valor: Number(e.amount), situacao: e.status, estorno_de: e.reversal_code, estornado_por: e.reversed_by_code, motivo_estorno: e.reversal_reason,
@@ -252,11 +278,7 @@ export async function estornar(db: Db, ctx: Ctx, id: string, b: z.infer<typeof e
 
 export async function listarLancamentos(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
   const comp = q.competencia ?? hojeDe(ctx).slice(0, 7);
-  const { rows } = await db.query(
-    `SELECT e.id FROM accounting_entries e WHERE e.competence = $1 AND ($2::text IS NULL OR e.origin = $2) ORDER BY e.entry_date, e.code LIMIT 500`, [comp, q.origem ?? null]);
-  const lancamentos = [];
-  for (const r of rows) lancamentos.push(await obterLancamento(db, r.id));
-  return { competencia: comp, lancamentos };
+  return { competencia: comp, lancamentos: await carregarLancamentos(db, `e.competence = $1 AND ($2::text IS NULL OR e.origin = $2)`, [comp, q.origem ?? null]) };
 }
 
 // ------------------------------------------------------------------ integração
@@ -275,13 +297,10 @@ type Estorno = { id: string; codigo: string; motivo: string };
 async function pendencias(db: Db, ctx: Ctx, comp: string) {
   const ini = `${comp}-01`, fim = fimDoMes(comp);
   const fatos: Fato[] = [];
-  const existe = async (origem: string, ref: string) =>
-    (await db.query(`SELECT 1 FROM accounting_entries WHERE origin = $1 AND source_ref = $2 AND status = 'lancado'`, [origem, ref])).rowCount! > 0;
   const { rows: prov } = await db.query(
     `SELECT p.id, p.category, p.description, p.amount::float AS amount, p.due_date::text AS d, s.name AS fornecedor, p.installment, p.installments
        FROM payables p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.status <> 'cancelado' AND p.due_date BETWEEN $1 AND $2 ORDER BY p.due_date`, [ini, fim]);
   for (const p of prov) {
-    if (await existe('contas_pagar_provisao', p.id)) continue;
     const parc = p.installments > 1 ? ` (${p.installment}/${p.installments})` : '';
     fatos.push({ origem: 'contas_pagar_provisao', ref: p.id, data: p.d, historico: `Provisão: ${p.description}${parc}${p.fornecedor ? ` · ${p.fornecedor}` : ''}`,
       partidas: [[CAT_CHAVE[p.category], p.amount, 'D'], ['fornecedores', p.amount, 'C']] });
@@ -290,7 +309,6 @@ async function pendencias(db: Db, ctx: Ctx, comp: string) {
     `SELECT p.id, p.description, p.amount::float AS amount, p.paid_amount::float AS paid, p.paid_on::text AS d, p.payment_method
        FROM payables p WHERE p.status = 'pago' AND p.paid_on BETWEEN $1 AND $2 ORDER BY p.paid_on`, [ini, fim]);
   for (const p of pagos) {
-    if (await existe('contas_pagar_pagamento', p.id)) continue;
     const dif = r2(p.paid - p.amount);
     const partidas: Fato['partidas'] = [['fornecedores', p.amount, 'D'], [p.payment_method === 'dinheiro' ? 'caixa' : 'bancos', p.paid, 'C']];
     if (dif > 0) partidas.push(['despesas_financeiras', dif, 'D']);
@@ -302,7 +320,6 @@ async function pendencias(db: Db, ctx: Ctx, comp: string) {
        FROM financial_records f JOIN appointments a ON a.id = f.appointment_id JOIN patients p ON p.id = a.patient_id
       WHERE f.status = 'particular_pago' AND f.amount_expected > 0 AND (f.billed_at AT TIME ZONE $3)::date BETWEEN $1 AND $2`, [ini, fim, ctx.timezone]);
   for (const f of part) {
-    if (await existe('particular', f.id)) continue;
     fatos.push({ origem: 'particular', ref: f.id, data: f.d, historico: `Recebimento particular: ${f.name}`, partidas: [['caixa', f.v, 'D'], ['receita_particular', f.v, 'C']] });
   }
   const { rows: conv } = await db.query(
@@ -310,14 +327,20 @@ async function pendencias(db: Db, ctx: Ctx, comp: string) {
        FROM insurer_payments ip JOIN insurers i ON i.id = ip.insurer_id LEFT JOIN insurer_payment_items pi ON pi.payment_id = ip.id
       WHERE ip.status = 'registrado' AND ip.credit_date BETWEEN $1 AND $2 GROUP BY ip.id, i.name`, [ini, fim]);
   for (const c of conv) {
-    if (c.v <= 0 || await existe('convenio', c.id)) continue;
+    if (c.v <= 0) continue;
     fatos.push({ origem: 'convenio', ref: c.id, data: c.d, historico: `Repasse ${c.name}: demonstrativo ${c.statement_number}`, partidas: [['bancos', r2(c.v), 'D'], ['receita_convenios', r2(c.v), 'C']] });
   }
   const dep = await depreciacaoCompetencia(db, comp);
   const totalDep = r2([...dep.porCentro.values()].reduce((s, v) => s + v, 0) + dep.semCentro);
-  if (totalDep > 0 && !(await existe('depreciacao', comp)))
+  if (totalDep > 0)
     fatos.push({ origem: 'depreciacao', ref: comp, data: fim, historico: `Depreciação do imobilizado ${comp.slice(5)}/${comp.slice(0, 4)}`,
       partidas: [['depreciacao_despesa', totalDep, 'D'], ['depreciacao_acumulada', totalDep, 'C']] });
+  // Uma consulta só para saber o que já foi lançado (em qualquer competência: a data do fato pode ter mudado).
+  const { rows: ja } = fatos.length ? await db.query(
+    `SELECT origin || ':' || source_ref AS k FROM accounting_entries WHERE status = 'lancado' AND source_ref = ANY($1::text[])`,
+    [[...new Set(fatos.map((f) => f.ref))]]) : { rows: [] as any[] };
+  const lancados = new Set(ja.map((r: any) => r.k));
+  fatos.splice(0, fatos.length, ...fatos.filter((f) => !lancados.has(`${f.origem}:${f.ref}`)));
   // lançamentos de integração cujo fato foi desfeito (título cancelado, demonstrativo estornado)
   const estornos: Estorno[] = [];
   const { rows: desfeitos } = await db.query(
@@ -349,9 +372,11 @@ export async function integrar(db: Db, ctx: Ctx, b: z.infer<typeof competenciaSc
   const faltam = [...new Set(fatos.flatMap((f) => f.partidas.map((p) => p[0])))].filter((k) => !contas[k]);
   if (faltam.length) throw new AppError(422, 'INTEGRACAO_SEM_CONTA', `Defina as contas de integração: ${faltam.map((k) => CHAVES[k]).join(', ')}`, { chaves: faltam });
   const criados: Record<string, number> = {};
-  for (const f of fatos) {
+  // Competência aberta e contas de integração (ativas, analíticas) conferidas acima: uma ida ao banco por lançamento.
+  const codigos = fatos.length ? await reservarCodigos(db, ctx, 'LC', fatos.length) : [];
+  for (const [i, f] of fatos.entries()) {
     await gravar(db, ctx, { data: f.data, historico: f.historico, origem: f.origem, ref: f.ref },
-      f.partidas.map(([k, v, dc]) => ({ conta_id: contas[k]!, ...(dc === 'D' ? { debito: v } : { credito: v }) })));
+      f.partidas.map(([k, v, dc]) => ({ conta_id: contas[k]!, ...(dc === 'D' ? { debito: v } : { credito: v }) })), { validado: true, codigo: codigos[i] });
     criados[f.origem] = (criados[f.origem] ?? 0) + 1;
   }
   for (const e of estornos) await estornarInterno(db, ctx, e.id, e.motivo);
@@ -441,8 +466,8 @@ export async function razao(db: Db, _ctx: Ctx, q: z.infer<typeof razaoSchema>) {
   return { conta: contaDto(c), de: q.de, ate: q.ate, saldo_anterior: anterior, movimentos, saldo_final: saldo };
 }
 
-export async function dre(db: Db, ctx: Ctx, q: z.infer<typeof periodoSchema>) {
-  const b = await balancete(db, ctx, q);
+export async function dre(db: Db, ctx: Ctx, q: z.infer<typeof periodoSchema>, pronto?: Awaited<ReturnType<typeof balancete>>) {
+  const b = pronto ?? await balancete(db, ctx, q);
   const mov = (c: any) => (c.natureza === 'credora' ? r2(c.creditos - c.debitos) : r2(c.debitos - c.creditos));
   const nivel2 = (g: string) => b.contas.filter((c) => c.codigo.startsWith(g + '.') && c.nivel === 2).map((c) => ({ codigo: c.codigo, nome: c.nome, valor: mov(c),
     contas: b.contas.filter((x) => x.tipo === 'analitica' && x.codigo.startsWith(c.codigo + '.')).map((x) => ({ codigo: x.codigo, nome: x.nome, valor: mov(x) })).filter((x) => x.valor) }));
@@ -472,8 +497,8 @@ export async function painel(db: Db, ctx: Ctx) {
   const vazio = plano.contas.length === 0;
   const prev = vazio ? null : { atual: await previaIntegracao(db, ctx, atual), anterior: await previaIntegracao(db, ctx, anterior) };
   const { periodos } = await listarPeriodos(db);
-  const d = vazio ? null : await dre(db, ctx, { de: atual, ate: atual });
   const bal = vazio ? null : await balancete(db, ctx, { de: atual, ate: atual });
+  const d = bal ? await dre(db, ctx, { de: atual, ate: atual }, bal) : null;
   const disp = bal?.contas.find((c) => c.codigo === '1.1.01')?.saldo_atual ?? null;
   const { rows: [n] } = await db.query(`SELECT count(*)::int AS n FROM accounting_entries WHERE competence = $1`, [atual]);
   return {

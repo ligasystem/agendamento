@@ -11,7 +11,7 @@ import { AppError, notFound } from '../lib/errors.js';
 import { fmtLocal } from '../lib/format.js';
 import { audit } from './audit.js';
 import { getProcedure } from './catalog.js';
-import { createAppointment, getAppointment, patientRefSchema, releaseAppointment } from './appointments.js';
+import { createAppointmentResumo, getAppointment, patientRefSchema, releaseAppointment, type Memo } from './appointments.js';
 import { resolvePatient } from './patients.js';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
@@ -60,15 +60,16 @@ async function agendarFracoes(db: Db, ctx: Ctx, c: Curso, b: { quantas: number; 
   const criadas: { fracao: number; id: string; protocolo: string; inicio: string }[] = [];
   const deslocadas: { data: string; motivo: string }[] = [];
   let d = b.desde, n = b.primeira, tentativas = 0;
+  const memo: Memo = new Map();
+  // Grade do acelerador carregada uma vez; filtrada por dia da semana e validade a cada dia.
+  const { rows: gradeToda } = await db.query(
+    `SELECT weekday, valid_from::text AS de, valid_until::text AS ate, start_time::text AS ini, end_time::text AS fim, slot_minutes AS passo FROM schedule_templates
+      WHERE active AND room_id = $1 AND appointment_type = 'exame' AND (procedure_ids IS NULL OR $2 = ANY(procedure_ids))`, [c.room_id, c.procedure_id]);
 
   while (criadas.length < b.quantas) {
     if (++tentativas > b.quantas * 2 + 60) throw new AppError(409, 'SEM_AGENDA_RADIOTERAPIA',
       `Não há horários suficientes no acelerador para ${b.quantas} fração(ões) a partir de ${b.desde.split('-').reverse().join('/')}.`);
-    const grades = (await db.query(
-      `SELECT start_time::text AS ini, end_time::text AS fim, slot_minutes AS passo FROM schedule_templates
-        WHERE active AND room_id = $1 AND appointment_type = 'exame' AND weekday = $2
-          AND $3::date >= valid_from AND (valid_until IS NULL OR $3::date <= valid_until)
-          AND (procedure_ids IS NULL OR $4 = ANY(procedure_ids))`, [c.room_id, isoDow(d), d, c.procedure_id])).rows;
+    const grades = gradeToda.filter((g: any) => g.weekday === isoDow(d) && d >= g.de && (g.ate == null || d <= g.ate));
     if (!grades.length) { if (isoDow(d) <= 5) deslocadas.push({ data: d, motivo: 'sem grade do acelerador' }); d = proximoDia(d); continue; }
 
     // candidatos: horário preferido + cada slot da grade, do mais próximo ao mais distante do preferido
@@ -77,13 +78,15 @@ async function agendarFracoes(db: Db, ctx: Ctx, c: Curso, b: { quantas: number; 
     const dentro = (t: number) => grades.some((g: any) => t >= hm(g.ini) && t + dur <= hm(g.fim));
     const ordem = [...cand].filter(dentro).sort((a, z) => Math.abs(a - pref) - Math.abs(z - pref) || a - z);
 
+    // Todos os horários candidatos do dia numa consulta só, na ordem de preferência: vale o primeiro livre e no futuro.
     let inicio: Date | null = null;
-    for (const t of ordem) {
+    if (ordem.length) {
       const { rows: [r] } = await db.query(
-        `SELECT s, slot_conflicts('exame', NULL, $3, $4, NULL, s, s + make_interval(mins => $5), $6) AS c
-           FROM (SELECT ($1::date + $2::time) AT TIME ZONE $7 AS s) x`,
-        [d, fmtHm(t), c.room_id, c.equipment_id, dur, c.patient_id, ctx.timezone]);
-      if (new Date(r.s).getTime() > Date.now() + 5 * 60_000 && !r.c.length) { inicio = new Date(r.s); break; }
+        `SELECT s FROM (SELECT ($1::date + h::time) AT TIME ZONE $6 AS s, n FROM unnest($2::text[]) WITH ORDINALITY AS u(h, n)) x
+          WHERE s > now() + interval '5 minutes' AND cardinality(slot_conflicts('exame', NULL, $3, $4, NULL, s, s + make_interval(mins => $5), $7)) = 0
+          ORDER BY n LIMIT 1`,
+        [d, ordem.map(fmtHm), c.room_id, c.equipment_id, dur, ctx.timezone, c.patient_id]);
+      if (r) inicio = new Date(r.s);
     }
     if (!inicio) {
       const blq = (await db.query(
@@ -93,12 +96,12 @@ async function agendarFracoes(db: Db, ctx: Ctx, c: Curso, b: { quantas: number; 
       deslocadas.push({ data: d, motivo: blq?.reason ?? 'acelerador ou paciente sem horário livre' }); d = proximoDia(d); continue;
     }
 
-    const ap = await createAppointment(db, ctx, {
+    const ap = await createAppointmentResumo(db, ctx, {
       procedimento_id: c.procedure_id, inicio: inicio.toISOString(), sala_id: c.room_id, equipamento_id: c.equipment_id ?? undefined,
       paciente: { id: c.patient_id }, aceita_particular: b.extras.aceita_particular ?? false,
       convenio_id: b.extras.convenio_id, plano_id: b.extras.plano_id, guia: b.extras.guia,
       observacoes: `Radioterapia: fração ${n}/${c.fractions}`,
-    }, { silent: n > 1 });   // o paciente recebe a confirmação da 1ª fração; as demais vão no cronograma impresso
+    }, { silent: n > 1, memo });   // o paciente recebe a confirmação da 1ª fração; as demais vão no cronograma impresso
     await db.query(`UPDATE appointments SET radiotherapy_course_id = $2, fraction_number = $3 WHERE id = $1`, [ap.id, c.id, n]);
     criadas.push({ fracao: n, id: ap.id, protocolo: ap.protocolo, inicio: ap.inicio });
     n++; d = proximoDia(d);

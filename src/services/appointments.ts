@@ -83,7 +83,19 @@ interface ResolvedSlot {
   viaToken: boolean;
 }
 
-async function resolveSlot(db: Db, ctx: Ctx, b: CreateAppointmentInput): Promise<ResolvedSlot> {
+/**
+ * Memória de uma transação com vários agendamentos do mesmo paciente e recurso (ex.: frações da radioterapia):
+ * guarda o que não muda entre eles (procedimento, sala, paciente, locks, regras do convênio). Nunca o estoque,
+ * cujo saldo muda a cada reserva. Sem memória, cada chamada consulta o banco normalmente.
+ */
+export type Memo = Map<string, Promise<unknown>>;
+const umaVez = <T>(memo: Memo | undefined, chave: string, f: () => Promise<T>): Promise<T> => {
+  if (!memo) return f();
+  if (!memo.has(chave)) memo.set(chave, f());
+  return memo.get(chave) as Promise<T>;
+};
+
+async function resolveSlot(db: Db, ctx: Ctx, b: CreateAppointmentInput, memo?: Memo): Promise<ResolvedSlot> {
   if (b.slot_token) {
     const s = decodeSlot(b.slot_token, ctx.tenantId);
     const procedure = await getProcedure(db, s.pc);
@@ -97,11 +109,11 @@ async function resolveSlot(db: Db, ctx: Ctx, b: CreateAppointmentInput): Promise
   if (ctx.isBot) throw new AppError(400, 'SLOT_TOKEN_OBRIGATORIO', 'O agente deve agendar usando um slot_token obtido em /availability');
   if (!b.procedimento_id || !b.inicio || !b.sala_id)
     throw new AppError(400, 'VALIDACAO', 'Sem slot_token, informe procedimento_id, inicio e sala_id');
-  const procedure = await getProcedure(db, b.procedimento_id);
+  const procedure = await umaVez(memo, `proc:${b.procedimento_id}`, () => getProcedure(db, b.procedimento_id!));
   const protocol = b.protocolo ? await getProtocol(db, b.protocolo, procedure) : null;
   if (procedure.appointment_type === 'medicacao' && !protocol)
     throw new AppError(422, 'PROTOCOLO_OBRIGATORIO', 'Informe o protocolo terapêutico da infusão');
-  const room = (await db.query(`SELECT * FROM rooms WHERE id = $1 AND active`, [b.sala_id])).rows[0];
+  const room = await umaVez(memo, `sala:${b.sala_id}`, async () => (await db.query(`SELECT * FROM rooms WHERE id = $1 AND active`, [b.sala_id])).rows[0] as any);
   if (!room) throw notFound('Sala');
   if (room.kind !== procedure.room_kind)
     throw new AppError(422, 'SALA_INCOMPATIVEL', `${procedure.name} exige sala do tipo ${procedure.room_kind}`);
@@ -132,9 +144,25 @@ async function lockResources(db: Db, s: { professionalId: string | null; roomId:
 }
 
 export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentInput,
-                                        opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean } = {}) {
+                                        opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean; memo?: Memo } = {}) {
+  const r = await criarAgendamento(db, ctx, b, opts);
+  return r.dto ?? getAppointment(db, ctx, r.id);
+}
+
+/**
+ * Vários agendamentos na mesma transação (frações da radioterapia): reaproveita a memória entre eles e devolve só
+ * id, protocolo e início dos silenciosos, sem remontar o agendamento completo.
+ */
+export async function createAppointmentResumo(db: Db, ctx: Ctx, b: CreateAppointmentInput, opts: { silent?: boolean; memo: Memo }) {
+  const r = await criarAgendamento(db, ctx, b, opts);
+  return r.dto ? { id: r.dto.id, protocolo: r.dto.protocolo, inicio: r.dto.inicio } : { id: r.id, protocolo: r.protocolo, inicio: r.inicio };
+}
+
+async function criarAgendamento(db: Db, ctx: Ctx, b: CreateAppointmentInput,
+                                opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean; memo?: Memo }) {
+  const memo = opts.memo;
   // 1. Slot (token assinado ou modo explícito da equipe)
-  const slot = await resolveSlot(db, ctx, b);
+  const slot = await resolveSlot(db, ctx, b, memo);
   const p = slot.procedure;
   const subtype = b.subtipo ?? p.default_subtype;
   const isEncaixe = subtype === 'encaixe';
@@ -153,10 +181,10 @@ export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentIn
   if (slot.start.getTime() < Date.now() - 5 * 60_000) throw new AppError(422, 'HORARIO_PASSADO', 'Horário no passado');
 
   // 3. Paciente (travado FOR UPDATE: serializa agendamentos simultâneos do mesmo paciente)
-  const patient = await resolvePatient(db, ctx, b.paciente);
+  const patient = await umaVez(memo, `paciente:${JSON.stringify(b.paciente)}`, () => resolvePatient(db, ctx, b.paciente));
 
-  // 4. Locks de agenda + revalidação de conflitos (fonte única: slot_conflicts)
-  await lockResources(db, slot);
+  // 4. Locks de agenda (valem até o fim da transação) + revalidação de conflitos (fonte única: slot_conflicts)
+  await umaVez(memo, `locks:${slot.professionalId}:${slot.roomId}:${slot.equipmentId}:${slot.chairId}`, () => lockResources(db, slot));
   const conflicts: string[] = (await db.query(
     `SELECT slot_conflicts($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS c`,
     [p.appointment_type, slot.professionalId, slot.roomId, slot.equipmentId, slot.chairId, slot.start, slot.end,
@@ -168,13 +196,13 @@ export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentIn
 
   // 5. Financeiro: cobertura, carteirinha, pendência
   const cov = await evaluateCoverage(db, { procedure: p, insurerId: b.convenio_id, planId: b.plano_id, patient,
-                                           startAt: slot.start, acceptParticular: b.aceita_particular });
+                                           startAt: slot.start, acceptParticular: b.aceita_particular, memo });
   if (cov.bloqueios.length) {
     const first = cov.bloqueios[0];
     throw new AppError(422, first.codigo, first.mensagem, { cobertura: cov });
   }
   if (ctx.settings.block_on_financial_pendency) {
-    const pend = await financialPendency(db, patient.id);
+    const pend = await umaVez(memo, `pendencia:${patient.id}`, () => financialPendency(db, patient.id));
     if (pend.quantidade > 0)
       throw new AppError(422, 'PENDENCIA_FINANCEIRA',
         `Paciente possui ${pend.quantidade} pendência(s) financeira(s) (R$ ${pend.total.toFixed(2)}). Encaminhe ao setor financeiro.`, pend);
@@ -222,12 +250,13 @@ export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentIn
   await audit(db, ctx, { entity: 'appointment', entityId: ap.id, action: opts.rescheduledFrom ? 'reagendamento' : 'criacao',
     newStatus: 'agendado', reason: b.encaixe_motivo ?? b.observacoes,
     diff: { protocolo: ap.protocol, procedimento: p.code, inicio: slot.start, financeiro: finStatus, estoque: stock.status } });
+  // ex.: frações 2..N da radioterapia: sem uma mensagem de WhatsApp por sessão (e sem remontar o agendamento)
+  if (opts.silent) return { id: ap.id as string, protocolo: ap.protocol as string, inicio: new Date(ap.start_at).toISOString(), dto: null };
   const dto = await getAppointment(db, ctx, ap.id);
-  if (opts.silent) return dto;   // ex.: frações 2..N da radioterapia: sem uma mensagem de WhatsApp por sessão
   await enqueue(db, ctx.tenantId, opts.rescheduledFrom ? 'appointment.rescheduled' : 'appointment.created',
                 webhookData(dto, { agendamento_anterior_id: opts.rescheduledFrom }));
   if (dto.preparo) await enqueue(db, ctx.tenantId, 'appointment.preparo', webhookData(dto));
-  return dto;
+  return { id: dto.id, protocolo: dto.protocolo, inicio: dto.inicio, dto };
 }
 
 async function bookSurgery(db: Db, ctx: Ctx, ap: any, p: Procedure, slot: ResolvedSlot, b: CreateAppointmentInput) {
