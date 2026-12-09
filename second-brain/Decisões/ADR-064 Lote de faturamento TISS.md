@@ -53,3 +53,11 @@ Depois do atendimento, a conta de convênio vai para `faturado`, mas a cobrança
 - Painel: Financeiro → "Lote de faturamento TISS" para gerar, baixar, protocolar, recusar e cancelar, e para importar o recibo.
 - **Limite conhecido:** um exame sem profissional e sem guia de solicitação não tem solicitante. Para faturar, cadastre o profissional no agendamento ou gere a guia de solicitação antes da autorização.
 - Ficam para depois: outras despesas (materiais, medicamentos e OPME), equipe SP/SADT e guias de honorários e de internação.
+
+## Produção
+- 2026-12-09: migration `063_tiss_lotes` aplicada no Supabase de produção.
+- Conferência depois:
+  - RLS ligada em `tiss_batches` e `tiss_batch_items`, com uma política cada;
+  - o `ligasystem_app` grava, e `anon` não lê;
+  - os jobs do pg_cron estão rodando com sucesso;
+  - os avisos de segurança do Supabase estão vazios.
