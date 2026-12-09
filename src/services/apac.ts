@@ -143,7 +143,7 @@ export async function solicitarApac(db: Db, ctx: Ctx, b: z.infer<typeof solicita
   if (b.profissional_id && !(await db.query(`SELECT 1 FROM professionals WHERE id = $1`, [b.profissional_id])).rowCount) throw notFound('Profissional');
   const dup = (await db.query(
     `SELECT number, status FROM apacs WHERE patient_id = $1 AND procedure_code = $2 AND status IN ('solicitada','autorizada')
-        AND (valid_until IS NULL OR valid_until >= current_date) LIMIT 1`, [patient.id, b.procedimento_sigtap])).rows[0];
+        AND (valid_until IS NULL OR valid_until >= (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date) LIMIT 1`, [patient.id, b.procedimento_sigtap])).rows[0];
   if (dup) throw new AppError(409, 'APAC_DUPLICADA', `O paciente já tem APAC ${dup.status} vigente para este procedimento${dup.number ? ` (${dup.number})` : ''}`);
 
   const { rows: [x] } = await db.query(

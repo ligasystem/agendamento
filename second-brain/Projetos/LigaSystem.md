@@ -131,6 +131,10 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Cadastrar os caixas (guichês) em produção (admin, aba Caixa)
 - [x] SAME: arquivo de prontuários físicos com volumes, pedidos com prazo, extravio e separação da agenda (migration 043) → [[ADR-043 SAME, arquivo de prontuários físicos]]
 - [x] Migration 043 aplicada no Supabase (08/12/2026), antes do merge do PR do SAME
+- [x] Rouparia: enxoval por local, cota por setor, lavanderia com kg, relave, condenadas e baixas (migration 044) → [[ADR-044 Rouparia, enxoval por local e lavanderia]]
+- [x] Datas: e2e e serviços de APAC/LigaZap no fuso do tenant (falhavam entre 21h e 24h)
+- [x] Migration 044 aplicada no Supabase (09/12/2026), antes do merge do PR da Rouparia
+- [ ] Cadastrar peças, setores, cotas e a entrada do enxoval em produção (admin, aba Rouparia)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

@@ -78,6 +78,7 @@ import * as vis from '../services/visitas.js';
 import * as ouv from '../services/ouvidoria.js';
 import * as tes from '../services/tesouraria.js';
 import * as same from '../services/same.js';
+import * as rou from '../services/rouparia.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -837,6 +838,58 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Rouparia: enxoval, distribuição por setor e lavanderia
+api.get('/linen', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => rou.painel(db, req.ctx))); }));
+api.get('/linen/setup', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => rou.cadastro(db))); }));
+api.post('/linen/items', allow('admin'), h(async (req, res) => {
+  const b = rou.itemSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rou.criarItem(db, req.ctx, b)));
+}));
+api.post('/linen/sectors', allow('admin'), h(async (req, res) => {
+  const b = rou.setorSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rou.criarSetor(db, req.ctx, b)));
+}));
+api.post('/linen/pars', allow('admin'), h(async (req, res) => {
+  const b = rou.cotaSchema.parse(req.body);
+  res.json(await tx(req, (db) => rou.definirCota(db, req.ctx, b)));
+}));
+api.post('/linen/stock-in', allow('admin'), h(async (req, res) => {
+  const b = rou.entradaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rou.entrada(db, req.ctx, b)));
+}));
+api.get('/linen/sectors/:id/suggestion', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => rou.sugestao(db, id)));
+}));
+api.post('/linen/distribution', allow(...STAFF), h(async (req, res) => {
+  const b = rou.distribuicaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => rou.distribuir(db, req.ctx, b)));
+}));
+api.post('/linen/collection', allow(...STAFF), h(async (req, res) => {
+  const b = rou.coletaSchema.parse(req.body);
+  res.json(await tx(req, (db) => rou.coletar(db, req.ctx, b)));
+}));
+api.post('/linen/write-off', allow(...STAFF), h(async (req, res) => {
+  const b = rou.baixaSchema.parse(req.body);
+  res.json(await tx(req, (db) => rou.baixar(db, req.ctx, b)));
+}));
+api.get('/linen/batches', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ abertas: z.enum(['1', 'true']).optional() }).parse(req.query);
+  res.json(await tx(req, (db) => rou.remessas(db, req.ctx, !!q.abertas)));
+}));
+api.post('/linen/batches', allow(...STAFF), h(async (req, res) => {
+  const b = rou.remessaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rou.enviar(db, req.ctx, b)));
+}));
+api.post('/linen/batches/:id/return', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = rou.retornoSchema.parse(req.body);
+  res.json(await tx(req, (db) => rou.receber(db, req.ctx, id, b)));
+}));
+api.post('/linen/batches/:id/close', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = rou.encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => rou.encerrar(db, req.ctx, id, b)));
 }));
 
 // SAME: arquivo de prontuários físicos

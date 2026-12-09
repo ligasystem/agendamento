@@ -47,7 +47,7 @@ export const MODULOS = [
     subs: [
       { nome: 'Higienização', desc: 'Limpeza terminal na alta (bloqueia o leito até concluir), concorrente diária e checklist.', status: 'integrado', ir: { tab: 'higienizacao' } },
       { nome: 'Nutrição', desc: 'Avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética oral ou enteral, alerta na quimioterapia.', status: 'integrado', ir: { tab: 'nutricao' } },
-      { nome: 'Rouparia', desc: 'Enxoval, lavanderia e distribuição por setor.', status: 'em_breve' },
+      { nome: 'Rouparia', desc: 'Enxoval por local, cota por setor, distribuição, coleta, remessas à lavanderia com kg, relave, condenadas e baixas.', status: 'integrado', ir: { tab: 'rouparia' } },
       { nome: 'Gestão de Leitos / Camas', desc: 'Mapa de leitos do dia: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos' } },
       { nome: 'Conforto e Dietas', desc: 'Cardápios, dietas especiais e acompanhantes.', status: 'em_breve' },
     ],
