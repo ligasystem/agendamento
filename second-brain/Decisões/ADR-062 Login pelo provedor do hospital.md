@@ -52,3 +52,14 @@ Hospitais maiores já têm o cadastro dos funcionários no Google Workspace, no 
   - usuário inexistente;
   - senha bloqueada e o admin de emergência.
 - Como cadastrar o app no Google e na Microsoft: [[Ligar o login pelo provedor]].
+
+## Produção
+- 2026-12-09: migration `061_sso` aplicada no Supabase de produção. Antes, conferi que `auth_session` e `private.pii_rotacionar()` em produção eram idênticas às das migrations 009 e 057.
+- Em seguida, `061_sso_politica` acrescentou a política `sem_acesso_direto` (`USING false`) em `sso_logins`, que já está no arquivo 061.
+- Conferência depois:
+  - 6 funções `auth_sso_*`;
+  - `ligasystem_app` executa `auth_sso_login`, e `anon` não executa nada do SSO;
+  - o app não lê `sso_logins`;
+  - nenhum hospital configurado (o SSO nasce desligado);
+  - os jobs do pg_cron (webhooks, lembretes e limpeza) rodando com sucesso;
+  - os avisos de segurança do Supabase vazios.

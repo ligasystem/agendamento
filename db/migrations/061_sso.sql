@@ -32,7 +32,9 @@ CREATE TABLE sso_logins (
   redirect_uri  text NOT NULL,
   expires_at    timestamptz NOT NULL DEFAULT now() + interval '10 minutes'
 );
-ALTER TABLE sso_logins ENABLE ROW LEVEL SECURITY;   -- sem política: só as funções abaixo mexem
+ALTER TABLE sso_logins ENABLE ROW LEVEL SECURITY;
+-- Nenhum papel lê ou grava direto: só as funções SECURITY DEFINER abaixo (dona da tabela, ignoram a RLS).
+CREATE POLICY sem_acesso_direto ON sso_logins USING (false) WITH CHECK (false);
 
 -- ------------------------------------------------------------------ funções antes do tenant
 -- Hospital com SSO ativo para o domínio do e-mail.
