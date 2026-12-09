@@ -249,6 +249,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Hemodiálise:** programa com prescrição, escala por turno, acesso vascular e sorologia de 90 dias; máquinas comuns
   e dedicadas HBV, sessão só em máquina livre e desinfetada, meta e taxa de UF, intercorrências, faltas, exames mensais
   com URR e Kt/V de Daugirdas e painel de adequação. Ver ADR-051.
+- **Transplantes:** lista de espera com RGCT, PRA e soro de 90 dias, ofertas da central com compatibilidade ABO e prova
+  cruzada (aceite pela equipe médica, recusa com motivo), transplante de doador falecido ou vivo com isquemia fria,
+  seguimento com função tardia do enxerto e painel. Ver ADR-052.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

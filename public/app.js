@@ -171,7 +171,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2202,6 +2202,197 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Transplantes
+const TP_ORG = { rim: 'Rim', figado: 'Fígado', coracao: 'Coração', pulmao: 'Pulmão', pancreas: 'Pâncreas', rim_pancreas: 'Rim-pâncreas' };
+const TP_REC = { prova_cruzada_positiva: 'Prova cruzada positiva', orgao_inadequado: 'Órgão inadequado', paciente_sem_condicao: 'Paciente sem condição clínica', paciente_nao_localizado: 'Paciente não localizado',
+  paciente_recusou: 'Paciente recusou', logistica: 'Logística', outros: 'Outros' };
+const TP_PROVA = { pendente: 'pendente', negativo: 'negativa', positivo: 'positiva', nao_se_aplica: 'não se aplica' };
+const TP_ENX = { funcionante: 'funcionante', perda: 'perda do enxerto', obito: 'óbito' };
+const tpRec = () => ['admin', 'recepcao'].includes(state.me.papel);
+const tpAdm = () => state.me.papel === 'admin';
+const tpData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const tpN = (v, c = 1) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c }));
+let tpAberto = null;
+const tpAvisos = (r, ok) => toast(r.avisos?.length ? r.avisos.join(' · ') : ok, !!r.avisos?.length);
+const tpSoro = (s) => (!s ? '—' : !s.coletado_em ? '<span class="ps-alerta">sem soro</span>' : `<span class="${s.valido ? '' : 'ps-alerta'}">${s.valido ? 'válido' : 'vencido'} até ${tpData(s.vence)}</span>`);
+const loadTransplants = run(async () => {
+  $('#tpNova').hidden = !tpRec(); $('#tpOferta').hidden = !tpRec();
+  const org = $('#tpOrgao').value;
+  const [p, c, o, t] = await Promise.all([api('GET', '/transplants/dashboard'), api('GET', `/transplants/candidates?situacao=${$('#tpSituacao').value}${org ? `&orgao=${org}` : ''}`),
+    api('GET', '/transplants/offers?situacao=todas'), api('GET', '/transplants/procedures')]);
+  const tx = p.transplantes_12_meses;
+  $('#tpResumo').innerHTML = `<div><b>${p.lista.ativos}</b>ativos na lista${p.lista.semiativos ? ` (+${p.lista.semiativos} semiativos)` : ''}</div>
+    ${Object.entries(p.lista.por_orgao).map(([k, v]) => `<div><b>${v.ativos}</b>${esc(TP_ORG[k])}${v.mediana_dias_em_lista != null ? ` · mediana ${v.mediana_dias_em_lista} dias` : ''}</div>`).join('')}
+    <div class="${p.lista.soro_vencido.length ? 'err' : ''}"><b>${p.lista.soro_vencido.length}</b>sem soro válido na soroteca</div>
+    <div class="${p.ofertas_abertas.length ? 'warn' : ''}"><b>${p.ofertas_abertas.length}</b>ofertas abertas</div>
+    <div><b>${p.ofertas_90_dias.aceites} · ${p.ofertas_90_dias.recusas}</b>aceites · recusas (90 dias)</div>
+    <div><b>${tx.total}</b>transplantes em 12 meses${tx.funcao_tardia_pct != null ? ` · ${num(tx.funcao_tardia_pct)}% com função tardia` : ''}</div>
+    <div class="${p.seguimento.atrasados.length ? 'err' : ''}"><b>${p.seguimento.atrasados.length}</b>seguimentos atrasados</div>`;
+  $('#tpOfertas').innerHTML = table([
+    ['Oferta', (x) => `<b>${esc(x.codigo)}</b> ${esc(TP_ORG[x.orgao])}${x.quantidade > 1 ? ` (${x.quantidade})` : ''}<div class="sub">doador ${esc(x.doador.ref)} · ${esc(x.doador.abo)} · ${x.doador.idade} anos</div>`],
+    ['Clampeamento', (x) => (x.horas_desde_clampeamento == null ? (x.clampeamento ? dataHora(x.clampeamento) : '—') : `<span class="${x.horas_desde_clampeamento > x.limite_isquemia_horas * 0.75 ? 'ps-alerta' : ''}">há ${tpN(x.horas_desde_clampeamento)} h</span><div class="sub">limite ${x.limite_isquemia_horas} h</div>`)],
+    ['Avaliados', (x) => `${x.avaliacoes.length} · ${x.aceitos} aceito(s)`], ['Situação', (x) => badge(x.situacao)], ['', (x) => `<button class="sm" data-tp-of="${x.id}">Abrir</button>`],
+  ], o.ofertas.slice(0, 20));
+  $('#tpLista').innerHTML = table([
+    ['Paciente', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.paciente.nome)}<div class="sub">RGCT ${esc(x.rgct)}${x.prioridade ? ` · <span class="ps-alerta">prioridade</span>` : ''}</div>`],
+    ['Órgão', (x) => esc(TP_ORG[x.orgao])], ['ABO / PRA', (x) => `${esc(x.abo)} · PRA ${x.pra}%`],
+    ['Tempo', (x) => `${x.dias_em_lista} dias em lista${x.meses_em_dialise != null ? `<div class="sub">${x.meses_em_dialise} meses em diálise</div>` : ''}`],
+    ['Soro', (x) => tpSoro(x.soro)], ['Situação', (x) => `${badge(x.situacao)}${x.motivo ? `<div class="sub">${esc(x.motivo)}</div>` : ''}`], ['', (x) => `<button class="sm" data-tp-c="${x.id}">Abrir</button>`],
+  ], c.candidatos);
+  $('#tpTransplantes').innerHTML = table([
+    ['Paciente', (x) => `<b>${esc(x.paciente.nome)}</b><div class="sub">${esc(x.inscricao.codigo)} · ${esc(TP_ORG[x.inscricao.orgao])}</div>`],
+    ['Doador', (x) => (x.doador.tipo === 'vivo' ? `vivo (${esc(x.doador.parentesco)})` : `falecido · ${esc(x.doador.oferta)}`)],
+    ['Data', (x) => `${tpData(x.data)}<div class="sub">${x.dias_desde} dia(s)${x.isquemia_fria_horas != null ? ` · isquemia ${tpN(x.isquemia_fria_horas)} h` : ''}</div>`],
+    ['Enxerto', (x) => `${badge(x.enxerto === 'funcionante' ? 'ativo' : x.enxerto)} ${esc(TP_ENX[x.enxerto])}${x.funcao_tardia ? '<div class="sub ps-alerta">função tardia</div>' : ''}`],
+    ['Próximo seguimento', (x) => (x.proximo_seguimento ? `<span class="${x.seguimento_atrasado ? 'ps-alerta' : ''}">${tpData(x.proximo_seguimento)}${x.seguimento_atrasado ? ' (atrasado)' : ''}</span>` : '—')],
+    ['', (x) => `<button class="sm" data-tp-t="${x.id}">Abrir</button>`],
+  ], t.transplantes);
+  const root = $('#tab-transplantes');
+  root.querySelectorAll('[data-tp-of]').forEach((b) => b.onclick = () => tpOferta(b.dataset.tpOf));
+  root.querySelectorAll('[data-tp-c]').forEach((b) => b.onclick = () => tpCandidato(b.dataset.tpC));
+  root.querySelectorAll('[data-tp-t]').forEach((b) => b.onclick = () => tpTransplante(b.dataset.tpT));
+});
+const tpRegistrarTx = async (cand, avaliacaoId) => {
+  const f = await ask(`Registrar transplante · ${cand}`, avaliacaoId ? '<p class="muted small">Doador falecido pela oferta aceita. Isquemia fria: do clampeamento à reperfusão.</p>' : '<p class="muted small">Doador vivo: informe o parentesco.</p>', [
+    ...(avaliacaoId ? [] : [{ name: 'doador_vivo', label: 'Parentesco do doador vivo', required: true }]),
+    { name: 'data', label: 'Data', type: 'date', required: true, value: today() }, { name: 'isquemia_fria_horas', label: 'Isquemia fria (horas)', type: 'number', step: '0.1' },
+    { name: 'cirurgiao', label: 'Cirurgião', required: true }, { name: 'notas', label: 'Observações (opcional)' }]);
+  return f && { ...(avaliacaoId ? { avaliacao_id: avaliacaoId } : { doador_vivo: f.doador_vivo }), data: f.data, cirurgiao: f.cirurgiao,
+                ...(f.isquemia_fria_horas ? { isquemia_fria_horas: Number(String(f.isquemia_fria_horas).replace(',', '.')) } : {}), ...(f.notas ? { notas: f.notas } : {}) };
+};
+const tpOferta = run(async (id) => {
+  const o = await api('GET', `/transplants/offers/${id}`);
+  tpAberto = ['oferta', id];
+  const aberta = o.situacao === 'aberta';
+  $('#tpDet').hidden = false;
+  $('#tpDet').innerHTML = `<h3>${esc(o.codigo)} · ${esc(TP_ORG[o.orgao])}${o.quantidade > 1 ? ` (${o.quantidade} órgãos)` : ''} ${badge(o.situacao)}</h3>
+    <p class="small">Doador ${esc(o.doador.ref)} · ABO ${esc(o.doador.abo)} · ${o.doador.idade} anos${o.doador.causa ? ` · ${esc(o.doador.causa)}` : ''}${o.doador.hospital ? ` · ${esc(o.doador.hospital)}` : ''}</p>
+    <p class="small">${o.clampeamento ? `Clampeamento ${dataHora(o.clampeamento)}${o.horas_desde_clampeamento != null ? ` (há ${tpN(o.horas_desde_clampeamento)} h, limite ${o.limite_isquemia_horas} h)` : ''}` : 'Clampeamento não informado'} · ${o.prova_cruzada ? 'exige prova cruzada' : 'sem prova cruzada'}${o.nota ? ` · ${esc(o.nota)}` : ''}</p>
+    <div class="toolbar">${aberta && tpRec() ? '<button class="sm" id="tpEncerrar">Encerrar oferta</button>' : ''}<button class="sm" id="tpFechar">Fechar</button></div>
+    <h4>Avaliados</h4>${table([['Paciente', (e) => `<b>${esc(e.candidato.paciente)}</b><div class="sub">${esc(e.candidato.codigo)} · ${esc(e.candidato.abo)} · PRA ${e.candidato.pra}%</div>`],
+      ['Prova cruzada', (e) => `<span class="${e.prova_cruzada === 'positivo' ? 'ps-alerta' : ''}">${esc(TP_PROVA[e.prova_cruzada])}</span>`],
+      ['Decisão', (e) => `${badge(e.decisao)}${e.motivo ? `<div class="sub">${esc(TP_REC[e.motivo])}</div>` : ''}${e.nota ? `<div class="sub">${esc(e.nota)}</div>` : ''}`],
+      ['', (e) => (aberta && e.prova_cruzada === 'pendente' ? `<button class="sm" data-tp-xm="${e.id}">Prova cruzada</button>` : '')
+        + (aberta && e.decisao === 'em_avaliacao' && tpAdm() ? `<button class="sm primary" data-tp-ac="${e.id}">Aceitar</button><button class="sm" data-tp-rc="${e.id}">Recusar</button>` : '')
+        + (e.decisao === 'aceito' && !e.transplante_id && tpRec() ? `<button class="sm primary" data-tp-tx="${e.id}" data-cand="${e.candidato.id}" data-nome="${esc(e.candidato.paciente)}">Registrar transplante</button>` : '')
+        + (e.transplante_id ? `<button class="sm" data-tp-t="${e.transplante_id}">Transplante</button>` : '')]], o.avaliacoes)}
+    ${aberta ? `<h4>Compatíveis na lista (ABO ${esc(o.doador.abo)} → ${esc((({ O: 'O, A, B, AB', A: 'A, AB', B: 'B, AB', AB: 'AB' })[o.doador.abo]))})</h4><p class="muted small">Ordem de apoio (prioridade, ABO idêntico, PRA, tempo em diálise e em lista). A ordem oficial é a da central de transplantes.</p>
+      ${table([['Paciente', (c) => `<b>${esc(c.paciente.nome)}</b><div class="sub">${esc(c.codigo)} · RGCT ${esc(c.rgct)}${c.prioridade ? ' · <span class="ps-alerta">prioridade</span>' : ''}</div>`],
+        ['ABO / PRA', (c) => `${esc(c.abo)} · ${c.pra}%`], ['Tempo', (c) => `${c.meses_em_dialise != null ? `${c.meses_em_dialise} meses em diálise · ` : ''}${c.dias_em_lista} dias em lista`], ['Soro', (c) => tpSoro(c.soro)],
+        ['', (c) => (tpRec() ? `<button class="sm" data-tp-av="${c.id}">Avaliar</button>` : '')]], o.compativeis)}` : ''}`;
+  const det = $('#tpDet');
+  $('#tpFechar').onclick = () => { det.hidden = true; tpAberto = null; };
+  if ($('#tpEncerrar')) $('#tpEncerrar').onclick = run(async () => { const f = await ask('Encerrar oferta', '', [{ name: 'nota', label: 'Motivo', required: true }]); if (!f) return; await api('POST', `/transplants/offers/${o.id}/close`, f); toast('Oferta encerrada'); tpAtualizar(); });
+  det.querySelectorAll('[data-tp-av]').forEach((b) => b.onclick = run(async () => { await api('POST', `/transplants/offers/${o.id}/evaluations`, { candidato_id: b.dataset.tpAv }); toast('Paciente em avaliação'); tpAtualizar(); }));
+  det.querySelectorAll('[data-tp-xm]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Prova cruzada', '<p class="muted small">Positiva recusa a avaliação automaticamente.</p>', [{ name: 'resultado', label: 'Resultado', options: [['negativo', 'Negativa'], ['positivo', 'Positiva']] }]);
+    if (!f) return; await api('POST', `/transplants/evaluations/${b.dataset.tpXm}/crossmatch`, f); toast('Prova cruzada registrada'); tpAtualizar();
+  }));
+  det.querySelectorAll('[data-tp-ac]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Aceitar o órgão', '', [{ name: 'nota', label: 'Observação (opcional)' }]); if (!f) return;
+    await api('POST', `/transplants/evaluations/${b.dataset.tpAc}/decision`, { decisao: 'aceito', ...(f.nota ? { nota: f.nota } : {}) }); toast('Órgão aceito'); tpAtualizar();
+  }));
+  det.querySelectorAll('[data-tp-rc]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Recusar', '', [{ name: 'motivo', label: 'Motivo', options: Object.entries(TP_REC).filter(([k]) => k !== 'prova_cruzada_positiva') }, { name: 'nota', label: 'Observação (opcional)' }]); if (!f) return;
+    await api('POST', `/transplants/evaluations/${b.dataset.tpRc}/decision`, { decisao: 'recusado', motivo: f.motivo, ...(f.nota ? { nota: f.nota } : {}) }); toast('Recusa registrada'); tpAtualizar();
+  }));
+  det.querySelectorAll('[data-tp-tx]').forEach((b) => b.onclick = run(async () => {
+    const body = await tpRegistrarTx(b.dataset.nome, b.dataset.tpTx); if (!body) return;
+    const r = await api('POST', '/transplants/procedures', { candidato_id: b.dataset.cand, ...body }); tpAvisos(r, 'Transplante registrado'); tpAtualizar();
+  }));
+  det.querySelectorAll('[data-tp-t]').forEach((b) => b.onclick = () => tpTransplante(b.dataset.tpT));
+});
+const tpCandidato = run(async (id) => {
+  const c = await api('GET', `/transplants/candidates/${id}`);
+  tpAberto = ['candidato', id];
+  const aberta = ['ativo', 'semiativo'].includes(c.situacao);
+  $('#tpDet').hidden = false;
+  $('#tpDet').innerHTML = `<h3>${esc(c.codigo)} · ${esc(c.paciente.nome)} ${badge(c.situacao)}</h3>
+    <p class="small">${esc(TP_ORG[c.orgao])} · ABO ${esc(c.abo)} · PRA ${c.pra}% · RGCT ${esc(c.rgct)} · inscrito em ${tpData(c.inscrito_em)} (${c.dias_em_lista} dias) · ${esc(c.medico)}</p>
+    <p class="small">${c.dialise_desde ? `Em diálise desde ${tpData(c.dialise_desde)} (${c.meses_em_dialise} meses) · ` : ''}${c.hla ? `HLA ${esc(c.hla)} · ` : ''}Soro: ${tpSoro(c.soro)}${c.soro?.coletado_em ? ` (coleta ${tpData(c.soro.coletado_em)})` : ''}</p>
+    ${c.prioridade ? `<p class="small ps-alerta"><b>Prioridade:</b> ${esc(c.prioridade)}</p>` : ''}${c.motivo ? `<p class="small"><b>${esc(c.situacao)}:</b> ${esc(c.motivo)}</p>` : ''}
+    <div class="toolbar">${aberta ? '<button class="sm" id="tpDados">Atualizar PRA, HLA, soro</button>' : ''}${aberta && tpRec() ? `<button class="sm" id="tpSit">${c.situacao === 'ativo' ? 'Semiativo / remover' : 'Reativar / remover'}</button>` : ''}
+      ${c.situacao === 'ativo' && tpRec() ? '<button class="sm" id="tpVivo">Transplante intervivos</button>' : ''}${c.transplante ? `<button class="sm" data-tp-t="${c.transplante.id}">Ver transplante</button>` : ''}<button class="sm" id="tpFechar">Fechar</button></div>
+    <h4>Ofertas</h4>${table([['Oferta', (e) => `${esc(e.oferta)}<div class="sub">doador ${esc(e.doador_abo)} · ${e.doador_idade} anos</div>`], ['Prova cruzada', (e) => esc(TP_PROVA[e.prova_cruzada])],
+      ['Decisão', (e) => `${badge(e.decisao)}${e.motivo ? `<div class="sub">${esc(TP_REC[e.motivo])}</div>` : ''}`], ['Quando', (e) => dataHora(e.em)]], c.ofertas)}`;
+  const det = $('#tpDet');
+  $('#tpFechar').onclick = () => { det.hidden = true; tpAberto = null; };
+  det.querySelectorAll('[data-tp-t]').forEach((b) => b.onclick = () => tpTransplante(b.dataset.tpT));
+  if ($('#tpDados')) $('#tpDados').onclick = run(async () => {
+    const f = await ask('Atualizar dados', '<p class="muted small">Prioridade: deixe em branco para retirar.</p>', [{ name: 'pra', label: 'PRA (%)', type: 'number', step: '1', value: c.pra }, { name: 'hla', label: 'HLA', value: c.hla ?? '' },
+      ...(c.soro ? [{ name: 'soro_coletado_em', label: 'Nova coleta de soro (soroteca)', type: 'date', value: c.soro.coletado_em ?? '' }] : []), { name: 'prioridade', label: 'Prioridade (motivo)', value: c.prioridade ?? '' }]);
+    if (!f) return;
+    const b = { pra: Number(f.pra), prioridade: f.prioridade, ...(f.hla ? { hla: f.hla } : {}), ...(f.soro_coletado_em && f.soro_coletado_em !== c.soro?.coletado_em ? { soro_coletado_em: f.soro_coletado_em } : {}) };
+    await api('POST', `/transplants/candidates/${c.id}/data`, b); toast('Dados atualizados'); tpAtualizar();
+  });
+  if ($('#tpSit')) $('#tpSit').onclick = run(async () => {
+    const ops = [['semiativo', 'Semiativo (suspenso temporariamente)'], ['ativo', 'Ativo'], ['removido', 'Removido da lista']].filter(([k]) => k !== c.situacao);
+    const f = await ask('Situação na lista', '<p class="muted small">Semiativo e remoção exigem motivo. Informe a central.</p>', [{ name: 'situacao', label: 'Nova situação', options: ops }, { name: 'motivo', label: 'Motivo' }]);
+    if (!f) return; await api('POST', `/transplants/candidates/${c.id}/status`, { situacao: f.situacao, ...(f.motivo ? { motivo: f.motivo } : {}) }); toast('Situação atualizada'); tpAtualizar();
+  });
+  if ($('#tpVivo')) $('#tpVivo').onclick = run(async () => {
+    const body = await tpRegistrarTx(c.paciente.nome, null); if (!body) return;
+    const r = await api('POST', '/transplants/procedures', { candidato_id: c.id, ...body }); tpAvisos(r, 'Transplante registrado'); tpAtualizar();
+  });
+});
+const tpTransplante = run(async (id) => {
+  const t = await api('GET', `/transplants/procedures/${id}`);
+  tpAberto = ['transplante', id];
+  $('#tpDet').hidden = false;
+  $('#tpDet').innerHTML = `<h3>Transplante de ${esc(TP_ORG[t.inscricao.orgao]).toLowerCase()} · ${esc(t.paciente.nome)}</h3>
+    <p class="small">${tpData(t.data)} (${t.dias_desde} dias) · ${t.doador.tipo === 'vivo' ? `doador vivo (${esc(t.doador.parentesco)})` : `doador falecido ${esc(t.doador.ref)} · ${esc(t.doador.abo)} · ${t.doador.idade} anos (${esc(t.doador.oferta)})`}
+      · cirurgião ${esc(t.cirurgiao)}${t.isquemia_fria_horas != null ? ` · isquemia fria ${tpN(t.isquemia_fria_horas)} h` : ''}</p>
+    <p class="small">Enxerto <b>${esc(TP_ENX[t.enxerto])}</b>${t.enxerto_em ? ` em ${tpData(t.enxerto_em)}` : ''}${t.funcao_tardia ? ' · <span class="ps-alerta">função tardia do enxerto</span>' : ''}${t.proximo_seguimento ? ` · próximo seguimento <span class="${t.seguimento_atrasado ? 'ps-alerta' : ''}">${tpData(t.proximo_seguimento)}</span>` : ''}</p>
+    <div class="toolbar">${t.enxerto === 'funcionante' ? '<button class="sm primary" id="tpSeg">Registrar seguimento</button>' : ''}<button class="sm" id="tpFechar">Fechar</button></div>
+    <h4>Seguimento</h4>${table([['Data', (f) => tpData(f.data)], ['Creatinina', (f) => tpN(f.creatinina, 2)], ['Tacrolimo', (f) => tpN(f.tacrolimo)],
+      ['Rejeição', (f) => (f.rejeicao === 'nao' ? 'não' : `<span class="ps-alerta">${esc(f.rejeicao)}</span>`)], ['Diálise', (f) => (f.dialise ? 'sim' : 'não')],
+      ['Evolução', (f) => `${esc(f.notas)}${f.infeccao ? `<div class="sub ps-alerta">Infecção: ${esc(f.infeccao)}</div>` : ''}<div class="sub">${esc(f.profissional)}</div>`], ['Enxerto', (f) => esc(TP_ENX[f.enxerto])]], t.seguimentos)}`;
+  $('#tpFechar').onclick = () => { $('#tpDet').hidden = true; tpAberto = null; };
+  if ($('#tpSeg')) $('#tpSeg').onclick = run(async () => {
+    const f = await ask('Seguimento', '<p class="muted small">Diálise na primeira semana marca função tardia do enxerto. Perda ou óbito encerram o seguimento.</p>', [
+      { name: 'data', label: 'Data', type: 'date', required: true, value: today() }, { name: 'creatinina', label: 'Creatinina (mg/dL)', type: 'number', step: 'any' },
+      { name: 'tacrolimo', label: 'Nível de tacrolimo (ng/mL)', type: 'number', step: 'any' }, { name: 'rejeicao', label: 'Rejeição', options: [['nao', 'Não'], ['suspeita', 'Suspeita'], ['confirmada', 'Confirmada (biópsia)']] },
+      { name: 'dialise', label: 'Precisou de diálise?', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'infeccao', label: 'Infecção (opcional)' },
+      { name: 'enxerto', label: 'Enxerto', options: [['funcionante', 'Funcionante'], ['perda', 'Perda do enxerto'], ['obito', 'Óbito']] },
+      { name: 'notas', label: 'Evolução', type: 'textarea', rows: 3, required: true }, { name: 'profissional', label: 'Profissional', required: true }]);
+    if (!f) return;
+    const nb = (v) => Number(String(v).replace(',', '.'));
+    const r = await api('POST', `/transplants/procedures/${t.id}/followups`, { data: f.data, rejeicao: f.rejeicao, dialise: f.dialise === 'sim', enxerto: f.enxerto, notas: f.notas, profissional: f.profissional,
+      ...(f.creatinina ? { creatinina: nb(f.creatinina) } : {}), ...(f.tacrolimo ? { tacrolimo: nb(f.tacrolimo) } : {}), ...(f.infeccao ? { infeccao: f.infeccao } : {}) });
+    tpAvisos(r, 'Seguimento registrado'); tpAtualizar();
+  });
+});
+const tpAtualizar = () => { loadTransplants(); if (tpAberto) ({ oferta: tpOferta, candidato: tpCandidato, transplante: tpTransplante })[tpAberto[0]](tpAberto[1]); };
+$('#tpNova').onclick = run(async () => {
+  const b = await ask('Nova inscrição na lista', '<p class="muted small">Busque o paciente pelo nome, prontuário, CPF ou telefone.</p>', [{ name: 'busca', label: 'Paciente', required: true }]);
+  if (!b) return;
+  const { pacientes } = await api('GET', `/patients?busca=${encodeURIComponent(b.busca)}`);
+  if (!pacientes.length) return toast('Nenhum paciente encontrado', true);
+  const f = await ask('Nova inscrição na lista', '<p class="muted small">Rim e rim-pâncreas exigem o início da diálise. Soro da soroteca vale 90 dias (prova cruzada de rim e pâncreas).</p>', [
+    { name: 'paciente_id', label: 'Paciente', options: pacientes.map((x) => [x.id, `${x.nome}${x.prontuario ? ` · ${x.prontuario}` : ''}`]) }, { name: 'orgao', label: 'Órgão', options: Object.entries(TP_ORG) },
+    { name: 'abo', label: 'Tipo sanguíneo', options: [['O', 'O'], ['A', 'A'], ['B', 'B'], ['AB', 'AB']] }, { name: 'pra', label: 'PRA (%)', type: 'number', step: '1', value: 0 },
+    { name: 'hla', label: 'HLA (opcional)' }, { name: 'rgct', label: 'RGCT (central de transplantes)', required: true }, { name: 'inscrito_em', label: 'Inscrito em', type: 'date', required: true, value: today() },
+    { name: 'dialise_desde', label: 'Em diálise desde (rim)', type: 'date' }, { name: 'soro_coletado_em', label: 'Coleta do soro (soroteca)', type: 'date' },
+    { name: 'prioridade', label: 'Prioridade (motivo, opcional)' }, { name: 'medico', label: 'Médico responsável', required: true }]);
+  if (!f) return;
+  const body = { paciente_id: f.paciente_id, orgao: f.orgao, abo: f.abo, pra: Number(f.pra || 0), rgct: f.rgct, inscrito_em: f.inscrito_em, medico: f.medico };
+  for (const k of ['hla', 'dialise_desde', 'soro_coletado_em', 'prioridade']) if (f[k]) body[k] = f[k];
+  const c = await api('POST', '/transplants/candidates', body); toast(`${c.codigo} inscrito na lista`); loadTransplants(); tpCandidato(c.id);
+});
+$('#tpOferta').onclick = run(async () => {
+  const f = await ask('Nova oferta da central', '<p class="muted small">Doador falecido. Só a oferta de rim pode ter 2 órgãos.</p>', [
+    { name: 'doador_ref', label: 'Código do doador (central)', required: true }, { name: 'orgao', label: 'Órgão', options: Object.entries(TP_ORG) }, { name: 'quantidade', label: 'Quantidade', options: [['1', '1'], ['2', '2 (rins)']] },
+    { name: 'doador_abo', label: 'ABO do doador', options: [['O', 'O'], ['A', 'A'], ['B', 'B'], ['AB', 'AB']] }, { name: 'doador_idade', label: 'Idade do doador', type: 'number', step: '1', required: true },
+    { name: 'causa_obito', label: 'Causa do óbito (opcional)' }, { name: 'hospital_doador', label: 'Hospital do doador (opcional)' }, { name: 'clampeamento', label: 'Clampeamento (opcional)', type: 'datetime-local' }]);
+  if (!f) return;
+  const o = await api('POST', '/transplants/offers', { doador_ref: f.doador_ref, orgao: f.orgao, quantidade: Number(f.quantidade), doador_abo: f.doador_abo, doador_idade: Number(f.doador_idade),
+    ...(f.causa_obito ? { causa_obito: f.causa_obito } : {}), ...(f.hospital_doador ? { hospital_doador: f.hospital_doador } : {}), ...(f.clampeamento ? { clampeamento: new Date(f.clampeamento).toISOString() } : {}) });
+  toast(`Oferta ${o.codigo} registrada: ${o.compativeis.length} compatível(is) na lista`); loadTransplants(); tpOferta(o.id);
+});
+$('#tpRefresh').onclick = () => loadTransplants();
+$('#tpSituacao').onchange = () => loadTransplants();
+$('#tpOrgao').onchange = () => loadTransplants();
 
 // ------------------------------------------------------------------ Hemodiálise
 const HD_ACESSO = { fav: 'FAV', protese: 'Prótese', cateter_tunelizado: 'Cateter tunelizado', cateter_temporario: 'Cateter temporário' };

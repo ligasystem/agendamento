@@ -81,6 +81,7 @@
         <button data-tab="checkup">Check-up</button>
         <button data-tab="homecare">Home Care</button>
         <button data-tab="hemodialise">Hemodiálise</button>
+        <button data-tab="transplantes">Transplantes</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -763,6 +764,25 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-transplantes" class="tab" hidden>
+        <div class="toolbar">
+          <button id="tpNova" class="primary">Nova inscrição</button>
+          <button id="tpOferta">Nova oferta</button>
+          <select id="tpOrgao"><option value="">Todos os órgãos</option><option value="rim">Rim</option><option value="figado">Fígado</option><option value="coracao">Coração</option><option value="pulmao">Pulmão</option><option value="pancreas">Pâncreas</option><option value="rim_pancreas">Rim-pâncreas</option></select>
+          <select id="tpSituacao"><option value="lista">Na lista (ativos e semiativos)</option><option value="ativo">Ativos</option><option value="semiativo">Semiativos</option><option value="transplantado">Transplantados</option><option value="removido">Removidos</option><option value="todos">Todos</option></select>
+          <button id="tpRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Lista de espera por órgão com tipo sanguíneo, PRA, RGCT da central e soro da soroteca (90 dias). A oferta da central mostra os compatíveis por ABO; a equipe faz a prova cruzada e o admin aceita ou recusa. O transplante (doador falecido ou vivo) abre o seguimento com periodicidade, função tardia do enxerto e perdas.</p>
+        <div id="tpResumo" class="ld-resumo"></div>
+        <div id="tpDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Ofertas</h3>
+        <div id="tpOfertas"></div>
+        <h3 class="mn-h">Lista de espera</h3>
+        <div id="tpLista"></div>
+        <h3 class="mn-h">Transplantes e seguimento</h3>
+        <div id="tpTransplantes"></div>
       </section>
 
       <section id="tab-hemodialise" class="tab" hidden>

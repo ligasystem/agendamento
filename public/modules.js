@@ -37,7 +37,7 @@ export const MODULOS = [
       { nome: 'Laboratório', desc: 'Pedido, coleta, resultados com referência, valor crítico comunicado e liberação; alimenta a prescrição de QT.', status: 'integrado', ir: { tab: 'laboratorio' } },
       { nome: 'Quimioterapia', desc: 'Central de infusão: poltronas, protocolos e validação farmacêutica.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },
       { nome: 'Radioterapia', desc: 'Planos de tratamento (dose, frações, CID) com as sessões no acelerador em dias úteis.', status: 'integrado', ir: { tab: 'radioterapia' } },
-      { nome: 'Transplantes', desc: 'Lista de espera, captação e acompanhamento.', status: 'em_breve' },
+      { nome: 'Transplantes', desc: 'Lista de espera com soro e prioridade, ofertas da central com ABO e prova cruzada, transplante e seguimento do enxerto.', status: 'integrado', ir: { tab: 'transplantes' } },
       { nome: 'Gestão de Laudos', desc: 'Fila dos exames realizados, prazo por modalidade, achado crítico e entrega ao paciente.', status: 'integrado', ir: { tab: 'laudos' } },
     ],
   },
