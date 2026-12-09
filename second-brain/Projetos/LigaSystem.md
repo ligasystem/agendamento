@@ -188,6 +188,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Desempenho: painéis com indicadores numa consulta só (Contabilidade 21 → 13, Home Care 14 → 9, Transplantes 13 → 11, Hemodiálise 12 → 11)
 - [x] Revisão de segurança: SQL, RLS, senhas/tokens e painel conferidos; CSP, cabeçalhos de segurança e limite de requisições por credencial → [[ADR-057 Revisão de segurança]]
 - [x] CPF e telefone de pacientes cifrados no banco (Vault + pgcrypto, busca por HMAC; view `patients` transparente) → [[ADR-058 CPF e telefone cifrados]]
+- [x] Estoque por lote e validade: baixa FEFO, lote vencido não conta no dia do atendimento, cota diária (FDG-18F), descarte e lotes a vencer → [[ADR-059 Estoque por lote]]
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`

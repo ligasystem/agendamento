@@ -6,7 +6,7 @@ import { fmtLocal, weekdayLocal } from '../lib/format.js';
 import { encodeSlot } from '../lib/slotToken.js';
 import { getPreparo, getProcedure, getProtocol, occupancyMinutes, resolveSpecialty, type Procedure, type TherapyProtocol } from './catalog.js';
 import { evaluateCoverage } from './financial.js';
-import { evaluate, requirements } from './inventory.js';
+import { diaLocal, evaluate, requirements, usoDaCota, type Requirement } from './inventory.js';
 import { findPatients } from './patients.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD');
@@ -46,6 +46,8 @@ export async function findSlots(db: Db, ctx: Ctx, a: {
   procedure: Procedure; protocol: TherapyProtocol | null; professionalId?: string | null;
   from: string; to: string; periodo?: string | null; patientId?: string | null;
   limit: number; perDay: number; minStart?: Date;
+  /** dias (AAAA-MM-DD) a pular: estoque bloqueado no dia (lote vencido ou cota diária esgotada) */
+  skipDays?: string[];
 }): Promise<SlotRow[]> {
   const p = a.procedure;
   const dur = occupancyMinutes(p, a.protocol);
@@ -68,6 +70,7 @@ export async function findSlots(db: Db, ctx: Ctx, a: {
          JOIN generate_series($6::date, $7::date, interval '1 day') d(day)
            ON extract(isodow FROM d.day) = tpl.weekday
           AND d.day::date >= tpl.valid_from AND (tpl.valid_until IS NULL OR d.day::date <= tpl.valid_until)
+          AND NOT (d.day::date = ANY($20::date[]))
          CROSS JOIN LATERAL generate_series(
               (d.day::date + tpl.start_time) AT TIME ZONE $8,
               (d.day::date + tpl.end_time)   AT TIME ZONE $8 - make_interval(mins => $9),
@@ -105,7 +108,7 @@ export async function findSlots(db: Db, ctx: Ctx, a: {
       LIMIT $19`,
     [p.appointment_type, p.id, p.specialty_id, a.professionalId ?? null, ctx.isBot, a.from, a.to, ctx.timezone,
      dur, leadHours, a.periodo ?? null, a.patientId ?? null, p.postop_bed_kind, p.postop_days, p.exam_modality,
-     a.minStart ?? new Date(0), chairKind, a.perDay, a.limit]);
+     a.minStart ?? new Date(0), chairKind, a.perDay, a.limit, a.skipDays ?? []]);
   return rows;
 }
 
@@ -150,13 +153,18 @@ export async function getAvailability(db: Db, ctx: Ctx, q: AvailabilityQuery) {
     const firstDay = new Date(`${q.data_inicio}T12:00:00Z`);
     const cobertura = await evaluateCoverage(db, { procedure: p, insurerId: q.convenio_id, planId: q.plano_id, patient, startAt: firstDay });
     bloqueios.push(...cobertura.bloqueios);
-    const estoque = evaluate(await requirements(db, p.id, proto?.id ?? null), ctx.settings.inventory_policy, firstDay);
+    const reqs = await requirements(db, p.id, proto?.id ?? null);
+    const estoque = evaluate(reqs, ctx.settings.inventory_policy, firstDay, ctx.timezone);
     bloqueios.push(...estoque.bloqueios);
 
     const hardBlock = bloqueios.some((b) => ['REQUER_ATENDIMENTO_HUMANO', 'ESTOQUE_INSUFICIENTE'].includes(b.codigo));
+    // Estoque por dia: pula os dias em que um item crítico estaria vencido ou com a cota diária esgotada.
+    const skipDays = hardBlock ? [] : await diasBloqueados(db, ctx, reqs, q.data_inicio, q.data_fim);
+    if (skipDays.length)
+      estoque.alertas.push(`Sem estoque de item crítico (lote vencido ou cota diária esgotada) em ${skipDays.length} dia(s): ${skipDays.slice(0, 10).join(', ')}${skipDays.length > 10 ? '…' : ''}`);
     const slots = hardBlock ? [] : await findSlots(db, ctx, {
       procedure: p, protocol: proto, professionalId: q.profissional_id, from: q.data_inicio, to: q.data_fim,
-      periodo: q.periodo, patientId: patient?.id, limit: q.limite, perDay: q.max_por_dia,
+      periodo: q.periodo, patientId: patient?.id, limit: q.limite, perDay: q.max_por_dia, skipDays,
     });
 
     resultados.push({
@@ -186,4 +194,17 @@ export async function getAvailability(db: Db, ctx: Ctx, q: AvailabilityQuery) {
     });
   }
   return { tenant: ctx.tenantName, fuso_horario: ctx.timezone, paciente_identificado: !!patient, resultados };
+}
+
+/** Dias do intervalo em que o estoque bloquearia o agendamento (lote vencido no dia ou cota diária esgotada). */
+async function diasBloqueados(db: Db, ctx: Ctx, reqs: Requirement[], de: string, ate: string): Promise<string[]> {
+  if (ctx.settings.inventory_policy !== 'block') return [];
+  const criticos = reqs.filter((r) => r.critical);
+  // Sem lote com validade e sem cota, o saldo é o mesmo em todos os dias: a avaliação geral já cobre.
+  if (!criticos.some((r) => r.daily_quota != null || r.lots.some((l) => l.v != null))) return [];
+  const dias: string[] = [];
+  for (let t = Date.parse(de); t <= Date.parse(ate); t += 86_400_000) dias.push(new Date(t).toISOString().slice(0, 10));
+  const uso = await usoDaCota(db, criticos.filter((r) => r.daily_quota != null).map((r) => r.id), de, ate, ctx.timezone);
+  return dias.filter((d) => evaluate(criticos.map((r) => ({ ...r, used_on_day: uso.get(r.id)?.get(d) ?? 0 })),
+                                     'block', new Date(`${d}T12:00:00Z`), 'UTC').bloqueios.length > 0);
 }

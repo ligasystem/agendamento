@@ -4,6 +4,8 @@ Base de um sistema de agendamento oncológico multi-tenant, inspirado nas agenda
 
 - **Agendas:** Consultas (primeira, retorno, parecer, encaixe), Exames (PET-CT, TC, RM, US, mamografia, biópsia, laboratório), **Mapa Cirúrgico** (sala, RPA, equipe, OPME e leito/UTI pós-op) e **Central de Infusão** (poltrona ou leito, duração dinâmica por protocolo, validação farmacêutica).
 - **Estoque integrado:** reserva de radiofármacos, contrastes, quimioterápicos, kits e OPME no agendamento. Baixa na realização e estorno no cancelamento ou na falta. Ledger imutável.
+  Saldo por lote e validade com baixa FEFO; lote que vence antes do dia do atendimento não conta para aquele dia; cota diária por item
+  (ex.: doses de FDG-18F do cíclotron), descarte com motivo e quadro de lotes a vencer. Ver ADR-059.
 - **Financeiro integrado:** cobertura por convênio, plano e procedimento; guia e autorização; coparticipação; carteirinha vencida; pendência financeira; status do agendamento até o faturamento.
 - **API para agente de IA no WhatsApp:** slots assinados, idempotência, controle de concorrência, mensagens prontas e webhooks assinados (outbox).
 - **Multi-tenant** com Row-Level Security no PostgreSQL, licenças por módulo (`agendamento` e `whatsapp`) e auditoria append-only.
@@ -90,10 +92,9 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 ```
 
 ## Próximos passos sugeridos para produção
-- **Estoque por data:** saldo consciente do tempo, com cota diária de FDG-18F por lote do cíclotron e validade por lote (FEFO).
 - **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
 - **Integração HL7/FHIR** com o prontuário: prescrição oncológica eletrônica e resultados de exames.
-- **Usuários nominais** (SSO/OIDC) na UI. Hoje a UI usa API keys por estação.
+- **Login pelo provedor do hospital (SSO/OIDC).** Os usuários nominais com e-mail e senha já existem; falta delegar a autenticação ao Azure AD/Google do hospital.
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 - **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
 
