@@ -3611,6 +3611,149 @@ async function main() {
     check('escrita → 405 (somente leitura)', esc.status === 405 && esc.body?.issue?.[0]?.code === 'not-supported', esc.body);
   }
 
+  section('98g. Login pelo provedor do hospital (OIDC): descoberta, PKCE, id_token assinado, vínculo do sub e senha bloqueada');
+  {
+    const http = await import('node:http');
+    const nc = await import('node:crypto');
+    const { privateKey, publicKey } = nc.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const outra = nc.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;   // assina tokens "falsos"
+    const jwk = { ...(publicKey.export({ format: 'jwk' }) as object), kid: 'k1', use: 'sig', alg: 'RS256' };
+    const codes = new Map<string, any>();
+    const P: { sub: string; email?: string; tamper?: 'nonce' | 'sig' | 'aud' | 'unverified'; tokenCalls: number; lastAuth?: URLSearchParams } = { sub: 'sub-enf-1', tokenCalls: 0 };
+    const assinar = (claims: object, key = privateKey) => {
+      const enc = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      const hp = `${enc({ alg: 'RS256', kid: 'k1', typ: 'JWT' })}.${enc(claims)}`;
+      return `${hp}.${nc.sign('sha256', Buffer.from(hp), key).toString('base64url')}`;
+    };
+    const idp = http.createServer(async (req, res) => {
+      const u = new URL(req.url!, ISS);
+      const j = (code: number, o: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+      if (u.pathname === '/.well-known/openid-configuration')
+        return j(200, { issuer: ISS, authorization_endpoint: `${ISS}/authorize`, token_endpoint: `${ISS}/token`, jwks_uri: `${ISS}/jwks` });
+      if (u.pathname === '/jwks') return j(200, { keys: [jwk] });
+      if (u.pathname === '/authorize') {
+        P.lastAuth = u.searchParams;
+        const code = nc.randomBytes(12).toString('hex');
+        codes.set(code, { nonce: u.searchParams.get('nonce'), challenge: u.searchParams.get('code_challenge'), redirect: u.searchParams.get('redirect_uri'),
+                          email: P.email ?? u.searchParams.get('login_hint'), sub: P.sub });
+        res.writeHead(302, { location: `${u.searchParams.get('redirect_uri')}?code=${code}&state=${u.searchParams.get('state')}` }); return res.end();
+      }
+      if (u.pathname === '/token' && req.method === 'POST') {
+        P.tokenCalls++;
+        let raw = ''; for await (const c of req) raw += c;
+        const f = new URLSearchParams(raw);
+        const c = codes.get(f.get('code') ?? ''); codes.delete(f.get('code') ?? '');
+        if (!c || f.get('client_secret') !== 'segredo-oidc' || f.get('client_id') !== 'ligasystem-e2e' || f.get('redirect_uri') !== c.redirect
+            || nc.createHash('sha256').update(f.get('code_verifier') ?? '').digest('base64url') !== c.challenge)
+          return j(400, { error: 'invalid_grant' });
+        const agora = Math.floor(Date.now() / 1000);
+        const claims: any = { iss: ISS, aud: P.tamper === 'aud' ? 'outro-app' : 'ligasystem-e2e', sub: c.sub, email: c.email,
+                              email_verified: P.tamper !== 'unverified', nonce: P.tamper === 'nonce' ? 'x' : c.nonce, iat: agora, exp: agora + 300 };
+        return j(200, { access_token: 'at', token_type: 'Bearer', id_token: assinar(claims, P.tamper === 'sig' ? outra : privateKey) });
+      }
+      j(404, {});
+    });
+    await new Promise<void>((r) => idp.listen(0, '127.0.0.1', r));
+    const ISS = `http://127.0.0.1:${(idp.address() as AddressInfo).port}`;
+    const go = async (url: string) => {     // segue os redirecionamentos até voltar ao painel (/#...)
+      for (let i = 0; i < 4; i++) {
+        const r = await fetch(url.startsWith('/') ? BASE + url : url, { redirect: 'manual' });
+        const loc = r.headers.get('location') ?? '';
+        if (loc.startsWith('/#')) return Object.fromEntries(new URLSearchParams(loc.slice(2)));
+        url = loc;
+      }
+      return {};
+    };
+    const R = async (method: string, path: string, body?: unknown, token?: string) => {
+      const r = await fetch(BASE + path, { method, body: body ? JSON.stringify(body) : undefined,
+        headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+      return { status: r.status, body: (await r.json().catch(() => null)) as any };
+    };
+
+    const enf = (await call('admin', 'POST', '/api/v1/users', { nome: 'Enf. Lúcia SSO', email: 'lucia@hsp-sso.test', papel: 'recepcao' })).body;
+    const ini = await call('admin', 'GET', '/api/v1/sso');
+    check('GET /sso sem configuração: desligado, com a redirect_uri para registrar no provedor', ini.status === 200 && ini.body.configurado === false
+          && ini.body.redirect_uri.endsWith('/api/v1/auth/sso/callback'), ini.body);
+    check('recepção não configura SSO → 403', (await call('recepcao', 'GET', '/api/v1/sso')).status === 403);
+    const cfg = { emissor: ISS, client_id: 'ligasystem-e2e', client_secret: 'segredo-oidc', dominios: ['HSP-SSO.test'], ativo: true };
+    check('emissor que não responde → 502 ao ligar', (await call('admin', 'PUT', '/api/v1/sso', { ...cfg, emissor: 'http://127.0.0.1:9' })).status === 502);
+    const cli2 = await pool.connect();
+    await cli2.query('BEGIN'); await cli2.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+    await cli2.query(`INSERT INTO tenant_sso (tenant_id, issuer, client_id, domains, enabled) VALUES (current_tenant(), $1, 'x', '{onco-vida.test}', true)`, [ISS]);
+    await cli2.query('COMMIT'); cli2.release();
+    check('domínio de outro hospital → 409', (await call('admin', 'PUT', '/api/v1/sso', { ...cfg, dominios: ['onco-vida.test'] })).body?.erro?.codigo === 'SSO_DOMINIO_EM_USO');
+    const sv = await call('admin', 'PUT', '/api/v1/sso', cfg);
+    check('admin liga o SSO: domínio em minúsculas, segredo nunca volta', sv.status === 200 && sv.body.ativo && sv.body.dominios[0] === 'hsp-sso.test'
+          && sv.body.segredo_definido === true && !JSON.stringify(sv.body).includes('segredo-oidc'), sv.body);
+    const cli3 = await pool.connect();
+    await cli3.query('BEGIN'); await cli3.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+    const enc = (await cli3.query(`SELECT client_secret_enc FROM tenant_sso`)).rows[0]?.client_secret_enc;
+    await cli3.query('ROLLBACK'); cli3.release();
+    check('segredo do cliente guardado cifrado', !!enc && !enc.toString('latin1').includes('segredo-oidc'));
+
+    const disc = await R('POST', '/api/v1/auth/sso/discover', { email: 'Lucia@HSP-SSO.test' });
+    check('descoberta pelo e-mail aponta o hospital certo', disc.body?.sso === true && disc.body.url.includes('t=10000000-0000-4000-8000-000000000001'), disc.body);
+    check('domínio sem SSO → sso:false', (await R('POST', '/api/v1/auth/sso/discover', { email: 'x@gmail.com' })).body?.sso === false);
+
+    const ok = await go(disc.body.url);
+    check('fluxo completo: provedor recebe PKCE S256, nonce e login_hint; volta com token de sessão', /^lss_[A-Za-z0-9]{43}$/.test(ok.sso ?? '')
+          && P.lastAuth?.get('code_challenge_method') === 'S256' && P.lastAuth.get('scope') === 'openid email profile'
+          && P.lastAuth.get('login_hint') === 'lucia@hsp-sso.test', ok);
+    const me = await R('GET', '/api/v1/me', undefined, ok.sso);
+    check('a sessão aberta pelo SSO é a da usuária nominal', me.status === 200 && me.body?.nome === 'Enf. Lúcia SSO' && me.body.papel === 'recepcao', me.body);
+    check('sessão do SSO não cai na troca da senha provisória (a pessoa nunca a viu)', me.body?.troca_senha_obrigatoria === false
+          && (await R('GET', '/api/v1/catalog', undefined, ok.sso)).status === 200, me.body);
+    const lu = (await call('admin', 'GET', '/api/v1/users')).body.usuarios.find((u: any) => u.id === enf.usuario.id);
+    check('primeiro login vincula a identidade do provedor (sub)', lu?.sso_vinculado === true, lu);
+
+    // repetir o mesmo state não funciona
+    const s1 = await fetch(BASE + disc.body.url, { redirect: 'manual' });
+    const a1 = await fetch(s1.headers.get('location')!, { redirect: 'manual' });
+    const cb = a1.headers.get('location')!;
+    const r1 = await go(cb);
+    const r2 = await go(cb.replace(/code=[^&]+/, 'code=outro'));
+    check('state só vale uma vez', !!r1.sso && /expirado ou já usado/.test(r2.sso_erro ?? ''), [r1, r2]);
+
+    P.sub = 'sub-intruso';
+    check('outra identidade do provedor com o mesmo e-mail é recusada', /outra identidade|Não há usuário/.test((await go(disc.body.url)).sso_erro ?? ''));
+    check('admin desfaz o vínculo e o novo sub entra', (await call('admin', 'DELETE', `/api/v1/users/${enf.usuario.id}/sso`)).status === 200
+          && !!(await go(disc.body.url)).sso);
+    P.sub = 'sub-enf-1';
+    await call('admin', 'DELETE', `/api/v1/users/${enf.usuario.id}/sso`);
+
+    P.tamper = 'nonce'; const e1 = await go(disc.body.url);
+    P.tamper = 'sig'; const e2 = await go(disc.body.url);
+    P.tamper = 'aud'; const e3 = await go(disc.body.url);
+    P.tamper = 'unverified'; const e4 = await go(disc.body.url);
+    P.tamper = undefined;
+    check('id_token com nonce, assinatura ou audiência errados, ou e-mail não verificado, é recusado',
+          /nonce/.test(e1.sso_erro) && /Assinatura|Chave/.test(e2.sso_erro) && /outro cliente/.test(e3.sso_erro) && /verificado/.test(e4.sso_erro) && !e1.sso && !e2.sso, [e1, e2, e3, e4]);
+    P.email = 'alguem@gmail.com';
+    check('e-mail fora dos domínios do hospital é recusado', /não é de um domínio/.test((await go(disc.body.url)).sso_erro ?? ''));
+    P.email = 'ninguem@hsp-sso.test';
+    check('e-mail do domínio sem usuário cadastrado → não cria conta', /Não há usuário ativo/.test((await go(disc.body.url)).sso_erro ?? ''));
+    P.email = undefined;
+    check('provedor recusou (error=access_denied) → mensagem no painel', !!(await go('/api/v1/auth/sso/callback?error=access_denied')).sso_erro);
+    check('start de hospital sem SSO → erro no painel', !!(await go('/api/v1/auth/sso/start?t=00000000-0000-4000-8000-000000000000')).sso_erro);
+
+    // senha ainda funciona até o admin exigir SSO
+    const rp = (await call('admin', 'POST', `/api/v1/users/${enf.usuario.id}/reset-password`)).body;
+    check('sem "exigir SSO", a senha continua valendo', (await R('POST', '/api/v1/auth/login', { email: 'lucia@hsp-sso.test', senha: rp.senha_provisoria })).status === 200);
+    await call('admin', 'PUT', '/api/v1/sso', { ...cfg, client_secret: undefined, exigir_sso: true });
+    const bl = await R('POST', '/api/v1/auth/login', { email: 'lucia@hsp-sso.test', senha: rp.senha_provisoria });
+    check('com "exigir SSO", senha de não-admin → 403 SSO_OBRIGATORIO', bl.status === 403 && bl.body?.erro?.codigo === 'SSO_OBRIGATORIO', bl.body);
+    check('trocar a config sem mandar o segredo mantém o segredo (login ainda funciona)', !!(await go(disc.body.url)).sso);
+    const adm = (await call('admin', 'POST', '/api/v1/users', { nome: 'Admin SSO', email: 'adm@hsp-sso.test', papel: 'admin' })).body;
+    check('admin mantém a senha (acesso de emergência se o provedor cair)',
+          (await R('POST', '/api/v1/auth/login', { email: 'adm@hsp-sso.test', senha: adm.senha_provisoria })).status === 200);
+    const au = await call('admin', 'GET', '/api/v1/audit?entidade_id=10000000-0000-4000-8000-000000000001');
+    check('configuração auditada sem o segredo', au.body?.eventos?.some((e: any) => e.acao === 'sso_configurado') && !JSON.stringify(au.body).includes('segredo-oidc'), au.body?.eventos?.length);
+    await call('admin', 'PUT', '/api/v1/sso', { ...cfg, client_secret: undefined, ativo: false });
+    check('desligado: descoberta some e a senha volta a valer', (await R('POST', '/api/v1/auth/sso/discover', { email: 'lucia@hsp-sso.test' })).body?.sso === false
+          && (await R('POST', '/api/v1/auth/login', { email: 'lucia@hsp-sso.test', senha: rp.senha_provisoria })).status === 200);
+    idp.close();
+  }
+
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));

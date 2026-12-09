@@ -68,6 +68,7 @@ import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdmini
   painelEnfSchema, painelEnfermagem, reacaoSchema, registrarReacao, registrarSinais, sinaisSchema } from '../services/enfermagem.js';
 import * as lab from '../services/laboratorio.js';
 import * as jornadas from '../services/jornadas.js';
+import * as sso from '../services/sso.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -178,6 +179,20 @@ api.post('/users/:id/reset-password', allow('admin'), h(async (req, res) => {
   const id = uuidParam(req);
   if (id === req.ctx.actorId) throw new AppError(422, 'USE_TROCA_DE_SENHA', 'Para a sua própria senha, use "Trocar senha"');
   res.json(await tx(req, (db) => resetPassword(db, req.ctx, id)));
+}));
+
+// ------------------------------------------------------------------ login pelo provedor do hospital (OIDC, somente admin)
+const ssoRedirect = (req: Request) => `${process.env.PUBLIC_BASE_URL ?? `${req.protocol}://${req.get('host')}`}/api/v1/auth/sso/callback`;
+api.get('/sso', allow('admin'), h(async (req, res) => {
+  res.json(await tx(req, (db) => sso.lerConfig(db, ssoRedirect(req))));
+}));
+api.put('/sso', allow('admin'), h(async (req, res) => {
+  const b = sso.ssoConfigSchema.parse(req.body);
+  res.json(await tx(req, (db) => sso.salvarConfig(db, req.ctx, b, ssoRedirect(req))));
+}));
+api.delete('/users/:id/sso', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => sso.desvincular(db, req.ctx, id)));
 }));
 
 // ------------------------------------------------------------------ chaves de API (somente admin)

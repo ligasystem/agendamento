@@ -6,6 +6,8 @@ import { fhir } from './routes/fhir.js';
 import { errorHandler } from './middleware/errors.js';
 import { pool } from './db.js';
 import { login, loginSchema } from './services/users.js';
+import * as sso from './services/sso.js';
+import { AppError } from './lib/errors.js';
 import { config } from './config.js';
 
 /** Content-Security-Policy do painel. style 'unsafe-inline' só por causa de atributos style= no HTML. */
@@ -44,6 +46,25 @@ export function buildApp() {
     try {
       res.json(await login(loginSchema.parse(req.body), req.ip ?? '', req.header('user-agent') ?? ''));
     } catch (e) { next(e); }
+  });
+  // Login pelo provedor do hospital (OIDC): antes da autenticação, como o login por senha.
+  const redirectUri = (req: express.Request) => `${process.env.PUBLIC_BASE_URL ?? `${req.protocol}://${req.get('host')}`}/api/v1/auth/sso/callback`;
+  app.post('/api/v1/auth/sso/discover', async (req, res, next) => {
+    try { sso.limitarIp(req.ip ?? ''); res.json(await sso.descobrirPorEmail(sso.descobrirSchema.parse(req.body).email)); } catch (e) { next(e); }
+  });
+  app.get('/api/v1/auth/sso/start', async (req, res) => {
+    try { sso.limitarIp(req.ip ?? ''); res.redirect(302, await sso.iniciar(String(req.query.t ?? ''), redirectUri(req), req.query.login_hint ? String(req.query.login_hint) : undefined)); }
+    catch (e: any) { res.redirect(302, `/#sso_erro=${encodeURIComponent(e?.message ?? 'Falha no login')}`); }
+  });
+  app.get('/api/v1/auth/sso/callback', async (req, res) => {
+    try {
+      const r = await sso.concluir(req.query as any, req.ip ?? '', req.header('user-agent') ?? '');
+      // o token vai no fragmento: não aparece em logs de servidor nem no Referer
+      res.redirect(302, `/#sso=${r.token}`);
+    } catch (e: any) {
+      if (!(e instanceof AppError)) console.error('[sso]', e);
+      res.redirect(302, `/#sso_erro=${encodeURIComponent(e instanceof AppError ? e.message : 'Falha no login pelo provedor')}`);
+    }
   });
   app.use('/api/v1', api);
   app.use('/fhir/R4', fhir);

@@ -37,6 +37,8 @@ export async function login(b: z.infer<typeof loginSchema>, ip: string, userAgen
   const ok = await verifyPassword(b.senha, u?.password_hash ?? (await dummyHash()));
   // Sem bloqueio por usuário (decisão do hospital, dez/2026): a proteção contra tentativas é o limite por IP acima.
   if (!u || !u.active || !u.tenant_active || !ok) throw invalid();
+  if (!(await pool.query('SELECT auth_password_allowed($1) AS ok', [u.user_id])).rows[0].ok)
+    throw new AppError(403, 'SSO_OBRIGATORIO', 'Este hospital usa o login pelo provedor. Use "Entrar com o login do hospital".');
   const token = 'lss_' + crypto.randomBytes(32).toString('base64url').replace(/[-_]/g, 'A').slice(0, 43);
   const exp = (await pool.query('SELECT auth_login_ok($1,$2,$3,$4,$5) AS e',
     [u.user_id, sha256(token), ip, userAgent, SESSION_TTL_HOURS])).rows[0].e;
@@ -82,7 +84,7 @@ export const userUpdateSchema = z.object({
 });
 
 const USER_COLS = `id, name AS nome, email, role AS papel, active AS ativo, must_change_password AS troca_senha_pendente,
-  last_login_at AS ultimo_acesso, created_at AS criado_em`;
+  last_login_at AS ultimo_acesso, created_at AS criado_em, sso_subject IS NOT NULL AS sso_vinculado`;
 
 export async function listUsers(db: Db) {
   return (await db.query(`SELECT ${USER_COLS} FROM users ORDER BY active DESC, name`)).rows;
