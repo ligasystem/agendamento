@@ -94,7 +94,6 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 ## Próximos passos sugeridos para produção
 - **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
 - **FHIR de escrita** com o prontuário: prescrição oncológica eletrônica e resultados de exames. A leitura da agenda em FHIR R4 já existe.
-- **Login pelo provedor do hospital (SSO/OIDC).** Os usuários nominais com e-mail e senha já existem; falta delegar a autenticação ao Azure AD/Google do hospital.
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 
 ## Painel (Web UI)
@@ -318,6 +317,16 @@ npm run user:create -- rec@hospital.com.br "Recepção 1" hospital-exemplo recep
 - Rodar de novo com o mesmo e-mail **redefine** a senha (para o admin que esqueceu a dele).
 - Senha guardada só como hash scrypt; sessão expira após 2 h sem uso ou 12 h no total; tentativas de login são limitadas por IP (20 a cada 15 min), sem bloqueio por usuário.
 - O admin cria, edita o papel, desativa (a pessoa perde o acesso na hora) e redefine senhas. O hospital nunca fica sem admin ativo.
+
+### Login pelo provedor do hospital (SSO)
+- **Provedores:** Google Workspace, Microsoft Entra ID ou Keycloak, por OpenID Connect com PKCE.
+- **Como a pessoa entra:** digita o e-mail e clica em **"Entrar com o login do hospital"**. O domínio do e-mail aponta o hospital.
+- **Quem pode entrar:**
+  - só quem já tem usuário ativo aqui com o mesmo e-mail. O SSO não cria contas nem muda papéis;
+  - o primeiro login vincula a identidade do provedor, e outra conta com o mesmo e-mail é recusada.
+- **Configuração:** pelo admin, em Usuários → "Login pelo provedor do hospital": emissor, client ID, segredo (guardado cifrado) e domínios. Opcionalmente, **bloquear a senha** de quem não é admin.
+- **Endereço de retorno** para cadastrar no provedor: `<url>/api/v1/auth/sso/callback`. Defina `PUBLIC_BASE_URL` se a API estiver atrás de outro domínio.
+- Passo a passo: `second-brain/Runbooks/Ligar o login pelo provedor.md`. Decisão: ADR-062.
 
 ## Integração com o LigaZap (WhatsApp)
 

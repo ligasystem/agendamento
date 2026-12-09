@@ -21,6 +21,7 @@
         <label>Chave de API <input id="apiKey" type="password" autocomplete="off" placeholder="ls_xxxxxx_..."></label>
       </div>
       <button class="primary" type="submit" id="loginBtn">Entrar</button>
+      <button type="button" id="loginSso">Entrar com o login do hospital</button>
       <button type="button" class="link small" id="loginMode">Entrar com chave de API</button>
       <p id="loginWake" class="muted small" hidden>Acordando o servidor… no plano gratuito a primeira entrada pode levar até 1 minuto.</p>
       <p id="loginError" class="error"></p>
@@ -1107,6 +1108,8 @@
           <span class="muted small">Cada pessoa com o seu login: a auditoria registra quem fez cada ação.</span>
         </div>
         <div id="userList"></div>
+        <h3>Login pelo provedor do hospital (SSO)</h3>
+        <div id="ssoCard"></div>
         <h3>Chaves de API</h3>
         <div class="toolbar">
           <button id="keyNew">Nova chave</button>

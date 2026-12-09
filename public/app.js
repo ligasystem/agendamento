@@ -89,6 +89,26 @@ $('#loginForm').onsubmit = async (ev) => {
   } finally { clearTimeout(wake); $('#loginWake').hidden = true; $('#loginBtn').disabled = false; }
 };
 
+// Login pelo provedor do hospital (Google, Microsoft, Keycloak…): o e-mail diz qual hospital, o provedor confere a pessoa.
+$('#loginSso').onclick = async () => {
+  $('#loginError').textContent = '';
+  const email = $('#loginEmail').value.trim();
+  if (!email) { $('#loginError').textContent = 'Digite o seu e-mail do hospital e clique de novo.'; $('#loginEmail').focus(); return; }
+  const r = await fetch('/api/v1/auth/sso/discover', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $('#loginError').textContent = j?.erro?.mensagem ?? 'E-mail inválido'; return; }
+  if (!j.sso) { $('#loginError').textContent = 'O domínio deste e-mail não usa login pelo provedor. Entre com e-mail e senha.'; return; }
+  location.assign(j.url);
+};
+{
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has('sso') || h.has('sso_erro')) {
+    history.replaceState(null, '', location.pathname);      // o token não fica no histórico nem na barra de endereço
+    if (h.get('sso')) { state.key = h.get('sso'); sessionStorage.setItem('ligasystemKey', state.key); }
+    else $('#loginError').textContent = h.get('sso_erro');
+  }
+}
+
 function endSession(msg) {
   sessionStorage.removeItem('ligasystemKey');
   state.key = null; state.me = null;
@@ -1830,20 +1850,26 @@ function showTempPassword(u, senha, title) {
 }
 
 const loadUsers = run(async () => {
-  loadKeys();
+  loadKeys(); loadSso();
   const { usuarios } = await api('GET', '/users');
   state.users = usuarios;
   $('#userList').innerHTML = table([
     ['Nome', (u) => `<b>${esc(u.nome)}</b><div class="sub">${esc(u.email)}</div>`],
     ['Papel', (u) => esc(papelNome(u.papel))],
     ['Situação', (u) => `${badge(u.ativo ? 'ativo' : 'inativo')}${
-      u.troca_senha_pendente ? '<div class="sub">aguardando primeiro acesso</div>' : ''}`],
+      u.troca_senha_pendente ? '<div class="sub">aguardando primeiro acesso</div>' : ''}${u.sso_vinculado ? '<div class="sub">vinculado ao provedor (SSO)</div>' : ''}`],
     ['Último acesso', (u) => (u.ultimo_acesso ? new Date(u.ultimo_acesso).toLocaleString('pt-BR', { timeZone: state.tz }) : '<span class="muted">nunca</span>')],
     ['', (u) => u.email === state.me.email ? '<span class="muted small">você</span>' : `<div class="actions">
       <button class="sm" data-u-edit="${u.id}">Editar</button>
       <button class="sm" data-u-toggle="${u.id}">${u.ativo ? 'Desativar' : 'Reativar'}</button>
-      <button class="sm" data-u-reset="${u.id}">Redefinir senha</button></div>`],
+      <button class="sm" data-u-reset="${u.id}">Redefinir senha</button>${
+      u.sso_vinculado ? `<button class="sm" data-u-sso="${u.id}">Desvincular SSO</button>` : ''}</div>`],
   ], usuarios);
+  document.querySelectorAll('[data-u-sso]').forEach((b) => b.onclick = run(async () => {
+    const u = find(b.dataset.uSso);
+    if (!confirm(`Desvincular ${u.nome} da identidade do provedor? Use quando a conta dele foi recriada no Google/Microsoft. O próximo login pelo provedor faz o vínculo de novo.`)) return;
+    await api('DELETE', `/users/${u.id}/sso`); toast('Vínculo desfeito'); loadUsers();
+  }));
   const find = (id) => state.users.find((u) => u.id === id);
   document.querySelectorAll('[data-u-edit]').forEach((b) => b.onclick = run(async () => {
     const u = find(b.dataset.uEdit);
@@ -1866,6 +1892,31 @@ const loadUsers = run(async () => {
     const out = await api('POST', `/users/${u.id}/reset-password`);
     showTempPassword(out.usuario, out.senha_provisoria, 'Senha redefinida'); loadUsers();
   }));
+});
+
+const loadSso = run(async () => {
+  const s = await api('GET', '/sso');
+  $('#ssoCard').innerHTML = `<div class="card">
+    <p>${s.configurado ? `${badge(s.ativo ? 'ativo' : 'inativo')} <b>${esc(s.emissor)}</b> · domínios: ${esc(s.dominios.join(', '))}${
+      s.exigir_sso ? ' · <b>senha bloqueada</b> para quem não é admin' : ' · a senha continua valendo'}`
+      : '<span class="muted">Não configurado. A equipe entra com e-mail e senha.</span>'}</p>
+    <p class="small muted">Cadastre o LigaSystem no Google Workspace, Microsoft Entra ID ou Keycloak do hospital como aplicativo web (OpenID Connect)
+      com este endereço de retorno: <code>${esc(s.redirect_uri)}</code>. Quem entra precisa já ter usuário aqui com o mesmo e-mail:
+      o SSO não cria contas nem muda papéis.</p>
+    <div class="actions"><button class="sm" id="ssoEdit">${s.configurado ? 'Alterar' : 'Configurar'}</button></div></div>`;
+  $('#ssoEdit').onclick = run(async () => {
+    const r = await ask('Login pelo provedor do hospital', '<p class="small muted">Ex. de emissor: https://accounts.google.com · https://login.microsoftonline.com/&lt;tenant-id&gt;/v2.0</p>', [
+      { name: 'emissor', label: 'Emissor (issuer)', value: s.emissor ?? '', required: true },
+      { name: 'client_id', label: 'Client ID', value: s.client_id ?? '', required: true },
+      { name: 'client_secret', label: s.segredo_definido ? 'Client secret (deixe em branco para manter)' : 'Client secret', type: 'password' },
+      { name: 'dominios', label: 'Domínios de e-mail (separados por vírgula)', value: s.dominios.join(', '), required: true },
+      { name: 'ativo', label: 'Situação', value: String(s.ativo), options: [['true', 'Ativo'], ['false', 'Desligado']] },
+      { name: 'exigir_sso', label: 'Senha', value: String(s.exigir_sso), options: [['false', 'Senha continua valendo'], ['true', 'Bloquear senha (admins mantêm, para emergência)']] }]);
+    if (!r) return;
+    await api('PUT', '/sso', { emissor: r.emissor, client_id: r.client_id, ...(r.client_secret ? { client_secret: r.client_secret } : {}),
+      dominios: r.dominios.split(/[,\s]+/).filter(Boolean), ativo: r.ativo === 'true', exigir_sso: r.exigir_sso === 'true' });
+    toast('Login pelo provedor salvo'); loadSso();
+  });
 });
 
 const CHAVE_PAPEIS = [['api_bot_whatsapp', 'Agente IA WhatsApp / LigaZap'], ['recepcao', 'Recepção (estação)'], ['farmacia', 'Farmácia (estação)'],
