@@ -160,7 +160,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 052 aplicada no Supabase (09/12/2026), antes do merge do PR de Transplantes
 - [ ] Em produção, inscrever os pacientes já listados na central com o RGCT (recepção, aba Transplantes)
 - [x] Conforto e Dietas: cardápio, mapa de dietas pela prescrição e alergias, jejum, refeição de acompanhante, aceitação e pedidos de conforto (migration 053) → [[ADR-053 Conforto e Dietas]]
-- [ ] Aplicar a migration 053 no Supabase antes do merge do PR de Conforto e Dietas
+- [x] Migration 053 aplicada no Supabase (09/12/2026), antes do merge do PR de Conforto e Dietas
 - [ ] Em produção, publicar o cardápio e gerar o mapa de cada refeição (copa, aba Conforto e Dietas)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
