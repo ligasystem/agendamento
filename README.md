@@ -237,6 +237,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   com itens e preço estimado; propostas até o prazo; homologação pelo menor preço por item (3 propostas na cotação ou
   justificativa); contrato do vencedor com gestor e fiscal; aditivos de prazo, acréscimo e supressão até 25%; execução com
   nota fiscal que lança o título em contas a pagar; alertas de vencimento e saldo. Ver ADR-047.
+- **Projetos de investimento:** fluxo de caixa por ano com VPL à TMA, TIR, payback simples e descontado e índice de
+  lucratividade; aprovação pelo admin (VPL negativo exige justificativa), desembolsos até o valor aprovado (opcionalmente
+  ligados a um contrato), revisão do valor com motivo e conclusão com pós-avaliação contra o aprovado original. Ver ADR-048.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

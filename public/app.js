@@ -2,7 +2,7 @@
 import { initHub } from './hub.js';
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const BADGE_TXT = { lancada: 'lançada', em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
+const BADGE_TXT = { lancada: 'lançada', lancado: 'lançado', em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
   iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido', disponivel: 'disponível',
   concluida: 'concluída', emergencia: 'emergência', aguardando_triagem: 'aguardando triagem',
   aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu', em_analise: 'em análise', investigacao: 'em investigação' };
@@ -169,7 +169,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2200,6 +2200,108 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Projetos de investimento
+const IV_CAT = { equipamento: 'Equipamento', obra_reforma: 'Obra / reforma', tecnologia: 'Tecnologia', expansao: 'Expansão', outros: 'Outros' };
+const ivAdm = () => state.me.papel === 'admin';
+const ivProp = () => ['admin', 'faturamento'].includes(state.me.papel);
+const ivNum = (v) => Number(String(v).trim().replace(/\./g, '').replace(',', '.'));
+const ivN2 = (v) => Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const ivPb = (v) => (v == null ? 'não se paga' : `${ivN2(v)} ano(s)`);
+let ivAberto = null;
+const ivFluxoTexto = (fs) => fs.map((f) => `${f.ano}; ${f.investimento}; ${f.entradas}; ${f.saidas}`).join('\n');
+const ivFluxoLer = (txt) => txt.split('\n').map((l) => l.trim()).filter(Boolean).map((l, n) => {
+  const [ano, investimento, entradas, saidas] = l.split(';').map((x) => (x ?? '').trim());
+  if ([ano, investimento, entradas, saidas].some((x) => x === undefined || x === '')) throw new Error(`Linha ${n + 1}: use ano; investimento; entradas; saídas`);
+  return { ano: Number(ano), investimento: ivNum(investimento), entradas: ivNum(entradas), saidas: ivNum(saidas) };
+});
+const IV_FLUXO_AJUDA = '<p class="muted small">Fluxo de caixa: uma linha por ano, a partir do ano 0, no formato <b>ano; investimento; entradas; saídas</b>. Entradas são receitas novas ou economias; saídas são os custos operacionais do projeto.</p>';
+const loadInvestments = run(async () => {
+  $('#ivNovo').hidden = !ivProp();
+  const [p, l] = await Promise.all([api('GET', '/investments/dashboard'), api('GET', `/investments?situacao=${$('#ivSituacao').value}`)]);
+  $('#ivResumo').innerHTML = `<div><b>${p.carteira.propostos}</b>propostos (${brl(p.propostos.investimento)})</div><div class="${p.propostos.vpl_negativo ? 'warn' : ''}"><b>${p.propostos.vpl_negativo}</b>com VPL negativo</div>
+    <div><b>${p.carteira.aprovados}</b>em execução</div><div><b>${brl(p.em_execucao.realizado)}</b>realizado de ${brl(p.em_execucao.aprovado)}${p.em_execucao.executado_pct != null ? ` (${num(p.em_execucao.executado_pct)}%)` : ''}</div>
+    <div class="${p.acima_de_90_pct.length ? 'err' : ''}"><b>${p.acima_de_90_pct.length}</b>acima de 90% do aprovado</div><div><b>${p.carteira.concluidos}</b>concluídos</div>`;
+  $('#ivProjetos').innerHTML = table([
+    ['Projeto', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.titulo)}<div class="sub">${esc(IV_CAT[x.categoria])} · ${esc(x.responsavel)}</div>`],
+    ['Investimento', (x) => brl(x.investimento)], ['VPL', (x) => `<span class="${x.vpl < 0 ? 'ps-alerta' : ''}">${brl(x.vpl)}</span><div class="sub">TMA ${num(x.tma_pct)}%</div>`],
+    ['TIR', (x) => (x.tir_pct == null ? '—' : `${ivN2(x.tir_pct)}%`)], ['Payback', (x) => ivPb(x.payback_anos)],
+    ['Execução', (x) => (x.aprovado == null ? '—' : `${brl(x.realizado)} de ${brl(x.aprovado)}<div class="sub ${x.executado_pct >= 90 ? 'ps-alerta' : ''}">${num(x.executado_pct)}%</div>`)],
+    ['Situação', (x) => badge(x.situacao)], ['', (x) => `<button class="sm" data-iv-abrir="${x.id}">Abrir</button>`],
+  ], l.projetos);
+  document.querySelectorAll('#ivProjetos [data-iv-abrir]').forEach((b) => b.onclick = () => ivDetalhe(b.dataset.ivAbrir));
+});
+const ivDetalhe = run(async (id) => {
+  const p = await api('GET', `/investments/${id}`);
+  ivAberto = id;
+  const a = p.analise, e = p.execucao, prop = p.situacao === 'proposto', aprov = p.situacao === 'aprovado';
+  $('#ivDet').hidden = false;
+  $('#ivDet').innerHTML = `<h3>${esc(p.codigo)} · ${esc(p.titulo)} ${badge(p.situacao)}</h3>
+    <p class="small">${esc(IV_CAT[p.categoria])} · patrocinador ${esc(p.patrocinador)} · responsável ${esc(p.responsavel)}</p>
+    <p class="small"><b>Justificativa:</b> ${esc(p.justificativa)}</p>
+    <div class="ld-resumo"><div><b>${brl(a.investimento_total)}</b>investimento</div><div class="${a.viavel ? '' : 'err'}"><b>${brl(a.vpl)}</b>VPL à TMA de ${num(a.tma_pct)}%</div>
+      <div><b>${a.tir_pct == null ? '—' : `${ivN2(a.tir_pct)}%`}</b>TIR</div><div><b>${ivPb(a.payback_anos)}</b>payback</div><div><b>${ivPb(a.payback_descontado_anos)}</b>payback descontado</div>
+      <div><b>${a.indice_lucratividade == null ? '—' : ivN2(a.indice_lucratividade)}</b>índice de lucratividade</div></div>
+    ${p.decisao ? `<p class="small"><b>Decisão:</b> ${esc(p.decisao.nota)} — ${esc(p.decisao.por)}</p>` : ''}
+    ${e ? `<div class="ld-resumo"><div><b>${brl(e.aprovado)}</b>aprovado${e.aprovado_original !== e.aprovado ? ` (original ${brl(e.aprovado_original)})` : ''}</div><div><b>${brl(e.realizado)}</b>realizado (${num(e.executado_pct)}%)</div>
+      <div><b>${brl(e.saldo)}</b>saldo</div>${p.situacao === 'concluido' ? `<div class="${e.variacao_sobre_original_pct > 0 ? 'err' : ''}"><b>${e.variacao_sobre_original_pct > 0 ? '+' : ''}${num(e.variacao_sobre_original_pct)}%</b>sobre o aprovado original</div>` : ''}</div>` : ''}
+    ${p.encerramento ? `<p class="small"><b>${p.situacao === 'concluido' ? 'Pós-avaliação' : 'Cancelamento'}:</b> ${esc(p.encerramento.nota)} — ${esc(p.encerramento.por)}</p>` : ''}
+    <div class="toolbar">${prop && ivProp() ? '<button class="sm" id="ivFluxo">Editar fluxo</button>' : ''}${prop && ivAdm() ? '<button class="sm primary" id="ivAprovar">Aprovar</button><button class="sm" id="ivRejeitar">Rejeitar</button>' : ''}
+      ${aprov && ivProp() ? '<button class="sm primary" id="ivDesembolso">Desembolso</button>' : ''}${aprov && ivAdm() ? '<button class="sm" id="ivRevisar">Revisar valor aprovado</button><button class="sm" id="ivConcluir">Concluir</button>' : ''}
+      ${(prop || aprov) && ivAdm() ? '<button class="sm" id="ivCancelar">Cancelar</button>' : ''}<button class="sm" id="ivFechar">Fechar</button></div>
+    <h4>Fluxo de caixa</h4>${table([['Ano', (f) => f.ano], ['Investimento', (f) => brl(f.investimento)], ['Entradas', (f) => brl(f.entradas)], ['Saídas', (f) => brl(f.saidas)],
+      ['Líquido', (f) => brl(f.liquido)], ['Acumulado', (f) => `<span class="${f.acumulado < 0 ? 'ps-alerta' : ''}">${brl(f.acumulado)}</span>`], ['Acumulado descontado', (f) => brl(f.acumulado_descontado)]], a.fluxo)}
+    ${e ? `<h4>Desembolsos</h4>${table([['Data', (d) => d.data.split('-').reverse().join('/')], ['Descrição', (d) => `${esc(d.descricao)}${d.documento ? `<div class="sub">${esc(d.documento)}</div>` : ''}`],
+      ['Contrato', (d) => (d.contrato ? esc(d.contrato.codigo) : '—')], ['Valor', (d) => brl(d.valor)], ['Situação', (d) => `${badge(d.situacao)}${d.estorno ? `<div class="sub">${esc(d.estorno.motivo)}</div>` : ''}`],
+      ['', (d) => (aprov && ivAdm() && d.situacao === 'lancado' ? `<button class="sm" data-iv-es="${d.id}">Estornar</button>` : '')]], p.desembolsos)}` : ''}
+    ${p.revisoes.length ? `<h4>Revisões do valor aprovado</h4>${table([['Quando', (r) => dataHora(r.em)], ['De', (r) => brl(r.de)], ['Para', (r) => brl(r.para)], ['Motivo', (r) => esc(r.motivo)], ['Por', (r) => esc(r.por)]], p.revisoes)}` : ''}`;
+  const acao = (sel, fn) => { if ($(sel)) $(sel).onclick = run(fn); };
+  $('#ivFechar').onclick = () => { $('#ivDet').hidden = true; ivAberto = null; };
+  acao('#ivFluxo', async () => {
+    const f = await ask('Editar fluxo de caixa', IV_FLUXO_AJUDA, [{ name: 'tma_pct', label: 'TMA (% ao ano)', type: 'number', step: 'any', value: a.tma_pct },
+      { name: 'fluxos', label: 'Fluxo', type: 'textarea', rows: 8, required: true, value: ivFluxoTexto(a.fluxo) }]);
+    if (!f) return; await api('POST', `/investments/${p.id}/cashflows`, { tma_pct: Number(f.tma_pct), fluxos: ivFluxoLer(f.fluxos) }); toast('Fluxo atualizado'); ivAtualizar();
+  });
+  acao('#ivAprovar', async () => {
+    const f = await ask('Aprovar projeto', `<p class="muted small">${a.viavel ? '' : '<b>VPL negativo:</b> justifique (projeto regulatório ou estratégico). '}O valor aprovado padrão é o investimento (${brl(a.investimento_total)}).</p>`, [
+      { name: 'nota', label: 'Decisão (ata, reunião)', required: true }, { name: 'valor_aprovado', label: 'Valor aprovado (R$)', type: 'number', step: '0.01', value: a.investimento_total },
+      ...(a.viavel ? [] : [{ name: 'justificativa_vpl', label: 'Justificativa do VPL negativo', required: true }])]);
+    if (!f) return;
+    await api('POST', `/investments/${p.id}/approve`, { nota: f.nota, ...(f.valor_aprovado ? { valor_aprovado: reaisCampo(f.valor_aprovado) } : {}), ...(f.justificativa_vpl ? { justificativa_vpl: f.justificativa_vpl } : {}) });
+    toast('Projeto aprovado'); ivAtualizar();
+  });
+  acao('#ivRejeitar', async () => { const f = await ask('Rejeitar projeto', '', [{ name: 'nota', label: 'Motivo da decisão', required: true }]); if (!f) return; await api('POST', `/investments/${p.id}/reject`, f); toast('Projeto rejeitado'); ivAtualizar(); });
+  acao('#ivCancelar', async () => { const f = await ask('Cancelar projeto', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return; await api('POST', `/investments/${p.id}/cancel`, f); toast('Projeto cancelado'); ivAtualizar(); });
+  acao('#ivConcluir', async () => { const f = await ask('Concluir projeto', '<p class="muted small">Pós-avaliação: o realizado é comparado com o aprovado original.</p>', [{ name: 'nota', label: 'Pós-avaliação (resultado, lições)', required: true }]); if (!f) return; await api('POST', `/investments/${p.id}/complete`, f); toast('Projeto concluído'); ivAtualizar(); });
+  acao('#ivRevisar', async () => {
+    const f = await ask('Revisar valor aprovado', `<p class="muted small">Realizado até agora: ${brl(e.realizado)}.</p>`, [{ name: 'novo_valor', label: 'Novo valor aprovado (R$)', type: 'number', step: '0.01', required: true, value: e.aprovado }, { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return; await api('POST', `/investments/${p.id}/revise`, { novo_valor: reaisCampo(f.novo_valor), motivo: f.motivo }); toast('Valor aprovado revisado'); ivAtualizar();
+  });
+  acao('#ivDesembolso', async () => {
+    const { contratos } = await api('GET', '/contracts?situacao=todos');
+    const f = await ask('Desembolso', `<p class="muted small">Saldo aprovado: ${brl(e.saldo)}.</p>`, [{ name: 'data', label: 'Data', type: 'date', required: true, value: today() },
+      { name: 'descricao', label: 'Descrição', required: true }, { name: 'valor', label: 'Valor (R$)', type: 'number', step: '0.01', required: true }, { name: 'documento', label: 'Documento (NF, recibo)' },
+      { name: 'contrato_id', label: 'Contrato (opcional)', options: [['', '—'], ...contratos.map((c) => [c.id, `${c.codigo} · ${c.fornecedor}`])] }]);
+    if (!f) return;
+    await api('POST', `/investments/${p.id}/disbursements`, { data: f.data, descricao: f.descricao, valor: reaisCampo(f.valor), ...(f.documento ? { documento: f.documento } : {}), ...(f.contrato_id ? { contrato_id: f.contrato_id } : {}) });
+    toast('Desembolso lançado'); ivAtualizar();
+  });
+  $('#ivDet').querySelectorAll('[data-iv-es]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Estornar desembolso', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return;
+    await api('POST', `/investments/disbursements/${b.dataset.ivEs}/reverse`, f); toast('Desembolso estornado'); ivAtualizar();
+  }));
+});
+const ivAtualizar = () => { loadInvestments(); if (ivAberto) ivDetalhe(ivAberto); };
+$('#ivNovo').onclick = run(async () => {
+  const f = await ask('Novo projeto de investimento', IV_FLUXO_AJUDA, [{ name: 'titulo', label: 'Título', required: true }, { name: 'justificativa', label: 'Justificativa', required: true },
+    { name: 'categoria', label: 'Categoria', options: Object.entries(IV_CAT) }, { name: 'patrocinador', label: 'Patrocinador', required: true }, { name: 'responsavel', label: 'Responsável', required: true },
+    { name: 'tma_pct', label: 'TMA (% ao ano)', type: 'number', step: 'any', value: 12 },
+    { name: 'fluxos', label: 'Fluxo', type: 'textarea', rows: 8, required: true, value: '0; 100000; 0; 0\n1; 0; 50000; 20000\n2; 0; 50000; 20000\n3; 0; 50000; 20000' }]);
+  if (!f) return;
+  const p = await api('POST', '/investments', { ...f, tma_pct: Number(f.tma_pct || 0), fluxos: ivFluxoLer(f.fluxos) }); toast(`Projeto ${p.codigo} proposto`); loadInvestments(); ivDetalhe(p.id);
+});
+$('#ivRefresh').onclick = () => loadInvestments();
+$('#ivSituacao').onchange = () => loadInvestments();
 
 // ------------------------------------------------------------------ Licitações e contratos
 const LC_MOD = { cotacao_previa: 'Cotação prévia', pregao_eletronico: 'Pregão eletrônico', concorrencia: 'Concorrência', dispensa: 'Dispensa', inexigibilidade: 'Inexigibilidade' };
