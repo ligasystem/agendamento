@@ -142,7 +142,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Cadastrar os objetivos e indicadores do planejamento estratégico em produção (admin, aba BSC)
 - [x] Licitações e contratos: propostas, homologação por menor preço, contrato com aditivos até 25% e execução que lança o título a pagar (migration 047) → [[ADR-047 Licitações e contratos]]
 - [x] Tela: "hoje" no fuso do hospital (antes, em navegador fora do fuso, a data do dia podia sair errada à noite)
-- [ ] Aplicar a migration 047 no Supabase antes do merge do PR de Licitações
+- [x] Migration 047 aplicada no Supabase (09/12/2026), antes do merge do PR de Licitações
 - [ ] Cadastrar os contratos vigentes em produção (abrir o processo de origem na aba Licitações e contratos)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
