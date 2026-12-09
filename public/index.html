@@ -58,6 +58,7 @@
         <button data-tab="apac">SUS APAC</button>
         <button data-tab="aih">SUS AIH</button>
         <button data-tab="bpa" data-apac-fat>SUS BPA</button>
+        <button data-tab="fatpainel" data-apac-fat>Painel do faturamento</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
         <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
         <button data-tab="convenios" data-apac-fat>Convênios</button>
@@ -535,6 +536,22 @@
       </section>
 
       <!-- GLOSAS E RECURSOS -->
+      <!-- PAINEL DO FATURAMENTO (ADR-067) -->
+      <section id="tab-fatpainel" class="tab" hidden>
+        <div class="toolbar">
+          <select id="fpConvenio" aria-label="Convênio"><option value="">Todos os convênios</option></select>
+          <label class="inline">Faturado de <input type="date" id="fpDe"></label>
+          <label class="inline">até <input type="date" id="fpAte"></label>
+          <button id="fpRefresh">Atualizar</button>
+        </div>
+        <div id="fpResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Contas faturadas por etapa do ciclo</h3>
+        <div id="fpFunil" class="fp-funil"></div>
+        <h3 class="mn-h">O que está parado</h3>
+        <div id="fpAlertas"></div>
+        <h3 class="mn-h">Por convênio</h3>
+        <div id="fpConv"></div>
+      </section>
       <section id="tab-glosas" class="tab" hidden>
         <div class="toolbar">
           <select id="glSituacao">
