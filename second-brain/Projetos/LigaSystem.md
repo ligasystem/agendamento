@@ -138,7 +138,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Planejamento estratégico: planos de ação 5W2H com andamento, reprogramação, evidência e painel (migration 045) → [[ADR-045 Planejamento estratégico, planos de ação 5W2H]]
 - [x] Migration 045 aplicada no Supabase (09/12/2026), antes do merge do PR do Planejamento
 - [x] BSC: objetivos por perspectiva, indicadores com meta e tolerância, farol, análise crítica e vínculo com plano de ação (migration 046) → [[ADR-046 BSC, objetivos, indicadores e farol]]
-- [ ] Aplicar a migration 046 no Supabase antes do merge do PR do BSC
+- [x] Migration 046 aplicada no Supabase (09/12/2026), antes do merge do PR do BSC
 - [ ] Cadastrar os objetivos e indicadores do planejamento estratégico em produção (admin, aba BSC)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
