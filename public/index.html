@@ -82,6 +82,7 @@
         <button data-tab="homecare">Home Care</button>
         <button data-tab="hemodialise">Hemodiálise</button>
         <button data-tab="transplantes">Transplantes</button>
+        <button data-tab="conforto">Conforto e Dietas</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -764,6 +765,30 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-conforto" class="tab" hidden>
+        <div class="toolbar">
+          <select id="cfData"></select>
+          <select id="cfRefeicao"><option value="desjejum">Desjejum (07:00)</option><option value="colacao">Colação (09:30)</option><option value="almoco">Almoço (12:00)</option><option value="lanche">Lanche (15:00)</option><option value="jantar">Jantar (18:00)</option><option value="ceia">Ceia (21:00)</option></select>
+          <button id="cfGerar" class="primary">Gerar mapa</button>
+          <button id="cfMenu">Publicar cardápio</button>
+          <button id="cfRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">O mapa de dietas sai dos leitos ocupados e da prescrição ativa da Nutrição: consistência, restrições, suplemento e alergias alimentares do prontuário. Jejum suspende as refeições do período. O acompanhante recebe desjejum, almoço e jantar quando o paciente tem direito legal (60 anos ou mais, ou menor de 18) ou autorização do admin. Pedidos de conforto têm prazo de 30 minutos.</p>
+        <div id="cfResumo" class="ld-resumo"></div>
+        <p id="cfRefeicoes" class="small"></p>
+        <div id="cfDet" class="sp-det" hidden></div>
+        <h3 class="mn-h" id="cfMapaTit">Mapa de dietas</h3>
+        <div id="cfMapa"></div>
+        <h3 class="mn-h">Internados</h3>
+        <div id="cfInternados"></div>
+        <h3 class="mn-h">Jejum</h3>
+        <div id="cfJejuns"></div>
+        <h3 class="mn-h">Pedidos de conforto</h3>
+        <div id="cfPedidos"></div>
+        <h3 class="mn-h">Cardápio (7 dias)</h3>
+        <div id="cfCardapio"></div>
       </section>
 
       <section id="tab-transplantes" class="tab" hidden>

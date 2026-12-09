@@ -171,7 +171,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2202,6 +2202,163 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Conforto e Dietas
+const CF_REF = { desjejum: 'Desjejum', colacao: 'Colação', almoco: 'Almoço', lanche: 'Lanche', jantar: 'Jantar', ceia: 'Ceia' };
+const CF_CONS = { geral: 'Geral', branda: 'Branda', pastosa: 'Pastosa', liquida_pastosa: 'Líquida-pastosa', liquida: 'Líquida' };
+const CF_REST = { sem_lactose: 'sem lactose', hipossodica: 'hipossódica', para_diabetico: 'para diabético', sem_gluten: 'sem glúten', hiperproteica: 'hiperproteica',
+  laxativa: 'laxativa', obstipante: 'obstipante', baixa_carga_microbiana: 'baixa carga microbiana' };
+const CF_ITEM = { cobertor: 'Cobertor', travesseiro: 'Travesseiro', kit_higiene: 'Kit de higiene', toalha: 'Toalha', roupa_de_cama: 'Roupa de cama', climatizacao: 'Climatização',
+  controle_tv: 'Controle da TV', poltrona_acompanhante: 'Poltrona do acompanhante', outro: 'Outro' };
+const CF_JEJUM = { exame: 'Exame', cirurgia: 'Cirurgia', procedimento: 'Procedimento', clinico: 'Clínico' };
+const CF_MOT = { jejum: 'jejum', alta: 'alta', prescricao_alterada: 'prescrição alterada', sem_acompanhante: 'sem acompanhante' };
+const CF_ACE = { total: 'aceitou tudo', parcial: 'aceitou parte', recusou: 'recusou' };
+const CF_DIR = { idoso: '60 anos ou mais (Estatuto da Pessoa Idosa)', menor: 'menor de 18 (ECA)', autorizado: 'autorizado pelo admin' };
+let cfMapa = null, cfAberto = null;
+const cfData = (d) => d.split('-').reverse().join('/');
+const cfRest = (r) => (r?.length ? r.map((x) => CF_REST[x] ?? x).join(', ') : '');
+const cfAler = (a) => (a?.length ? `<span class="ps-alerta">alergia: ${esc(a.join(', '))}</span>` : '');
+const cfDieta = (d) => (d == null ? '<span class="ps-alerta">sem prescrição</span>' : d === 'enteral' ? 'Enteral' : esc(CF_CONS[d] ?? d));
+const loadComfort = run(async () => {
+  const sel = $('#cfData');
+  if (!sel.options.length) {
+    sel.innerHTML = `<option value="${today()}">Hoje</option><option value="${addDays(today(), 1)}">Amanhã</option>`;
+    const h = new Date().toLocaleTimeString('sv-SE', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' });
+    $('#cfRefeicao').value = h < '08:30' ? 'desjejum' : h < '10:30' ? 'colacao' : h < '13:30' ? 'almoco' : h < '16:30' ? 'lanche' : h < '19:30' ? 'jantar' : 'ceia';
+  }
+  const data = sel.value, ref = $('#cfRefeicao').value;
+  const [p, m, c, ped] = await Promise.all([api('GET', '/comfort/dashboard'), api('GET', `/comfort/map?data=${data}&refeicao=${ref}`), api('GET', `/comfort/menus?de=${today()}`),
+    api('GET', '/comfort/requests')]);
+  const ac = p.aceitacao_7d;
+  $('#cfResumo').innerHTML = `<div><b>${p.internados.total}</b>internados · ${p.internados.oral} oral · ${p.internados.enteral} enteral</div>
+    <div class="${p.internados.sem_prescricao.length ? 'err' : ''}"><b>${p.internados.sem_prescricao.length}</b>sem prescrição dietética</div>
+    <div class="${p.jejuns.some((j) => j.prolongado) ? 'err' : p.jejuns.length ? 'warn' : ''}"><b>${p.jejuns.length}</b>em jejum${p.jejuns.some((j) => j.prolongado) ? ` (${p.jejuns.filter((j) => j.prolongado).length} acima de 12 h)` : ''}</div>
+    <div><b>${ac.total_pct == null ? '—' : num(ac.total_pct) + '%'}</b>aceitação total em 7 dias${ac.recusa_pct ? ` · ${num(ac.recusa_pct)}% de recusa` : ''}</div>
+    <div class="${p.baixa_aceitacao.length ? 'warn' : ''}"><b>${p.baixa_aceitacao.length}</b>com baixa aceitação</div>
+    <div class="${p.cardapio_faltando.length ? 'warn' : ''}"><b>${p.cardapio_faltando.length}</b>refeições sem cardápio (hoje e amanhã)</div>
+    <div class="${p.conforto.atrasados ? 'err' : ''}"><b>${p.conforto.abertos.length}</b>pedidos de conforto${p.conforto.atrasados ? ` · ${p.conforto.atrasados} atrasados` : ''}${p.conforto.tempo_medio_min_7d != null ? ` · média ${p.conforto.tempo_medio_min_7d} min` : ''}</div>`;
+  $('#cfRefeicoes').innerHTML = p.refeicoes.map((r) => `<span class="chip">${CF_REF[r.refeicao]} ${r.horario} · ${r.gerado ? `${r.entregues}/${r.previstas + r.entregues} entregues${r.suspensas ? ` · ${r.suspensas} suspensas` : ''}${r.acompanhantes ? ` · ${r.acompanhantes} acomp.` : ''}` : 'mapa não gerado'}</span>`).join(' ');
+  const extra = cfMapa && cfMapa.data === data && cfMapa.refeicao === ref ? cfMapa : null;
+  $('#cfMapaTit').textContent = `Mapa de dietas · ${CF_REF[ref]} (${m.horario}) · ${cfData(data)}`;
+  $('#cfMapa').innerHTML = (m.bandejas.length ? `<p class="small">${Object.entries(m.por_consistencia).map(([k, v]) => `<b>${v}</b> ${esc(CF_CONS[k])}`).join(' · ')}
+      · ${m.resumo.entregues} entregue(s), ${m.resumo.previstas} a entregar${m.resumo.suspensas ? `, ${m.resumo.suspensas} suspensa(s)` : ''}</p>` : '<p class="muted small">Mapa ainda não gerado para esta refeição.</p>')
+    + (m.avisos.length ? `<p class="small ps-alerta">${m.avisos.map(esc).join('<br>')}</p>` : '')
+    + (Object.keys(m.cardapio).length ? `<p class="small">${Object.entries(m.cardapio).map(([k, v]) => `<b>${esc(CF_CONS[k])}:</b> ${esc(v)}`).join(' · ')}</p>` : '')
+    + (m.bandejas.length ? table([
+      ['Leito', (t) => `<b>${esc(t.leito)}</b>`],
+      ['Para', (t) => `${esc(t.paciente.nome)}${t.tipo === 'acompanhante' ? ' <span class="badge">acompanhante</span>' : ''}`],
+      ['Dieta', (t) => (t.tipo === 'acompanhante' ? 'Geral' : `${esc(CF_CONS[t.consistencia])}${t.restricoes.length ? `<div class="sub">${esc(cfRest(t.restricoes))}</div>` : ''}${t.suplemento ? `<div class="sub">${esc(t.suplemento)}</div>` : ''}${t.alergias.length ? `<div class="sub">${cfAler(t.alergias)}</div>` : ''}`)],
+      ['Situação', (t) => `${badge(t.situacao)}${t.motivo ? `<div class="sub">${esc(CF_MOT[t.motivo])}</div>` : ''}${t.entregue_em ? `<div class="sub">${hhmm(t.entregue_em)}</div>` : ''}`],
+      ['Aceitação', (t) => (t.aceitacao ? `${esc(CF_ACE[t.aceitacao])}${t.aceitacao_obs ? `<div class="sub">${esc(t.aceitacao_obs)}</div>` : ''}` : '—')],
+      ['', (t) => (t.situacao === 'prevista' && data === today() ? `<button class="sm primary" data-cf-ent="${t.id}">Entregar</button>` : '')
+        + (t.situacao === 'entregue' && t.tipo === 'paciente' && !t.aceitacao ? `<button class="sm" data-cf-ace="${t.id}">Aceitação</button>` : '')],
+    ], m.bandejas) : '')
+    + (extra?.enterais?.length ? `<p class="small"><b>Enteral (sem bandeja):</b> ${extra.enterais.map((e) => `${esc(e.leito)} ${esc(e.nome)} · ${esc(e.formula)} ${e.volume_ml_dia} mL/dia`).join(' · ')}</p>` : '')
+    + (extra?.acompanhante_sem_direito?.length ? `<p class="small muted">Acompanhante presente sem direito a refeição: ${extra.acompanhante_sem_direito.map((e) => `${esc(e.leito)} ${esc(e.nome)}`).join(', ')}</p>` : '');
+  $('#cfInternados').innerHTML = table([
+    ['Leito', (i) => `<b>${esc(i.leito)}</b>`], ['Paciente', (i) => `${esc(i.nome)}<div class="sub">${esc(i.prontuario)}</div>`],
+    ['Dieta', (i) => `${cfDieta(i.dieta)}${i.restricoes.length ? `<div class="sub">${esc(cfRest(i.restricoes))}</div>` : ''}${i.alergias.length ? `<div class="sub">${cfAler(i.alergias)}</div>` : ''}`],
+    ['', (i) => `${i.em_jejum ? '<span class="badge b-suspensa">em jejum</span> ' : ''}${p.baixa_aceitacao.some((b) => b.id === i.id) ? '<span class="badge b-vencido">baixa aceitação</span>' : ''}`],
+    ['', (i) => `<button class="sm" data-cf-fic="${i.id}">Ficha</button><button class="sm" data-cf-jej="${i.id}" data-nome="${esc(i.nome)}">Jejum</button><button class="sm" data-cf-ped="${i.id}" data-nome="${esc(i.nome)}">Pedido</button>`],
+  ], p.internados.lista);
+  $('#cfJejuns').innerHTML = p.jejuns.length ? table([
+    ['Paciente', (j) => `<b>${esc(j.paciente.nome)}</b><div class="sub">${esc(CF_JEJUM[j.motivo])}${j.observacao ? ` · ${esc(j.observacao)}` : ''}</div>`],
+    ['Desde', (j) => `${dataHora(j.inicio)}<div class="sub ${j.prolongado ? 'ps-alerta' : ''}">${num(j.horas)} h${j.prolongado ? ' (prolongado)' : ''}</div>`],
+    ['Até', (j) => (j.fim ? dataHora(j.fim) : 'até liberar')], ['', (j) => `<button class="sm primary" data-cf-lib="${j.id}">Liberar dieta</button>`],
+  ], p.jejuns) : '<p class="muted small">Nenhum paciente em jejum agora.</p>';
+  $('#cfPedidos').innerHTML = ped.pedidos.length ? table([
+    ['Leito', (r) => `<b>${esc(r.leito)}</b>`], ['Paciente', (r) => esc(r.paciente.nome)], ['Pedido', (r) => `${esc(CF_ITEM[r.item])}${r.detalhe ? `<div class="sub">${esc(r.detalhe)}</div>` : ''}`],
+    ['Há', (r) => `<span class="${r.atrasado ? 'ps-alerta' : ''}">${r.minutos} min${r.atrasado ? ' (atrasado)' : ''}</span>`],
+    ['', (r) => `<button class="sm primary" data-cf-ok="${r.id}">Atendido</button><button class="sm" data-cf-can="${r.id}">Cancelar</button>`],
+  ], ped.pedidos) : '<p class="muted small">Nenhum pedido aberto.</p>';
+  const porDia = {};
+  for (const x of c.itens) ((porDia[`${x.data}|${x.refeicao}`] ??= { data: x.data, refeicao: x.refeicao, itens: [] }).itens.push(x));
+  $('#cfCardapio').innerHTML = Object.keys(porDia).length ? table([
+    ['Dia', (g) => cfData(g.data)], ['Refeição', (g) => `${CF_REF[g.refeicao]}`],
+    ['Preparações', (g) => g.itens.map((x) => `<b>${esc(CF_CONS[x.consistencia])}:</b> ${esc(x.preparacoes)}${x.kcal ? ` <span class="sub">(${x.kcal} kcal)</span>` : ''}`).join('<br>')],
+  ], Object.values(porDia)) + (p.cardapio_faltando.length ? `<p class="small ps-alerta">Sem cardápio: ${p.cardapio_faltando.map((f) => `${cfData(f.data)} ${CF_REF[f.refeicao]} (${f.consistencias.map((k) => CF_CONS[k]).join(', ')})`).join(' · ')}</p>` : '')
+    : '<p class="muted small">Nenhum cardápio publicado para os próximos 7 dias.</p>';
+  const root = $('#tab-conforto');
+  root.querySelectorAll('[data-cf-ent]').forEach((b) => b.onclick = run(async () => { await api('POST', `/comfort/trays/${b.dataset.cfEnt}/deliver`); toast('Bandeja entregue'); cfAtualizar(); }));
+  root.querySelectorAll('[data-cf-ace]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Aceitação da refeição', '', [{ name: 'aceitacao', label: 'Aceitação', options: [['total', 'Aceitou tudo'], ['parcial', 'Aceitou parte'], ['recusou', 'Recusou']] },
+      { name: 'observacao', label: 'Observação (obrigatória na recusa)' }]);
+    if (!f) return;
+    const r = await api('POST', `/comfort/trays/${b.dataset.cfAce}/acceptance`, { aceitacao: f.aceitacao, ...(f.observacao ? { observacao: f.observacao } : {}) });
+    toast(r.avisos.length ? r.avisos.join(' · ') : 'Aceitação registrada', r.avisos.length > 0); cfAtualizar();
+  }));
+  root.querySelectorAll('[data-cf-fic]').forEach((b) => b.onclick = () => cfFicha(b.dataset.cfFic));
+  root.querySelectorAll('[data-cf-jej]').forEach((b) => b.onclick = () => cfJejum(b.dataset.cfJej, b.dataset.nome));
+  root.querySelectorAll('[data-cf-ped]').forEach((b) => b.onclick = () => cfPedido(b.dataset.cfPed, b.dataset.nome));
+  root.querySelectorAll('[data-cf-lib]').forEach((b) => b.onclick = run(async () => { const r = await api('POST', `/comfort/fasts/${b.dataset.cfLib}/lift`); toast(`Dieta liberada${r.bandejas_liberadas ? ` · ${r.bandejas_liberadas} refeição(ões) de volta ao mapa` : ''}`); cfAtualizar(); }));
+  root.querySelectorAll('[data-cf-ok]').forEach((b) => b.onclick = run(async () => { await api('POST', `/comfort/requests/${b.dataset.cfOk}/close`, { situacao: 'atendido' }); toast('Pedido atendido'); cfAtualizar(); }));
+  root.querySelectorAll('[data-cf-can]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Cancelar pedido', '', [{ name: 'observacao', label: 'Motivo', required: true }]); if (!f) return;
+    await api('POST', `/comfort/requests/${b.dataset.cfCan}/close`, { situacao: 'cancelado', observacao: f.observacao }); toast('Pedido cancelado'); cfAtualizar();
+  }));
+});
+const cfAtualizar = () => { loadComfort(); if (cfAberto) cfFicha(cfAberto); };
+const cfJejum = run(async (pid, nome) => {
+  const agora = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const f = await ask(`Jejum · ${nome}`, '<p class="muted small">As refeições no período ficam suspensas no mapa. Sem término, o jejum vale até a dieta ser liberada.</p>', [
+    { name: 'motivo', label: 'Motivo', options: Object.entries(CF_JEJUM) }, { name: 'inicio', label: 'Início', type: 'datetime-local', required: true, value: agora },
+    { name: 'fim', label: 'Término (opcional)', type: 'datetime-local' }, { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  const r = await api('POST', '/comfort/fasts', { paciente_id: pid, motivo: f.motivo, inicio: new Date(f.inicio).toISOString(),
+    ...(f.fim ? { fim: new Date(f.fim).toISOString() } : {}), ...(f.observacao ? { observacao: f.observacao } : {}) });
+  toast([`Jejum registrado${r.bandejas_suspensas ? ` · ${r.bandejas_suspensas} refeição(ões) suspensa(s)` : ''}`, ...r.avisos].join(' · '), r.avisos.length > 0); cfAtualizar();
+});
+const cfPedido = run(async (pid, nome) => {
+  const f = await ask(`Pedido de conforto · ${nome}`, `<p class="muted small">Prazo de atendimento: 30 minutos.</p>`, [
+    { name: 'item', label: 'Item', options: Object.entries(CF_ITEM) }, { name: 'detalhe', label: 'Detalhe (obrigatório em "Outro")' }]);
+  if (!f) return;
+  await api('POST', '/comfort/requests', { paciente_id: pid, item: f.item, ...(f.detalhe ? { detalhe: f.detalhe } : {}) }); toast('Pedido registrado'); cfAtualizar();
+});
+const cfFicha = run(async (pid) => {
+  const x = await api('GET', `/comfort/patients/${pid}`);
+  cfAberto = pid;
+  const adm = state.me.papel === 'admin', a = x.acompanhante;
+  const det = $('#cfDet');
+  det.hidden = false;
+  det.innerHTML = `<h3>${esc(x.paciente.nome)} · ${esc(x.leito)} <span class="sub">${esc(x.paciente.prontuario)}${x.paciente.idade != null ? ` · ${x.paciente.idade} anos` : ''}</span></h3>
+    <p class="small"><b>Dieta:</b> ${!x.dieta ? '<span class="ps-alerta">sem prescrição dietética (Nutrição)</span>' : x.dieta.via === 'enteral' ? `enteral · ${esc(x.dieta.formula)} ${x.dieta.volume_ml_dia} mL/dia`
+      : `oral ${esc(CF_CONS[x.dieta.consistencia])}${x.dieta.restricoes.length ? ` · ${esc(cfRest(x.dieta.restricoes))}` : ''}${x.dieta.suplemento ? ` · ${esc(x.dieta.suplemento)}` : ''}`}
+      ${x.alergias_alimentares.length ? ` · ${cfAler(x.alergias_alimentares)}` : ''}</p>
+    <p class="small"><b>Acompanhante:</b> ${a.presente ? esc(a.presente) : 'nenhum na portaria agora'} · refeição: ${a.direito ? esc(CF_DIR[a.direito]) : 'sem direito'}${a.autorizacao ? ` <span class="sub">(${esc(a.autorizacao.motivo)})</span>` : ''}</p>
+    <div class="toolbar">${adm && !a.direito ? '<button class="sm" id="cfAut">Autorizar refeição do acompanhante</button>' : ''}${adm && a.autorizacao ? '<button class="sm" id="cfRev">Revogar autorização</button>' : ''}
+      <button class="sm" id="cfFecharFicha">Fechar</button></div>
+    <h4>Refeições</h4>${x.bandejas.length ? table([['Dia', (t) => `${cfData(t.data)} ${CF_REF[t.refeicao]}`], ['Para', (t) => (t.tipo === 'acompanhante' ? 'acompanhante' : 'paciente')],
+      ['Dieta', (t) => esc(CF_CONS[t.consistencia])], ['Situação', (t) => `${badge(t.situacao)}${t.motivo ? ` <span class="sub">${esc(CF_MOT[t.motivo])}</span>` : ''}`],
+      ['Aceitação', (t) => (t.aceitacao ? esc(CF_ACE[t.aceitacao]) : '—')]], x.bandejas) : '<p class="muted small">Sem refeições no mapa.</p>'}
+    <h4>Jejuns</h4>${x.jejuns.length ? table([['Motivo', (j) => esc(CF_JEJUM[j.motivo])], ['Início', (j) => dataHora(j.inicio)], ['Fim', (j) => (j.liberado_em ? `liberado ${dataHora(j.liberado_em)}` : j.fim ? dataHora(j.fim) : 'até liberar')],
+      ['', (j) => (j.ativo ? '<span class="badge b-suspensa">ativo</span>' : '')]], x.jejuns) : '<p class="muted small">Nenhum jejum nesta internação.</p>'}
+    <h4>Pedidos de conforto</h4>${x.pedidos.length ? table([['Pedido', (r) => esc(CF_ITEM[r.item])], ['Quando', (r) => dataHora(r.solicitado_em)], ['Situação', (r) => badge(r.situacao)],
+      ['Tempo', (r) => `${r.minutos} min`]], x.pedidos) : '<p class="muted small">Nenhum pedido.</p>'}`;
+  $('#cfFecharFicha').onclick = () => { det.hidden = true; cfAberto = null; };
+  if ($('#cfAut')) $('#cfAut').onclick = run(async () => {
+    const f = await ask('Autorizar refeição do acompanhante', '<p class="muted small">Para pacientes sem direito legal (idoso ou menor). Vale nesta internação: desjejum, almoço e jantar.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return; await api('POST', '/comfort/companion-auth', { paciente_id: pid, motivo: f.motivo }); toast('Refeição do acompanhante autorizada: gere o mapa de novo'); cfAtualizar();
+  });
+  if ($('#cfRev')) $('#cfRev').onclick = run(async () => { await api('POST', `/comfort/companion-auth/${a.autorizacao.id}/revoke`); toast('Autorização revogada'); cfAtualizar(); });
+});
+$('#cfGerar').onclick = run(async () => {
+  const data = $('#cfData').value, refeicao = $('#cfRefeicao').value;
+  cfMapa = await api('POST', '/comfort/map', { data, refeicao });
+  toast(`Mapa gerado: ${cfMapa.criadas} nova(s), ${cfMapa.atualizadas} atualizada(s)${cfMapa.canceladas ? `, ${cfMapa.canceladas} cancelada(s)` : ''}${cfMapa.sem_prescricao.length ? ` · ${cfMapa.sem_prescricao.length} internado(s) sem prescrição` : ''}`, cfMapa.sem_prescricao.length > 0);
+  loadComfort();
+});
+$('#cfMenu').onclick = run(async () => {
+  const f = await ask('Publicar cardápio', '<p class="muted small">Uma publicação por dia, refeição e consistência; publicar de novo substitui.</p>', [
+    { name: 'data', label: 'Dia', type: 'date', required: true, value: $('#cfData').value }, { name: 'refeicao', label: 'Refeição', options: Object.entries(CF_REF), value: $('#cfRefeicao').value },
+    { name: 'consistencia', label: 'Consistência', options: Object.entries(CF_CONS) }, { name: 'preparacoes', label: 'Preparações', type: 'textarea', rows: 3, required: true },
+    { name: 'kcal', label: 'kcal (opcional)', type: 'number' }]);
+  if (!f) return;
+  const r = await api('PUT', '/comfort/menus', { data: f.data, refeicao: f.refeicao, consistencia: f.consistencia, preparacoes: f.preparacoes, ...(f.kcal ? { kcal: Number(f.kcal) } : {}) });
+  toast(r.alterado ? 'Cardápio alterado' : 'Cardápio publicado'); loadComfort();
+});
+$('#cfData').onchange = () => loadComfort();
+$('#cfRefeicao').onchange = () => loadComfort();
+$('#cfRefresh').onclick = () => loadComfort();
 
 // ------------------------------------------------------------------ Transplantes
 const TP_ORG = { rim: 'Rim', figado: 'Fígado', coracao: 'Coração', pulmao: 'Pulmão', pancreas: 'Pâncreas', rim_pancreas: 'Rim-pâncreas' };

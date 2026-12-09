@@ -49,7 +49,7 @@ export const MODULOS = [
       { nome: 'Nutrição', desc: 'Avaliação com NRS 2002 e caquexia, metas de energia e proteína, prescrição dietética oral ou enteral, alerta na quimioterapia.', status: 'integrado', ir: { tab: 'nutricao' } },
       { nome: 'Rouparia', desc: 'Enxoval por local, cota por setor, distribuição, coleta, remessas à lavanderia com kg, relave, condenadas e baixas.', status: 'integrado', ir: { tab: 'rouparia' } },
       { nome: 'Gestão de Leitos / Camas', desc: 'Mapa de leitos do dia: livres, reservados e ocupados, com internação e alta.', status: 'integrado', ir: { tab: 'leitos' } },
-      { nome: 'Conforto e Dietas', desc: 'Cardápios, dietas especiais e acompanhantes.', status: 'em_breve' },
+      { nome: 'Conforto e Dietas', desc: 'Cardápio, mapa de dietas pela prescrição, jejum, refeição de acompanhante, aceitação e pedidos de conforto.', status: 'integrado', ir: { tab: 'conforto' } },
     ],
   },
   {

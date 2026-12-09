@@ -2781,6 +2781,171 @@ async function main() {
         && tp_pn.transplantes_12_meses.total === 3 && tp_pn.transplantes_12_meses.funcao_tardia_pct === 33.3
         && tp_pn.transplantes_12_meses.por_orgao.find((x: any) => x.orgao === 'rim')?.perdas_1_ano === 1 && tp_pn.seguimento.em_acompanhamento === 2, tp_pn);
 
+  section('11zv. Conforto e Dietas: cardápio, mapa de dietas, jejum, acompanhante, aceitação e pedidos de conforto');
+  const cf_t = '10000000-0000-4000-8000-000000000001', CF_NUTRI = '30000000-0000-4000-8000-000000000008';
+  const cf_pac = async (n: number, nome: string, nasc = '1970-01-01') => (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(n), nome, data_nascimento: nasc })).body?.id;
+  const cf_A = await cf_pac(1030, 'Alice Dieta Teste'), cf_B = await cf_pac(1031, 'Bruno Enteral Teste'), cf_C = await cf_pac(1032, 'Clara Sem Dieta Teste'),
+        cf_D = await cf_pac(1033, 'Dario Idoso Teste', '1950-03-03');
+  const cf_cl = await pool.connect();
+  await cf_cl.query('BEGIN'); await cf_cl.query(`SELECT set_config('app.tenant_id', $1, true)`, [cf_t]);
+  const cf_res: Record<string, string> = {}, cf_pr: Record<string, string> = {};
+  for (const [k, pid, n] of [['A', cf_A, 1], ['B', cf_B, 2], ['C', cf_C, 3], ['D', cf_D, 4]] as const) {
+    const { rows: [bd] } = await cf_cl.query(`INSERT INTO beds (tenant_id, code, kind, unit) VALUES ($1, $2, 'apartamento', 'Clínica Médica') RETURNING id`, [cf_t, `CF-0${n}`]);
+    const { rows: [ap] } = await cf_cl.query(
+      `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, specialty_id, professional_id, room_id, start_at, end_at, source, created_by)
+       VALUES ($1, $2, 'consulta', 'retorno', 'realizado', $3, '70000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
+               '30000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000003', now() - interval '40 days' - $4 * interval '1 hour',
+               now() - interval '40 days' - $4 * interval '1 hour' + interval '30 minutes', 'recepcao', 'e2e') RETURNING id`, [cf_t, `CF-E2E-00000${n}`, pid, n]);
+    const { rows: [br] } = await cf_cl.query(
+      `INSERT INTO bed_reservations (tenant_id, bed_id, appointment_id, period, status) VALUES ($1, $2, $3, tstzrange(now() - interval '1 day', now() + interval '5 days'), 'ocupado') RETURNING id`,
+      [cf_t, bd.id, ap.id]);
+    cf_res[k] = br.id;
+    cf_pr[k] = (await cf_cl.query(`SELECT medical_record FROM patients WHERE id = $1`, [pid])).rows[0].medical_record;
+  }
+  await cf_cl.query(`INSERT INTO patient_allergies (tenant_id, patient_id, substance, category, reaction, severity, recorded_by) VALUES ($1, $2, 'Amendoim', 'alimento', 'Urticária', 'moderada', 'e2e'),
+                     ($1, $2, 'Dipirona', 'medicamento', 'Rash', 'leve', 'e2e')`, [cf_t, cf_A]);
+  await cf_cl.query('COMMIT'); cf_cl.release();
+  const cf_aval = (pr: string) => call('recepcao', 'POST', '/api/v1/nutrition/assessments', { prontuario: pr, nutricionista_id: CF_NUTRI, peso: 70, altura: 170, ingestao_pct: 80,
+    gravidade: 1, meta_kcal: 1800, meta_proteina_g: 80, conduta: 'Manter dieta conforme aceitação' });
+  const cf_dieta = (pr: string, b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/nutrition/diets', { prontuario: pr, prescritor_id: CF_NUTRI, kcal_dia: 1800, proteina_g_dia: 80, ...b });
+  for (const k of ['A', 'B', 'D']) await cf_aval(cf_pr[k]);
+  const cf_dA = await cf_dieta(cf_pr.A, { via: 'oral', consistencia: 'branda', restricoes: ['sem_lactose'], suplemento: { nome: 'Suplemento hipercalórico', ml: 200, vezes_dia: 2 } });
+  const cf_dB = await cf_dieta(cf_pr.B, { via: 'enteral', enteral: { formula: 'Fórmula polimérica 1,5', volume_ml_dia: 1200, acesso: 'sonda_nasoenteral' } });
+  const cf_dD = await cf_dieta(cf_pr.D, { via: 'oral', consistencia: 'geral' });
+  const cf_vis = (pr: string, nome: string, doc: string) => call('recepcao', 'POST', '/api/v1/visits', { prontuario: pr, tipo: 'acompanhante', nome, doc_tipo: 'cpf', doc_numero: doc, parentesco: 'filho(a)' });
+  const cf_vA = await cf_vis(cf_pr.A, 'Acompanhante da Alice', cpf(1034)), cf_vD = await cf_vis(cf_pr.D, 'Acompanhante do Dario', cpf(1035));
+  check('base: 4 internados, dietas oral/enteral/oral, acompanhantes de Alice e Dario na portaria',
+        !!cf_res.D && cf_dA.status === 201 && cf_dB.status === 201 && cf_dD.status === 201 && cf_vA.status === 201 && cf_vD.status === 201, [cf_dA.body, cf_vA.body, cf_vD.body]);
+
+  const cf_h = today(), cf_am = addD(today(), 1);
+  const cf_menu = (b: Record<string, unknown>) => call('farmacia', 'PUT', '/api/v1/comfort/menus', b);
+  check('cardápio de ontem → 422; a 31 dias → 422', (await cf_menu({ data: addD(cf_h, -1), refeicao: 'almoco', consistencia: 'geral', preparacoes: 'Arroz, feijão' })).body?.erro?.codigo === 'DATA_PASSADA'
+        && (await cf_menu({ data: addD(cf_h, 31), refeicao: 'almoco', consistencia: 'geral', preparacoes: 'Arroz, feijão' })).body?.erro?.codigo === 'DATA_DISTANTE');
+  const cf_m1 = await cf_menu({ data: cf_h, refeicao: 'almoco', consistencia: 'geral', preparacoes: 'Arroz, feijão, frango grelhado, salada', kcal: 650 });
+  await cf_menu({ data: cf_h, refeicao: 'almoco', consistencia: 'branda', preparacoes: 'Arroz papa, frango desfiado, purê de abóbora' });
+  const cf_m2 = await cf_menu({ data: cf_h, refeicao: 'almoco', consistencia: 'geral', preparacoes: 'Arroz, feijão, peixe assado, salada', kcal: 620 });
+  check('cardápio publicado e alterado (mesma refeição e consistência)', cf_m1.status === 200 && !cf_m1.body.alterado && cf_m2.body?.alterado === true && cf_m2.body.id === cf_m1.body.id, cf_m2.body);
+  const cf_ls = (await call('recepcao', 'GET', `/api/v1/comfort/menus?de=${cf_h}`)).body;
+  check('cardápio da semana: almoço de hoje em geral e branda', cf_ls?.itens?.filter((m: any) => m.data === cf_h && m.refeicao === 'almoco').length === 2, cf_ls);
+
+  const cf_map = (data: string, refeicao: string) => call('farmacia', 'POST', '/api/v1/comfort/map', { data, refeicao });
+  check('mapa para depois de amanhã → 422', (await cf_map(addD(cf_h, 2), 'almoco')).body?.erro?.codigo === 'FORA_DA_JANELA');
+  const cf_g1 = (await cf_map(cf_h, 'almoco')).body;
+  const cf_tr = (m: any, pid: string, tipo = 'paciente') => m?.bandejas?.find((x: any) => x.paciente.id === pid && x.tipo === tipo);
+  const cf_tA = cf_tr(cf_g1, cf_A), cf_tD = cf_tr(cf_g1, cf_D), cf_tDa = cf_tr(cf_g1, cf_D, 'acompanhante');
+  check('mapa do almoço: Alice branda sem lactose, alergia a amendoim (só alimentar) e suplemento', cf_tA?.consistencia === 'branda' && cf_tA.restricoes.join() === 'sem_lactose'
+        && cf_tA.alergias.join() === 'Amendoim' && /Suplemento hipercalórico 200 mL 2x\/dia/.test(cf_tA.suplemento) && cf_tA.leito === 'CF-01', cf_tA);
+  check('Bruno enteral fora das bandejas; Clara sem prescrição como pendência', !cf_tr(cf_g1, cf_B) && cf_g1.enterais.some((x: any) => x.id === cf_B && x.volume_ml_dia === 1200)
+        && !cf_tr(cf_g1, cf_C) && cf_g1.sem_prescricao.some((x: any) => x.id === cf_C), { enterais: cf_g1?.enterais, sem: cf_g1?.sem_prescricao });
+  check('acompanhante: Dario (75 anos) tem bandeja; Alice (56) sem direito', cf_tD?.consistencia === 'geral' && cf_tDa?.situacao === 'prevista' && !cf_tr(cf_g1, cf_A, 'acompanhante')
+        && cf_g1.acompanhante_sem_direito.some((x: any) => x.id === cf_A), cf_g1?.acompanhante_sem_direito);
+  check('cardápio publicado para as consistências em uso: sem aviso de geral/branda', !cf_g1.avisos.some((a: string) => /\((geral|branda)\)/.test(a)), cf_g1?.avisos);
+  const cf_g2 = (await cf_map(cf_h, 'almoco')).body;
+  check('regerar o mapa não duplica bandejas', cf_g2?.criadas === 0 && cf_g2.atualizadas >= 3, cf_g2);
+  const cf_gl = (await cf_map(cf_h, 'lanche')).body;
+  check('lanche: sem bandeja de acompanhante; aviso de cardápio não publicado', !cf_tr(cf_gl, cf_D, 'acompanhante') && !!cf_tr(cf_gl, cf_D)
+        && cf_gl.avisos.some((a: string) => /lanche \(geral\) não publicado/.test(a)), cf_gl?.avisos);
+
+  const cf_aut = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => call(role, 'POST', '/api/v1/comfort/companion-auth', b);
+  check('autorizar refeição de acompanhante: farmácia → 403; Dario já tem direito legal → 422',
+        (await cf_aut({ paciente_id: cf_A, motivo: 'Paciente com limitação de mobilidade' }, 'farmacia')).status === 403
+        && (await cf_aut({ paciente_id: cf_D, motivo: 'Paciente idoso com acompanhante' })).body?.erro?.codigo === 'DIREITO_LEGAL');
+  const cf_au = await cf_aut({ paciente_id: cf_A, motivo: 'Paciente com limitação de mobilidade' });
+  check('Alice autorizada (admin); de novo → 409', cf_au.status === 201 && (await cf_aut({ paciente_id: cf_A, motivo: 'Outra vez o mesmo motivo' })).body?.erro?.codigo === 'JA_AUTORIZADO', cf_au.body);
+  const cf_g3 = (await cf_map(cf_h, 'almoco')).body;
+  check('regerado: bandeja da acompanhante da Alice', cf_g3?.criadas === 1 && cf_tr(cf_g3, cf_A, 'acompanhante')?.situacao === 'prevista', cf_g3?.criadas);
+
+  // jejum do Dario: o almoço de amanhã fica suspenso, o acompanhante mantém a bandeja
+  const cf_gAm = (await cf_map(cf_am, 'almoco')).body;
+  check('almoço de amanhã: Dario previsto', cf_tr(cf_gAm, cf_D)?.situacao === 'prevista', cf_tr(cf_gAm, cf_D));
+  const cf_jj = (b: Record<string, unknown>) => call('farmacia', 'POST', '/api/v1/comfort/fasts', { paciente_id: cf_D, motivo: 'exame', ...b });
+  const cf_ag = Date.now();
+  check('jejum começando há 7 h → 422; paciente não internado → 422', (await cf_jj({ inicio: new Date(cf_ag - 7 * 36e5).toISOString() })).body?.erro?.codigo === 'INICIO_ANTIGO'
+        && (await call('farmacia', 'POST', '/api/v1/comfort/fasts', { paciente_id: hd_pa1, motivo: 'exame', inicio: new Date(cf_ag).toISOString() })).body?.erro?.codigo === 'SEM_INTERNACAO');
+  const cf_j1 = await cf_jj({ inicio: new Date(cf_ag - 60000).toISOString(), observacao: 'Colonoscopia amanhã à tarde' });
+  check('jejum sem término: suspende as refeições futuras e avisa para liberar', cf_j1.status === 201 && cf_j1.body.ativo && cf_j1.body.bandejas_suspensas >= 1
+        && cf_j1.body.avisos.some((a: string) => /sem horário de término/.test(a)), cf_j1.body);
+  const cf_mAm = (await call('recepcao', 'GET', `/api/v1/comfort/map?data=${cf_am}&refeicao=almoco`)).body;
+  check('mapa de amanhã: Dario suspenso por jejum; acompanhante mantido', cf_tr(cf_mAm, cf_D)?.situacao === 'suspensa' && cf_tr(cf_mAm, cf_D).motivo === 'jejum'
+        && cf_tr(cf_mAm, cf_D, 'acompanhante')?.situacao === 'prevista' && cf_mAm.resumo.suspensas >= 1, cf_tr(cf_mAm, cf_D));
+  check('segundo jejum sobreposto → 409', (await cf_jj({ inicio: new Date(cf_ag + 36e5).toISOString(), fim: new Date(cf_ag + 3 * 36e5).toISOString() })).body?.erro?.codigo === 'JEJUM_SOBREPOSTO');
+  const cf_eD = (await call('farmacia', 'POST', `/api/v1/comfort/trays/${cf_tD?.id}/deliver`)).body;
+  check('bandeja do Dario hoje durante o jejum: não entrega', ['EM_JEJUM', 'BANDEJA_NAO_PREVISTA'].includes(cf_eD?.erro?.codigo), cf_eD);
+  const cf_lj = await call('farmacia', 'POST', `/api/v1/comfort/fasts/${cf_j1.body?.id}/lift`);
+  check('jejum liberado: o almoço de amanhã volta a previsto; liberar de novo → 409', cf_lj.body?.bandejas_liberadas >= 1 && !!cf_lj.body.liberado_em
+        && cf_tr((await call('recepcao', 'GET', `/api/v1/comfort/map?data=${cf_am}&refeicao=almoco`)).body, cf_D)?.situacao === 'prevista'
+        && (await call('farmacia', 'POST', `/api/v1/comfort/fasts/${cf_j1.body?.id}/lift`)).body?.erro?.codigo === 'JEJUM_ENCERRADO', cf_lj.body);
+  const cf_j2 = await cf_jj({ inicio: new Date(cf_ag + 36e5).toISOString(), fim: new Date(cf_ag + 15 * 36e5).toISOString(), motivo: 'cirurgia' });
+  check('jejum de 14 h previsto: aviso de jejum prolongado', cf_j2.status === 201 && !cf_j2.body.ativo && cf_j2.body.avisos.some((a: string) => /acima de 12 h/.test(a)), cf_j2.body);
+  await call('farmacia', 'POST', `/api/v1/comfort/fasts/${cf_j2.body?.id}/lift`);
+
+  // entrega e aceitação
+  const cf_ent = (id: string) => call('farmacia', 'POST', `/api/v1/comfort/trays/${id}/deliver`);
+  const cf_e1 = await cf_ent(cf_tA?.id);
+  check('bandeja da Alice entregue; de novo → 409; bandeja de amanhã → 422', cf_e1.body?.situacao === 'entregue' && !!cf_e1.body.entregue_em
+        && (await cf_ent(cf_tA?.id)).body?.erro?.codigo === 'BANDEJA_NAO_PREVISTA' && (await cf_ent(cf_tr(cf_gAm, cf_D)?.id)).body?.erro?.codigo === 'FORA_DO_DIA', cf_e1.body);
+  const cf_ac = (id: string, b: Record<string, unknown>) => call('farmacia', 'POST', `/api/v1/comfort/trays/${id}/acceptance`, b);
+  const cf_tAa = cf_tr(cf_g3, cf_A, 'acompanhante');
+  await cf_ent(cf_tAa?.id);
+  check('aceitação: bandeja de acompanhante → 422; não entregue → 422; recusa sem motivo → 400',
+        (await cf_ac(cf_tAa?.id, { aceitacao: 'total' })).body?.erro?.codigo === 'BANDEJA_ACOMPANHANTE'
+        && (await cf_ac(cf_tr(cf_gl, cf_A)?.id, { aceitacao: 'total' })).body?.erro?.codigo === 'BANDEJA_NAO_ENTREGUE'
+        && (await cf_ac(cf_tA?.id, { aceitacao: 'recusou' })).status === 400);
+  const cf_a1 = await cf_ac(cf_tA?.id, { aceitacao: 'recusou', observacao: 'Náusea, não quis comer' });
+  check('primeira recusa: sem aviso; registrar de novo → 409', cf_a1.body?.aceitacao === 'recusou' && cf_a1.body.avisos.length === 0
+        && (await cf_ac(cf_tA?.id, { aceitacao: 'total' })).body?.erro?.codigo === 'ACEITACAO_REGISTRADA', cf_a1.body);
+  await cf_ent(cf_tr(cf_gl, cf_A)?.id);
+  const cf_a2 = await cf_ac(cf_tr(cf_gl, cf_A)?.id, { aceitacao: 'recusou', observacao: 'Sem apetite' });
+  check('segunda recusa em 2 refeições: avisa a Nutrição', cf_a2.body?.avisos?.some((a: string) => /2 recusas nas últimas 2 refeições/.test(a)), cf_a2.body);
+
+  // prescrição alterada depois do mapa
+  const cf_gc = (await cf_map(cf_h, 'ceia')).body;
+  await cf_dieta(cf_pr.A, { via: 'oral', consistencia: 'pastosa', restricoes: ['sem_lactose', 'hiperproteica'] });
+  check('dieta trocada depois do mapa: entrega → 409', (await cf_ent(cf_tr(cf_gc, cf_A)?.id)).body?.erro?.codigo === 'PRESCRICAO_ALTERADA');
+  const cf_gc2 = (await cf_map(cf_h, 'ceia')).body;
+  check('mapa regerado: ceia da Alice pastosa e hiperproteica; entrega liberada', cf_tr(cf_gc2, cf_A)?.consistencia === 'pastosa'
+        && cf_tr(cf_gc2, cf_A).restricoes.includes('hiperproteica') && (await cf_ent(cf_tr(cf_gc2, cf_A)?.id)).body?.situacao === 'entregue', cf_tr(cf_gc2, cf_A));
+
+  // pedidos de conforto
+  const cf_ped = (b: Record<string, unknown>) => call('recepcao', 'POST', '/api/v1/comfort/requests', b);
+  const cf_p1 = await cf_ped({ paciente_id: cf_A, item: 'cobertor' });
+  check('pedido de cobertor; outro igual aberto → 409; "outro" sem descrição → 400', cf_p1.status === 201 && cf_p1.body.leito === 'CF-01' && cf_p1.body.situacao === 'aberto'
+        && (await cf_ped({ paciente_id: cf_A, item: 'cobertor' })).body?.erro?.codigo === 'PEDIDO_ABERTO' && (await cf_ped({ paciente_id: cf_A, item: 'outro' })).status === 400, cf_p1.body);
+  const cf_p2 = await cf_ped({ paciente_id: cf_C, item: 'kit_higiene' });
+  const cf_c2 = await pool.connect();
+  await cf_c2.query('BEGIN'); await cf_c2.query(`SELECT set_config('app.tenant_id', $1, true)`, [cf_t]);
+  await cf_c2.query(`UPDATE comfort_requests SET requested_at = now() - interval '45 minutes' WHERE id = $1`, [cf_p2.body?.id]);
+  await cf_c2.query('COMMIT'); cf_c2.release();
+  const cf_pl = (await call('recepcao', 'GET', '/api/v1/comfort/requests')).body;
+  check('lista de abertos: kit de higiene há 45 min atrasado', cf_pl?.pedidos?.find((p: any) => p.id === cf_p2.body?.id)?.atrasado === true
+        && cf_pl.pedidos.find((p: any) => p.id === cf_p1.body?.id)?.atrasado === false, cf_pl?.pedidos?.length);
+  const cf_fp = (id: string, b: Record<string, unknown>) => call('recepcao', 'POST', `/api/v1/comfort/requests/${id}/close`, b);
+  check('cancelar sem motivo → 400; atendido; fechar de novo → 409', (await cf_fp(cf_p1.body?.id, { situacao: 'cancelado' })).status === 400
+        && (await cf_fp(cf_p1.body?.id, { situacao: 'atendido' })).body?.situacao === 'atendido'
+        && (await cf_fp(cf_p1.body?.id, { situacao: 'atendido' })).body?.erro?.codigo === 'PEDIDO_FECHADO');
+
+  // ficha do paciente e painel
+  const cf_fa = (await call('recepcao', 'GET', `/api/v1/comfort/patients/${cf_A}`)).body;
+  check('ficha da Alice: dieta pastosa, alergia alimentar, acompanhante autorizada, bandejas e pedidos', cf_fa?.dieta?.consistencia === 'pastosa' && cf_fa.alergias_alimentares.join() === 'Amendoim'
+        && cf_fa.acompanhante.direito === 'autorizado' && cf_fa.acompanhante.presente === 'Acompanhante da Alice' && cf_fa.bandejas.length >= 4 && cf_fa.pedidos.length === 1, cf_fa?.acompanhante);
+  const cf_pn = (await call('recepcao', 'GET', '/api/v1/comfort/dashboard')).body;
+  check('painel: internados (Clara sem prescrição), refeições do dia, aceitação, baixa aceitação da Alice e pedido atrasado',
+        cf_pn?.internados?.total >= 4 && cf_pn.internados.sem_prescricao.some((x: any) => x.id === cf_C) && cf_pn.internados.enteral >= 1
+        && cf_pn.refeicoes.find((r: any) => r.refeicao === 'almoco')?.gerado && cf_pn.refeicoes.find((r: any) => r.refeicao === 'almoco').entregues >= 2
+        && cf_pn.aceitacao_7d.registradas >= 2 && cf_pn.aceitacao_7d.recusa_pct > 0 && cf_pn.baixa_aceitacao.some((x: any) => x.id === cf_A)
+        && cf_pn.conforto.atrasados >= 1 && cf_pn.cardapio_faltando.some((f: any) => f.data === cf_am && f.refeicao === 'desjejum'), cf_pn?.aceitacao_7d);
+
+  // alta: as bandejas não entregues do Dario são canceladas
+  check('alta do Dario (leito liberado)', (await call('recepcao', 'PATCH', `/api/v1/bed-reservations/${cf_res.D}`, { status: 'liberado' })).body?.status === 'liberado');
+  const cf_gA2 = (await cf_map(cf_am, 'almoco')).body;
+  check('mapa regerado após a alta: bandejas do Dario e do acompanhante canceladas', cf_tr(cf_gA2, cf_D)?.situacao === 'cancelada' && cf_tr(cf_gA2, cf_D).motivo === 'alta'
+        && cf_tr(cf_gA2, cf_D, 'acompanhante')?.situacao === 'cancelada' && cf_gA2.canceladas >= 2, cf_gA2?.canceladas);
+  check('após a alta: pedido de conforto e ficha → 422', (await cf_ped({ paciente_id: cf_D, item: 'toalha' })).body?.erro?.codigo === 'SEM_INTERNACAO'
+        && (await call('recepcao', 'GET', `/api/v1/comfort/patients/${cf_D}`)).body?.erro?.codigo === 'SEM_INTERNACAO');
+  const cf_rv = await call('admin', 'POST', `/api/v1/comfort/companion-auth/${cf_au.body?.id}/revoke`);
+  check('autorização revogada; de novo → 409', cf_rv.body?.revogada === true
+        && (await call('admin', 'POST', `/api/v1/comfort/companion-auth/${cf_au.body?.id}/revoke`)).body?.erro?.codigo === 'JA_REVOGADA');
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
