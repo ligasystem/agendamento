@@ -38,7 +38,8 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 /** Modal genérico: fields = [{name,label,type,options,required}] → objeto com valores ou null. */
 function ask(title, html, fields = []) {
   $('#modalBody').innerHTML = `<h2>${esc(title)}</h2>${html ?? ''}` + fields.map((f) => `<label>${esc(f.label)}${
-    f.options ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}"${f.value != null && String(o[0]) === String(f.value) ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
+    f.type === 'checks' ? `<span class="checks" data-checks="${f.name}">${f.options.map((o) => `<label class="small"><input type="checkbox" value="${esc(o[0])}"${(f.value ?? []).includes(o[0]) ? ' checked' : ''}> ${esc(o[1])}</label>`).join(' ')}</span>`
+    : f.options ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}"${f.value != null && String(o[0]) === String(f.value) ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
               : f.type === 'textarea' ? `<textarea name="${f.name}" rows="${f.rows ?? 5}" ${f.required ? 'required' : ''} placeholder="${esc(f.placeholder ?? '')}">${esc(f.value ?? '')}</textarea>`
               : `<input name="${f.name}" type="${f.type ?? 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} ${f.required ? 'required' : ''} value="${esc(f.value ?? '')}">`}</label>`).join('');
   $('#modalOk').hidden = false;
@@ -46,7 +47,8 @@ function ask(title, html, fields = []) {
     const dlg = $('#modal');
     dlg.onclose = () => {
       if (dlg.returnValue !== 'ok') return resolve(null);
-      const out = {}; fields.forEach((f) => { out[f.name] = $('#modalBody').querySelector(`[name="${f.name}"]`).value.trim(); });
+      const out = {}; fields.forEach((f) => { out[f.name] = f.type === 'checks' ? [...$('#modalBody').querySelectorAll(`[data-checks="${f.name}"] input:checked`)].map((c) => c.value)
+                                                                        : $('#modalBody').querySelector(`[name="${f.name}"]`).value.trim(); });
       resolve(out);
     };
     dlg.returnValue = '';
@@ -169,7 +171,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2200,6 +2202,195 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Hemodiálise
+const HD_ACESSO = { fav: 'FAV', protese: 'Prótese', cateter_tunelizado: 'Cateter tunelizado', cateter_temporario: 'Cateter temporário' };
+const HD_ESCALA = { seg_qua_sex: 'Seg · Qua · Sex', ter_qui_sab: 'Ter · Qui · Sáb' };
+const HD_COMP = { hipotensao: 'Hipotensão', caibras: 'Cãibras', nauseas_vomitos: 'Náuseas/vômitos', cefaleia: 'Cefaleia', febre_calafrios: 'Febre/calafrios', dor_toracica: 'Dor torácica',
+  arritmia: 'Arritmia', coagulacao_sistema: 'Coagulação do sistema', sangramento_acesso: 'Sangramento do acesso', disfuncao_acesso: 'Disfunção do acesso', hipertensao: 'Hipertensão' };
+const HD_ESTADO = { disponivel: 'disponível', em_uso: 'em uso', aguardando_desinfeccao: 'aguardando desinfecção', manutencao: 'manutenção', inativa: 'inativa' };
+const HD_ENC = { transferido: 'Transferido', transplantado: 'Transplantado', obito: 'Óbito', alta: 'Alta (recuperou a função renal)' };
+const hdRec = () => ['admin', 'recepcao'].includes(state.me.papel);
+const hdData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const hdRes = (v) => (v === 'reagente' ? '<span class="ps-alerta">reagente</span>' : 'não reagente');
+const hdN = (v, c = 1) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c }));
+const hdPeso = (v) => Number(String(v).replace(',', '.'));
+const hdEstado = (e) => `<span class="badge">${esc(HD_ESTADO[e] ?? e)}</span>`;
+let hdAberto = null;
+const hdAvisos = (r, ok) => toast(r.avisos?.length ? r.avisos.join(' · ') : ok, !!r.avisos?.length);
+const hdIniciar = async (prog, maquinas) => {
+  const ok = maquinas.filter((m) => m.estado === 'disponivel' && (prog.hbsag === 'reagente' ? m.dedicada === 'hbv' : m.dedicada !== 'hbv'));
+  if (!ok.length) return toast(`Nenhuma máquina ${prog.hbsag === 'reagente' ? 'HBV ' : ''}disponível e desinfetada`, true);
+  const f = await ask(`Iniciar sessão · ${prog.paciente}`, `<p class="muted small">Peso seco ${hdN(prog.peso_seco)} kg. A meta de UF é o peso pré menos o peso seco.${prog.hbsag === 'reagente' ? ' <b>HBsAg reagente: só máquina HBV.</b>' : ''}</p>`, [
+    { name: 'maquina_id', label: 'Máquina', options: ok.map((m) => [m.id, `${m.codigo} · ${m.modelo}${m.dedicada === 'hbv' ? ' · HBV' : ''}`]) },
+    { name: 'peso_pre', label: 'Peso pré (kg)', type: 'number', step: '0.1', required: true }, { name: 'pa_pre', label: 'PA pré (ex.: 130x80)', required: true }]);
+  if (!f) return;
+  const r = await api('POST', '/dialysis/sessions', { programa_id: prog.id, maquina_id: f.maquina_id, peso_pre: hdPeso(f.peso_pre), pa_pre: f.pa_pre });
+  hdAvisos(r, `Sessão iniciada · meta de UF ${r.sessao.meta_uf_ml} mL`); hdAtualizar();
+};
+const hdFinalizar = async (s) => {
+  const f = await ask(`Finalizar sessão · ${s.programa.paciente}`, `<p class="muted small">Peso pré ${hdN(s.peso_pre)} kg · meta de UF ${s.meta_uf_ml} mL. Preencha a interrupção só se a sessão foi encerrada antes do previsto.</p>`, [
+    { name: 'peso_pos', label: 'Peso pós (kg)', type: 'number', step: '0.1', required: true }, { name: 'pa_pos', label: 'PA pós (ex.: 120x80)', required: true },
+    { name: 'duracao_min', label: 'Duração (min)', type: 'number', step: '1', required: true, value: 240 }, { name: 'intercorrencias', label: 'Intercorrências', type: 'checks', options: Object.entries(HD_COMP) },
+    { name: 'observacoes', label: 'Observações (opcional)' }, { name: 'interrupcao', label: 'Motivo da interrupção (opcional)' }]);
+  if (!f) return;
+  const r = await api('POST', `/dialysis/sessions/${s.id}/finish`, { peso_pos: hdPeso(f.peso_pos), pa_pos: f.pa_pos, duracao_min: Number(f.duracao_min), intercorrencias: f.intercorrencias,
+    ...(f.observacoes ? { observacoes: f.observacoes } : {}), ...(f.interrupcao ? { interrupcao: f.interrupcao } : {}) });
+  hdAvisos(r, `Sessão ${r.sessao.situacao === 'concluida' ? 'concluída' : 'interrompida'} · UF ${r.sessao.uf_ml} mL`); hdAtualizar();
+};
+const hdDesinfetar = async (s) => {
+  const f = await ask(`Desinfecção da máquina ${s.maquina.codigo}`, '<p class="muted small">Registre ao terminar a desinfecção: só então a máquina recebe outra sessão.</p>', [{ name: 'metodo', label: 'Método', options: [['termica', 'Térmica'], ['quimica', 'Química'], ['termoquimica', 'Termoquímica']] }]);
+  if (!f) return; await api('POST', `/dialysis/sessions/${s.id}/disinfection`, f); toast(`Máquina ${s.maquina.codigo} liberada`); hdAtualizar();
+};
+const hdFalta = async (prog, data) => {
+  const f = await ask(`Falta · ${prog.paciente}`, '', [{ name: 'data', label: 'Data', type: 'date', value: data, required: true }, { name: 'motivo', label: 'Motivo', required: true }]);
+  if (!f) return; const r = await api('POST', '/dialysis/absences', { programa_id: prog.id, data: f.data, motivo: f.motivo }); toast(r.aviso ?? 'Falta registrada', !!r.aviso); hdAtualizar();
+};
+const hdBotoes = (s) => (!s ? '' : s.situacao === 'em_andamento' ? `<button class="sm primary" data-hd-fim="${s.id}">Finalizar</button>`
+  : ['concluida', 'interrompida'].includes(s.situacao) && !s.desinfeccao ? `<button class="sm" data-hd-desinf="${s.id}">Desinfecção</button>` : '');
+const loadDialysis = run(async () => {
+  $('#hdNovo').hidden = !hdRec(); $('#hdMaquina').hidden = state.me.papel !== 'admin';
+  if (!$('#hdDia').value) $('#hdDia').value = today();
+  const [p, d, l] = await Promise.all([api('GET', '/dialysis/dashboard'), api('GET', `/dialysis/day?data=${$('#hdDia').value}`), api('GET', `/dialysis/patients?situacao=${$('#hdSituacao').value}`)]);
+  const a = p.adequacao, m = p.maquinas.por_estado, u = p.ultimos_30_dias;
+  $('#hdResumo').innerHTML = `<div><b>${p.ativos}</b>pacientes no programa${p.hbsag_reagente ? ` (${p.hbsag_reagente} HBsAg+)` : ''}</div>
+    <div><b>${p.hoje.concluidas} de ${p.hoje.previstos}</b>sessões de hoje feitas${p.hoje.em_andamento ? ` · ${p.hoje.em_andamento} em andamento` : ''}</div>
+    <div><b>${m.disponivel} · ${m.em_uso} · ${m.aguardando_desinfeccao}</b>máquinas disponíveis · em uso · a desinfetar</div>
+    <div class="${a.ktv_ok_pct != null && a.ktv_ok_pct < 80 ? 'warn' : ''}"><b>${a.ktv_ok_pct == null ? '—' : `${num(a.ktv_ok_pct)}%`}</b>Kt/V ≥ 1,2 (${a.com_exame} com exame${a.sem_exame ? `, ${a.sem_exame} sem` : ''})</div>
+    <div class="${p.sorologia_vencida.length ? 'err' : p.sorologia_vence_15_dias.length ? 'warn' : ''}"><b>${p.sorologia_vencida.length} · ${p.sorologia_vence_15_dias.length}</b>sorologias vencidas · vencendo em 15 dias</div>
+    <div class="${p.cateter_mais_90_dias.length ? 'warn' : ''}"><b>${p.cateter_mais_90_dias.length}</b>com cateter há mais de 90 dias</div>
+    <div><b>${u.intercorrencias_por_100_sessoes == null ? '—' : num(u.intercorrencias_por_100_sessoes)}</b>intercorrências por 100 sessões (30 dias)</div><div class="${u.faltas ? 'warn' : ''}"><b>${u.faltas}</b>faltas em 30 dias</div>`;
+  $('#hdAlertas').innerHTML = p.com_alerta.length ? p.com_alerta.map((x) => `<div class="small">⚠ <a href="#" data-hd-abrir="${x.id}">${esc(x.codigo)} ${esc(x.paciente)}</a>: ${esc(x.alertas.join(' · '))}</div>`).join('') : '<p class="muted small">Sem alertas.</p>';
+  $('#hdEscala').innerHTML = `<p class="small">${hdData(d.data)} · ${d.escala ? `escala ${esc(HD_ESCALA[d.escala])}` : 'sem escala (domingo)'}</p>` + d.turnos.map((t) => `<h4>${t.turno}º turno</h4>${table([
+    ['Paciente', (x) => `<b>${esc(x.programa.paciente)}</b>${x.programa.hbsag === 'reagente' ? ' <span class="ps-alerta">HBsAg+</span>' : ''}<div class="sub">${esc(x.programa.codigo)} · peso seco ${hdN(x.programa.peso_seco)} kg${x.extra ? ' · extra' : ''}</div>`],
+    ['Máquina', (x) => (x.sessao?.maquina ? esc(x.sessao.maquina.codigo) : '—')],
+    ['Pré', (x) => (x.sessao?.peso_pre != null ? `${hdN(x.sessao.peso_pre)} kg · ${esc(x.sessao.pa_pre)}<div class="sub">meta UF ${x.sessao.meta_uf_ml} mL</div>` : '—')],
+    ['Pós', (x) => (x.sessao?.peso_pos != null ? `${hdN(x.sessao.peso_pos)} kg · ${esc(x.sessao.pa_pos)}<div class="sub">UF ${x.sessao.uf_ml} mL · ${x.sessao.duracao_min} min${x.sessao.taxa_uf != null ? ` · ${hdN(x.sessao.taxa_uf)} mL/kg/h` : ''}</div>` : '—')],
+    ['Situação', (x) => (x.sessao ? `${badge(x.sessao.situacao)}${x.sessao.intercorrencias?.length ? `<div class="sub ps-alerta">${x.sessao.intercorrencias.map((c) => esc(HD_COMP[c])).join(', ')}</div>` : ''}${x.sessao.falta ? `<div class="sub">${esc(x.sessao.falta)}</div>` : ''}${x.sessao.desinfeccao ? '<div class="sub">máquina desinfetada</div>' : ''}` : '<span class="sub">aguardando</span>')],
+    ['', (x) => (x.sessao ? hdBotoes(x.sessao) : d.data === today() ? `<button class="sm primary" data-hd-ini="${x.programa.id}">Iniciar</button><button class="sm" data-hd-falta="${x.programa.id}">Falta</button>` : d.data < today() ? `<button class="sm" data-hd-falta="${x.programa.id}">Falta</button>` : '')],
+  ], t.pacientes)}`).join('');
+  const prog = (id) => d.turnos.flatMap((t) => t.pacientes).find((x) => x.programa.id === id);
+  const ses = (id) => d.turnos.flatMap((t) => t.pacientes).map((x) => x.sessao).find((s) => s?.id === id);
+  $('#hdEscala').querySelectorAll('[data-hd-ini]').forEach((b) => b.onclick = run(() => hdIniciar(prog(b.dataset.hdIni).programa, d.maquinas)));
+  $('#hdEscala').querySelectorAll('[data-hd-falta]').forEach((b) => b.onclick = run(() => hdFalta(prog(b.dataset.hdFalta).programa, d.data)));
+  $('#hdEscala').querySelectorAll('[data-hd-fim]').forEach((b) => b.onclick = run(() => hdFinalizar(ses(b.dataset.hdFim))));
+  $('#hdEscala').querySelectorAll('[data-hd-desinf]').forEach((b) => b.onclick = run(() => hdDesinfetar(ses(b.dataset.hdDesinf))));
+  $('#hdMaquinas').innerHTML = table([
+    ['Máquina', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.modelo)}<div class="sub">série ${esc(x.serie)}</div>`], ['Dedicação', (x) => (x.dedicada === 'hbv' ? '<span class="ps-alerta">HBV</span>' : 'Comum')],
+    ['Estado', (x) => `${hdEstado(x.estado)}${x.nota && x.situacao !== 'ativa' ? `<div class="sub">${esc(x.nota)}</div>` : ''}`], ['Última desinfecção', (x) => (x.ultima_desinfeccao ? dataHora(x.ultima_desinfeccao) : '—')],
+    ['Sessões (30 dias)', (x) => x.sessoes_30_dias], ['', (x) => (state.me.papel === 'admin' ? `<button class="sm" data-hd-mq="${x.id}">Situação</button>` : '')],
+  ], d.maquinas);
+  $('#hdMaquinas').querySelectorAll('[data-hd-mq]').forEach((b) => b.onclick = run(async () => {
+    const x = d.maquinas.find((y) => y.id === b.dataset.hdMq);
+    const f = await ask(`Máquina ${x.codigo}`, '', [{ name: 'situacao', label: 'Situação', options: [['ativa', 'Ativa'], ['manutencao', 'Manutenção'], ['inativa', 'Inativa']], value: x.situacao }, { name: 'nota', label: 'Motivo / observação', required: true }]);
+    if (!f) return; await api('POST', `/dialysis/machines/${x.id}/status`, f); toast('Situação da máquina atualizada'); loadDialysis();
+  }));
+  $('#hdProgramas').innerHTML = table([
+    ['Paciente', (x) => `<b>${esc(x.codigo)}</b> ${esc(x.paciente.nome)}<div class="sub">${esc(x.nefrologista)}</div>`],
+    ['Escala', (x) => `${esc(HD_ESCALA[x.prescricao.escala])}<div class="sub">${x.prescricao.turno}º turno · ${x.prescricao.duracao_min} min</div>`],
+    ['Acesso', (x) => `${esc(HD_ACESSO[x.acesso.tipo])}<div class="sub ${x.acesso.tipo.startsWith('cateter') && x.acesso.dias > 90 ? 'ps-alerta' : ''}">${x.acesso.dias} dia(s)</div>`],
+    ['Sorologia', (x) => `${x.sorologia.hbsag === 'reagente' ? '<span class="ps-alerta">HBsAg+</span> ' : ''}${x.sorologia.anti_hcv === 'reagente' ? '<span class="ps-alerta">HCV+</span> ' : ''}<div class="sub ${x.sorologia.vencida ? 'ps-alerta' : ''}">vence ${hdData(x.sorologia.vence)}</div>`],
+    ['Último exame', (x) => (x.exames[0] ? `Kt/V ${hdN(x.exames[0].ktv, 2)} · URR ${hdN(x.exames[0].urr)}%<div class="sub ${x.exames[0].fora_da_meta.length ? 'ps-alerta' : ''}">${esc(x.exames[0].mes.split('-').reverse().join('/'))}${x.exames[0].fora_da_meta.length ? ' · fora da meta' : ''}</div>` : '—')],
+    ['Situação', (x) => badge(x.situacao)], ['', (x) => `<button class="sm" data-hd-abrir="${x.id}">Abrir</button>`],
+  ], l.programas);
+  document.querySelectorAll('#tab-hemodialise [data-hd-abrir]').forEach((b) => b.onclick = (e) => { e.preventDefault(); hdDetalhe(b.dataset.hdAbrir); });
+});
+const hdDetalhe = run(async (id) => {
+  const p = await api('GET', `/dialysis/patients/${id}`);
+  hdAberto = id;
+  const ativo = p.situacao === 'ativo', pr = p.prescricao, so = p.sorologia, u = p.ultimos_30_dias;
+  $('#hdDet').hidden = false;
+  $('#hdDet').innerHTML = `<h3>${esc(p.codigo)} · ${esc(p.paciente.nome)} ${badge(p.situacao)}</h3>
+    <p class="small">Nefrologista ${esc(p.nefrologista)} · no programa desde ${hdData(p.inicio)} · prontuário ${esc(p.paciente.prontuario ?? '—')}</p>
+    <p class="small"><b>Prescrição:</b> peso seco ${hdN(pr.peso_seco)} kg · ${pr.sessoes_semana}x/semana (${esc(HD_ESCALA[pr.escala])}, ${pr.turno}º turno) · ${pr.duracao_min} min · Qb ${pr.fluxo_sangue} · Qd ${pr.fluxo_dialisato} mL/min · heparina ${pr.heparina_ui} UI</p>
+    <p class="small"><b>Acesso:</b> ${esc(HD_ACESSO[p.acesso.tipo])} desde ${hdData(p.acesso.desde)} (${p.acesso.dias} dias) · <b>Sorologia</b> de ${hdData(so.data)}: HBsAg ${hdRes(so.hbsag)}, anti-HCV ${hdRes(so.anti_hcv)}, anti-HIV ${hdRes(so.anti_hiv)} · <span class="${so.vencida ? 'ps-alerta' : ''}">vence ${hdData(so.vence)}</span></p>
+    ${p.alertas.map((a) => `<div class="small ps-alerta">⚠ ${esc(a)}</div>`).join('')}
+    ${p.encerramento ? `<p class="small"><b>Encerrado:</b> ${esc(p.encerramento.nota)} — ${esc(p.encerramento.por)} em ${dataHora(p.encerramento.em)}</p>` : ''}
+    <div class="ld-resumo"><div><b>${u.sessoes}</b>sessões em 30 dias</div><div class="${u.faltas ? 'warn' : ''}"><b>${u.faltas}</b>faltas</div><div><b>${u.interrompidas}</b>interrompidas</div>
+      <div><b>${u.intercorrencias}</b>intercorrências</div><div><b>${u.ganho_interdialitico_medio == null ? '—' : `${hdN(u.ganho_interdialitico_medio)} kg`}</b>ganho interdialítico médio</div></div>
+    <div class="toolbar">${ativo ? '<button class="sm" id="hdPresc">Ajustar prescrição</button><button class="sm" id="hdSoro">Nova sorologia</button><button class="sm" id="hdExame">Exames do mês</button>' : ''}
+      ${ativo && hdRec() ? '<button class="sm" id="hdEncerrar">Encerrar programa</button>' : ''}<button class="sm" id="hdFechar">Fechar</button></div>
+    <h4>Exames mensais</h4>${table([['Mês', (l) => esc(l.mes.split('-').reverse().join('/'))], ['Kt/V', (l) => `<span class="${l.ktv < 1.2 ? 'ps-alerta' : ''}">${hdN(l.ktv, 2)}</span>`],
+      ['URR', (l) => `<span class="${l.urr < 65 ? 'ps-alerta' : ''}">${hdN(l.urr)}%</span>`], ['Ureia pré/pós', (l) => `${hdN(l.ureia_pre)} / ${hdN(l.ureia_pos)}`], ['Hb', (l) => hdN(l.hemoglobina)], ['Albumina', (l) => hdN(l.albumina)],
+      ['Fósforo', (l) => hdN(l.fosforo)], ['Potássio', (l) => hdN(l.potassio)], ['Fora da meta', (l) => (l.fora_da_meta.length ? `<span class="ps-alerta small">${esc(l.fora_da_meta.join('; '))}</span>` : '—')]], p.exames)}
+    <h4>Sessões (30 dias)</h4>${table([['Data', (s) => `${hdData(s.data)}<div class="sub">${s.turno}º turno</div>`], ['Máquina', (s) => (s.maquina ? esc(s.maquina.codigo) : '—')],
+      ['Peso pré → pós', (s) => (s.peso_pre != null ? `${hdN(s.peso_pre)} → ${s.peso_pos != null ? hdN(s.peso_pos) : '…'} kg` : '—')], ['PA', (s) => (s.pa_pre ? `${esc(s.pa_pre)} → ${esc(s.pa_pos ?? '…')}` : '—')],
+      ['UF', (s) => (s.uf_ml != null ? `${s.uf_ml} mL<div class="sub ${s.taxa_uf > 13 ? 'ps-alerta' : ''}">${hdN(s.taxa_uf)} mL/kg/h · ${s.duracao_min} min</div>` : s.meta_uf_ml != null ? `meta ${s.meta_uf_ml} mL` : '—')],
+      ['Situação', (s) => `${badge(s.situacao)}${s.intercorrencias.length ? `<div class="sub ps-alerta">${s.intercorrencias.map((c) => esc(HD_COMP[c])).join(', ')}</div>` : ''}${s.interrupcao ? `<div class="sub">${esc(s.interrupcao)}</div>` : ''}${s.falta ? `<div class="sub">${esc(s.falta)}</div>` : ''}`],
+      ['', (s) => hdBotoes(s)]], p.sessoes)}`;
+  const acao = (sel, fn) => { if ($(sel)) $(sel).onclick = run(fn); };
+  $('#hdFechar').onclick = () => { $('#hdDet').hidden = true; hdAberto = null; };
+  $('#hdDet').querySelectorAll('[data-hd-fim]').forEach((b) => b.onclick = run(() => hdFinalizar(p.sessoes.find((s) => s.id === b.dataset.hdFim))));
+  $('#hdDet').querySelectorAll('[data-hd-desinf]').forEach((b) => b.onclick = run(() => hdDesinfetar(p.sessoes.find((s) => s.id === b.dataset.hdDesinf))));
+  acao('#hdPresc', async () => {
+    const f = await ask('Ajustar prescrição', '<p class="muted small">Altere só o que mudou. Mudar o acesso pede a data do novo acesso.</p>', [
+      { name: 'peso_seco', label: 'Peso seco (kg)', type: 'number', step: '0.1', value: pr.peso_seco }, { name: 'duracao_min', label: 'Duração (min)', type: 'number', step: '1', value: pr.duracao_min },
+      { name: 'fluxo_sangue', label: 'Fluxo de sangue (mL/min)', type: 'number', step: '1', value: pr.fluxo_sangue }, { name: 'fluxo_dialisato', label: 'Fluxo de dialisato (mL/min)', type: 'number', step: '1', value: pr.fluxo_dialisato },
+      { name: 'heparina_ui', label: 'Heparina (UI)', type: 'number', step: '1', value: pr.heparina_ui }, { name: 'escala', label: 'Escala', options: Object.entries(HD_ESCALA), value: pr.escala },
+      { name: 'turno', label: 'Turno', options: [['1', '1º'], ['2', '2º'], ['3', '3º']], value: pr.turno }, { name: 'acesso', label: 'Acesso', options: Object.entries(HD_ACESSO), value: p.acesso.tipo },
+      { name: 'acesso_desde', label: 'Acesso desde', type: 'date', value: p.acesso.desde }, { name: 'motivo', label: 'Motivo da mudança', required: true }]);
+    if (!f) return;
+    const b = { motivo: f.motivo };
+    const nums = { peso_seco: hdPeso(f.peso_seco), duracao_min: Number(f.duracao_min), fluxo_sangue: Number(f.fluxo_sangue), fluxo_dialisato: Number(f.fluxo_dialisato), heparina_ui: Number(f.heparina_ui), turno: Number(f.turno) };
+    for (const [k, v] of Object.entries(nums)) if (v !== pr[k]) b[k] = v;
+    if (f.escala !== pr.escala) b.escala = f.escala;
+    if (f.acesso !== p.acesso.tipo || f.acesso_desde !== p.acesso.desde) { b.acesso = f.acesso; b.acesso_desde = f.acesso_desde; }
+    await api('POST', `/dialysis/patients/${p.id}/prescription`, b); toast('Prescrição ajustada'); hdAtualizar();
+  });
+  acao('#hdSoro', async () => {
+    const r = [['nao_reagente', 'Não reagente'], ['reagente', 'Reagente']];
+    const f = await ask('Nova sorologia', `<p class="muted small">Validade de 90 dias. Uma soroconversão avisa a CCIH${so.hbsag === 'reagente' ? '' : ' (HBsAg reagente passa a exigir máquina HBV)'}.</p>`, [
+      { name: 'data_sorologia', label: 'Data da coleta', type: 'date', required: true, value: today() }, { name: 'hbsag', label: 'HBsAg', options: r, value: so.hbsag },
+      { name: 'anti_hcv', label: 'Anti-HCV', options: r, value: so.anti_hcv }, { name: 'anti_hiv', label: 'Anti-HIV', options: r, value: so.anti_hiv }]);
+    if (!f) return; const x = await api('POST', `/dialysis/patients/${p.id}/serology`, f); toast(x.aviso ?? 'Sorologia registrada', !!x.aviso); hdAtualizar();
+  });
+  acao('#hdExame', async () => {
+    const cs = p.sessoes.filter((s) => s.situacao === 'concluida');
+    if (!cs.length) return toast('Nenhuma sessão concluída nos últimos 30 dias para associar a coleta', true);
+    const f = await ask('Exames do mês', '<p class="muted small">Ureia pré e pós da sessão da coleta: o Kt/V (Daugirdas) usa a duração, a UF e o peso pós dessa sessão.</p>', [
+      { name: 'sessao_id', label: 'Sessão da coleta', options: cs.map((s) => [s.id, `${hdData(s.data)} · ${s.duracao_min} min · UF ${s.uf_ml} mL`]) },
+      { name: 'ureia_pre', label: 'Ureia pré (mg/dL)', type: 'number', step: 'any', required: true }, { name: 'ureia_pos', label: 'Ureia pós (mg/dL)', type: 'number', step: 'any', required: true },
+      { name: 'hemoglobina', label: 'Hemoglobina (g/dL)', type: 'number', step: 'any' }, { name: 'albumina', label: 'Albumina (g/dL)', type: 'number', step: 'any' },
+      { name: 'fosforo', label: 'Fósforo (mg/dL)', type: 'number', step: 'any' }, { name: 'potassio', label: 'Potássio (mEq/L)', type: 'number', step: 'any' }]);
+    if (!f) return;
+    const b = { sessao_id: f.sessao_id };
+    for (const k of ['ureia_pre', 'ureia_pos', 'hemoglobina', 'albumina', 'fosforo', 'potassio']) if (f[k]) b[k] = hdPeso(f[k]);
+    const x = await api('POST', '/dialysis/labs', b);
+    toast(`Kt/V ${hdN(x.exame.ktv, 2)} · URR ${hdN(x.exame.urr)}%${x.exame.fora_da_meta.length ? ` · ${x.exame.fora_da_meta.join('; ')}` : ''}`, !!x.exame.fora_da_meta.length); hdAtualizar();
+  });
+  acao('#hdEncerrar', async () => {
+    const f = await ask('Encerrar programa', '', [{ name: 'situacao', label: 'Motivo', options: Object.entries(HD_ENC) }, { name: 'nota', label: 'Observação', required: true }]);
+    if (!f) return; await api('POST', `/dialysis/patients/${p.id}/close`, f); toast('Programa encerrado'); hdAtualizar();
+  });
+});
+const hdAtualizar = () => { loadDialysis(); if (hdAberto) hdDetalhe(hdAberto); };
+$('#hdNovo').onclick = run(async () => {
+  const b = await ask('Novo paciente na hemodiálise', '<p class="muted small">Busque o paciente pelo nome, prontuário, CPF ou telefone (cadastre antes em Pacientes, se for novo).</p>', [{ name: 'busca', label: 'Paciente', required: true }]);
+  if (!b) return;
+  const { pacientes } = await api('GET', `/patients?busca=${encodeURIComponent(b.busca)}`);
+  if (!pacientes.length) return toast('Nenhum paciente encontrado', true);
+  const r = [['nao_reagente', 'Não reagente'], ['reagente', 'Reagente']];
+  const f = await ask('Novo paciente na hemodiálise', '<p class="muted small">Sorologia dos últimos 90 dias obrigatória. HBsAg reagente dialisa só em máquina dedicada HBV.</p>', [
+    { name: 'paciente_id', label: 'Paciente', options: pacientes.map((x) => [x.id, `${x.nome}${x.prontuario ? ` · ${x.prontuario}` : ''}`]) }, { name: 'nefrologista', label: 'Nefrologista', required: true },
+    { name: 'acesso', label: 'Acesso vascular', options: Object.entries(HD_ACESSO) }, { name: 'acesso_desde', label: 'Acesso desde', type: 'date', required: true },
+    { name: 'peso_seco', label: 'Peso seco (kg)', type: 'number', step: '0.1', required: true }, { name: 'duracao_min', label: 'Duração (min)', type: 'number', step: '1', value: 240 },
+    { name: 'fluxo_sangue', label: 'Fluxo de sangue (mL/min)', type: 'number', step: '1', value: 350 }, { name: 'fluxo_dialisato', label: 'Fluxo de dialisato (mL/min)', type: 'number', step: '1', value: 500 },
+    { name: 'heparina_ui', label: 'Heparina (UI)', type: 'number', step: '1', value: 5000 }, { name: 'escala', label: 'Escala', options: Object.entries(HD_ESCALA) },
+    { name: 'turno', label: 'Turno', options: [['1', '1º'], ['2', '2º'], ['3', '3º']] }, { name: 'data_sorologia', label: 'Data da sorologia', type: 'date', required: true },
+    { name: 'hbsag', label: 'HBsAg', options: r }, { name: 'anti_hcv', label: 'Anti-HCV', options: r }, { name: 'anti_hiv', label: 'Anti-HIV', options: r }, { name: 'inicio', label: 'Início no programa', type: 'date', value: today() }]);
+  if (!f) return;
+  const p = await api('POST', '/dialysis/patients', { ...f, peso_seco: hdPeso(f.peso_seco), duracao_min: Number(f.duracao_min), fluxo_sangue: Number(f.fluxo_sangue), fluxo_dialisato: Number(f.fluxo_dialisato),
+    heparina_ui: Number(f.heparina_ui), turno: Number(f.turno), sessoes_semana: 3, inicio: f.inicio || today() });
+  toast(`${p.codigo} incluído no programa`); loadDialysis(); hdDetalhe(p.id);
+});
+$('#hdMaquina').onclick = run(async () => {
+  const f = await ask('Nova máquina', '', [{ name: 'codigo', label: 'Código (ex.: M05)', required: true }, { name: 'modelo', label: 'Modelo', required: true }, { name: 'serie', label: 'Número de série', required: true },
+    { name: 'dedicada', label: 'Dedicação', options: [['comum', 'Comum'], ['hbv', 'Exclusiva HBsAg reagente']] }]);
+  if (!f) return; const m = await api('POST', '/dialysis/machines', f); toast(`Máquina ${m.codigo} cadastrada`); loadDialysis();
+});
+$('#hdRefresh').onclick = () => loadDialysis();
+$('#hdSituacao').onchange = () => loadDialysis();
+$('#hdDia').onchange = () => loadDialysis();
 
 // ------------------------------------------------------------------ Home Care
 const HC_CAT = { medico: 'Médico', enfermeiro: 'Enfermeiro', tecnico_enfermagem: 'Técnico de enfermagem', fisioterapia: 'Fisioterapia', fonoaudiologia: 'Fonoaudiologia', nutricao: 'Nutrição', psicologia: 'Psicologia' };
