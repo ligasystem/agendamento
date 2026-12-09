@@ -70,6 +70,7 @@ import * as lab from '../services/laboratorio.js';
 import * as jornadas from '../services/jornadas.js';
 import * as sso from '../services/sso.js';
 import * as tiss from '../services/tiss.js';
+import * as tissLotes from '../services/tissLotes.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -861,6 +862,48 @@ api.get('/tiss/guias/:id/xml', allow('faturamento', 'recepcao'), h(async (req, r
 api.post('/tiss/respostas', allow('faturamento', 'recepcao'), h(async (req, res) => {
   const b = tiss.respostaSchema.parse(req.body);
   res.json(await tx(req, (db) => tiss.importarResposta(db, req.ctx, b)));
+}));
+
+// lote de faturamento TISS (ADR-064): só faturamento (e admin)
+api.get('/tiss/faturamento', allow('faturamento'), h(async (req, res) => {
+  const q = tissLotes.prontasSchema.parse(req.query);
+  res.json(await tx(req, (db) => tissLotes.contasProntas(db, q)));
+}));
+api.post('/tiss/lotes', allow('faturamento'), h(async (req, res) => {
+  const b = tissLotes.loteSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tissLotes.gerarLote(db, req.ctx, b)));
+}));
+api.get('/tiss/lotes', allow('faturamento'), h(async (req, res) => {
+  const q = tissLotes.lotesSchema.parse(req.query);
+  res.json(await tx(req, (db) => tissLotes.listarLotes(db, q)));
+}));
+api.get('/tiss/lotes/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tissLotes.obterLote(db, id)));
+}));
+api.get('/tiss/lotes/:id/xml', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const f = await tx(req, (db) => tissLotes.xmlDoLote(db, id));
+  res.attachment(f.nome).set('Content-Type', 'application/xml; charset=ISO-8859-1').send(f.corpo);
+}));
+api.post('/tiss/lotes/:id/protocolo', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tissLotes.protocoloSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissLotes.registrarProtocolo(db, req.ctx, id, b)));
+}));
+api.post('/tiss/lotes/:id/recusa', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tissLotes.recusaSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissLotes.registrarRecusa(db, req.ctx, id, b)));
+}));
+api.post('/tiss/lotes/:id/cancelar', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tissLotes.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissLotes.cancelarLote(db, req.ctx, id, b)));
+}));
+api.post('/tiss/recibos', allow('faturamento'), h(async (req, res) => {
+  const b = tissLotes.reciboSchema.parse(req.body);
+  res.json(await tx(req, (db) => tissLotes.importarRecibo(db, req.ctx, b)));
 }));
 
 api.get('/insurers', allow('faturamento'), h(async (req, res) => {

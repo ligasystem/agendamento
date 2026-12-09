@@ -3891,6 +3891,122 @@ async function main() {
     const lst = await call('recepcao', 'GET', '/api/v1/tiss/guias?status=autorizada');
     check('lista de guias por situação', lst.body?.guias?.some((g: any) => g.id === g1.body.id) && lst.body.guias.every((g: any) => g.status === 'autorizada'));
     check('isolamento: outro hospital não vê a guia', (await call('recVida', 'GET', `/api/v1/tiss/guias/${g1.body.id}`)).status === 404);
+
+    section('98i. Lote de faturamento TISS: guias de cobrança SP/SADT e consulta no XSD, pendências, protocolo, recusa e cancelamento');
+    const xmlLote = async (url: string) => Buffer.from(await (await fetch(BASE + url, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).arrayBuffer());
+    // a RM autorizada é realizada → faturada
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${rm.body.id}/status`, { status: 'realizado' });
+    const contaRm = (await q1(`SELECT id, status FROM financial_records WHERE appointment_id = $1`, [rm.body.id]))[0];
+    check('RM realizada: conta faturada', contaRm?.status === 'faturado', contaRm);
+    // consulta do João com a Dra. Ana, autorizada à mão (guia e senha da operadora) e realizada
+    const c2Slots = (await avail('recepcao', { tipo: 'consulta', procedimento_codigo: '10101012-ONC1', telefone: JOAO, profissional_id: ana.id, data_inicio: weekday(61), data_fim: weekday(80), limite: 2 })).body?.resultados?.[0]?.slots;
+    const c2 = await call('recepcao', 'POST', '/api/v1/appointments', { slot_token: c2Slots?.[0]?.slot_token, paciente: { telefone: JOAO } });
+    await call('faturamento', 'PATCH', `/api/v1/appointments/${c2.body?.id}/authorization`, { status: 'autorizado', numero_guia: 'UNI-CONS-41', senha: 'SC4141' });
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${c2.body?.id}/status`, { status: 'realizado' });
+    const contaC2 = (await q1(`SELECT id, status FROM financial_records WHERE appointment_id = $1`, [c2.body?.id]))[0];
+    check('consulta autorizada e realizada: conta faturada', contaC2?.status === 'faturado', contaC2);
+
+    check('recepção não monta lote de faturamento → 403', (await call('recepcao', 'GET', '/api/v1/tiss/faturamento')).status === 403);
+    const pr1 = await call('faturamento', 'GET', `/api/v1/tiss/faturamento?convenio_id=${uni.id}`);
+    const itR = pr1.body?.contas?.find((c: any) => c.conta_id === contaRm.id), itC = pr1.body?.contas?.find((c: any) => c.conta_id === contaC2?.id);
+    check('contas prontas: RM como SP/SADT e consulta como guia de consulta, sem erro (só o aviso de não auditada)',
+          itR?.tipo_guia === 'sp_sadt' && itC?.tipo_guia === 'consulta' && ![...itR.pendencias, ...itC.pendencias].some((p: any) => p.nivel === 'erro')
+          && itR.pendencias.some((p: any) => p.campo === 'auditoria' && p.nivel === 'aviso'), [itR, itC]);
+
+    // carteirinha vencida antes do atendimento bloqueia
+    const joao = (await q1(`SELECT id, card_valid_until FROM patients WHERE name LIKE 'João%' AND insurer_id = $1`, [uni.id]))[0];
+    await q1(`UPDATE patients SET card_valid_until = '2020-01-31' WHERE id = $1`, [joao.id]);
+    const pr2 = await call('faturamento', 'GET', `/api/v1/tiss/faturamento?convenio_id=${uni.id}`);
+    check('carteirinha vencida → pendência de erro', pr2.body?.contas?.find((c: any) => c.conta_id === contaC2?.id)?.pendencias.some((p: any) => p.campo === 'paciente.carteirinha' && p.nivel === 'erro'));
+    const bloq = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'consulta', contas: [contaC2?.id] });
+    check('lote com conta pendente → 422 TISS_PENDENCIAS com a lista', bloq.status === 422 && bloq.body?.erro?.codigo === 'TISS_PENDENCIAS'
+          && bloq.body.erro.detalhes[0].pendencias.some((p: any) => p.campo === 'paciente.carteirinha'), bloq.body);
+    await q1(`UPDATE patients SET card_valid_until = $2 WHERE id = $1`, [joao.id, joao.card_valid_until]);
+    check('conta de outro tipo de guia → 422 TISS_CONTA_FORA', (await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'sp_sadt', contas: [contaC2?.id] })).body?.erro?.codigo === 'TISS_CONTA_FORA');
+
+    // lote SP/SADT
+    const l1 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'sp_sadt', contas: [contaRm.id] });
+    check('lote SP/SADT gerado: número de 8 dígitos, 1 guia, total da conta', l1.status === 201 && /^\d{8}$/.test(l1.body?.numero) && l1.body.guias === 1
+          && l1.body.status === 'gerado' && l1.body.itens[0].guia === g1.body.numero, l1.body);
+    const b1 = await xmlLote(l1.body.xml_url), lx1 = b1.toString('latin1');
+    check('lote SP/SADT válido no XSD oficial do TISS 4.03.00 (xmllint)', xsdOk(b1) === 'ok', xsdOk(b1));
+    check('hash do epílogo do lote confere', l1.body.hash === hashDe(lx1) && lx1.includes(`<ans:hash>${hashDe(lx1)}</ans:hash>`));
+    check('guia de cobrança: ENVIO_LOTE_GUIAS, mesmo número da solicitação, senha e guia da operadora, solicitante, exame (23), valor',
+          lx1.includes('<ans:tipoTransacao>ENVIO_LOTE_GUIAS</ans:tipoTransacao>') && lx1.includes(`<ans:numeroGuiaPrestador>${g1.body.numero}</ans:numeroGuiaPrestador>`)
+          && lx1.includes('<ans:senha>SNH778899</ans:senha>') && lx1.includes('<ans:numeroGuiaOperadora>OP-2026-555</ans:numeroGuiaOperadora>')
+          && lx1.includes('<ans:nomeProfissional>Dr. Solicitante Corrigido</ans:nomeProfissional>') && lx1.includes('<ans:tipoAtendimento>23</ans:tipoAtendimento>')
+          && lx1.includes(`<ans:valorTotalGeral>${l1.body.total.toFixed(2)}</ans:valorTotalGeral>`) && lx1.includes('<ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora>'));
+    check('conta já em lote não entra em outro → 422', (await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'sp_sadt', contas: [contaRm.id] })).body?.erro?.codigo === 'TISS_CONTA_FORA');
+    check('conta em lote sai das prontas', !(await call('faturamento', 'GET', `/api/v1/tiss/faturamento?convenio_id=${uni.id}`)).body?.contas?.some((c: any) => c.conta_id === contaRm.id));
+
+    // lote de consultas (todas as prontas do convênio)
+    const l2 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'consulta' });
+    const b2 = await xmlLote(l2.body?.xml_url ?? '/x'), lx2 = b2.toString('latin1');
+    check('lote de consultas válido no XSD, com a consulta do João (Dra. Ana, primeira consulta, guia da operadora)',
+          l2.status === 201 && Number(l2.body.numero) === Number(l1.body.numero) + 1 && xsdOk(b2) === 'ok' && l2.body.itens.some((i: any) => i.protocolo === c2.body.protocolo)
+          && lx2.includes('<ans:guiaConsulta>') && lx2.includes('<ans:tipoConsulta>1</ans:tipoConsulta>') && lx2.includes('<ans:numeroGuiaOperadora>UNI-CONS-41</ans:numeroGuiaOperadora>') && lx2.includes('<ans:CBOS>225121</ans:CBOS>'),
+          [l2.body, xsdOk(b2)]);
+    const numC2 = l2.body?.itens?.find((i: any) => i.protocolo === c2.body.protocolo)?.guia;
+    check('consulta sem guia de solicitação ganha número novo do mesmo sequencial', /^\d{8}$/.test(numC2 ?? '') && Number(numC2) > Number(g2.body.numero), numC2);
+    check('cancelar sem motivo → 400', (await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l2.body.id}/cancelar`, { motivo: 'x' })).status === 400);
+    const cn = await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l2.body.id}/cancelar`, { motivo: 'Valor da consulta reajustado' });
+    check('lote cancelado libera as contas', cn.body?.status === 'cancelado' && cn.body.itens.every((i: any) => !i.ativo)
+          && (await call('faturamento', 'GET', `/api/v1/tiss/faturamento?convenio_id=${uni.id}`)).body?.contas?.some((c: any) => c.conta_id === contaC2.id), cn.body);
+    check('protocolo em lote cancelado → 409', (await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l2.body.id}/protocolo`, { numero: 'P1' })).body?.erro?.codigo === 'TISS_LOTE_FECHADO');
+    const l3 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'consulta', contas: [contaC2.id] });
+    check('relote: mesma conta, mesmo número de guia, lote novo', l3.status === 201 && l3.body.itens[0].guia === numC2 && l3.body.numero !== l2.body.numero, l3.body);
+
+    // recibo da operadora
+    const recibo = (o: { lote?: string; protocolo?: string; valor?: string; erro?: string; hash?: string }) => {
+      const corpo = o.erro
+        ? `<ans:mensagemErro><ans:codigoGlosa>${o.erro}</ans:codigoGlosa><ans:descricaoGlosa>Arquivo fora do padrão</ans:descricaoGlosa></ans:mensagemErro>`
+        : `<ans:protocoloRecebimento><ans:registroANS>343889</ans:registroANS><ans:dadosPrestador><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:dadosPrestador>
+          <ans:numeroLote>${o.lote}</ans:numeroLote><ans:dataEnvioLote>2026-12-09</ans:dataEnvioLote>
+          <ans:detalheProtocolo><ans:numeroProtocolo>${o.protocolo}</ans:numeroProtocolo><ans:valorTotalProtocolo>${o.valor}</ans:valorTotalProtocolo>
+            <ans:dadosGuiasProtocolo><ans:dadosGuias><ans:numeroGuiaPrestador>${g1.body.numero}</ans:numeroGuiaPrestador>
+              <ans:dadosBeneficiario><ans:numeroCarteira>0 994 000012345678 0</ans:numeroCarteira><ans:atendimentoRN>N</ans:atendimentoRN></ans:dadosBeneficiario></ans:dadosGuias></ans:dadosGuiasProtocolo>
+          </ans:detalheProtocolo></ans:protocoloRecebimento>`;
+      const xml = `<?xml version="1.0" encoding="ISO-8859-1"?>
+<ans:mensagemTISS xmlns:ans="http://www.ans.gov.br/padroes/tiss/schemas">
+  <ans:cabecalho>
+    <ans:identificacaoTransacao><ans:tipoTransacao>PROTOCOLO_RECEBIMENTO</ans:tipoTransacao><ans:sequencialTransacao>9101</ans:sequencialTransacao>
+      <ans:dataRegistroTransacao>2026-12-09</ans:dataRegistroTransacao><ans:horaRegistroTransacao>11:00:00</ans:horaRegistroTransacao></ans:identificacaoTransacao>
+    <ans:origem><ans:registroANS>343889</ans:registroANS></ans:origem>
+    <ans:destino><ans:identificacaoPrestador><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:identificacaoPrestador></ans:destino>
+    <ans:Padrao>4.03.00</ans:Padrao>
+  </ans:cabecalho>
+  <ans:operadoraParaPrestador><ans:recebimentoLote>${corpo}</ans:recebimentoLote></ans:operadoraParaPrestador>
+  <ans:epilogo><ans:hash>HASH</ans:hash></ans:epilogo>
+</ans:mensagemTISS>`;
+      return xml.replace('HASH', o.hash ?? hashDe(xml));
+    };
+    const rc1 = recibo({ lote: l1.body.numero, protocolo: 'PRT-2026-90', valor: l1.body.total.toFixed(2) });
+    check('recibo de teste válido no XSD (a fixture é realista)', xsdOk(rc1) === 'ok', xsdOk(rc1));
+    const ir = await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rc1 });
+    check('recibo importado: lote protocolado com o número da operadora, sem avisos', ir.status === 200 && ir.body.lote.status === 'protocolado'
+          && ir.body.lote.protocolo === 'PRT-2026-90' && ir.body.lote.data_protocolo === '2026-12-09' && ir.body.avisos.length === 0, ir.body);
+    check('importar o mesmo recibo de novo não muda nada', (await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rc1 })).body?.lote?.status === 'protocolado');
+    check('lote protocolado não é cancelado → 409', (await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l1.body.id}/cancelar`, { motivo: 'Tentativa indevida' })).body?.erro?.codigo === 'TISS_LOTE_FECHADO');
+    check('recibo de lote que não é deste hospital → 404', (await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: recibo({ lote: '99999999', protocolo: 'X', valor: '1.00' }) })).body?.erro?.codigo === 'TISS_LOTE_DESCONHECIDO');
+    const rcErro = recibo({ erro: glosa });
+    check('recusa sem dizer qual lote → 422', (await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rcErro })).body?.erro?.codigo === 'TISS_INFORME_O_LOTE');
+    const rec = await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rcErro, lote_id: l3.body.id });
+    check('recusa da operadora: lote recusado com a glosa, contas liberadas', rec.body?.lote?.status === 'recusado' && rec.body.lote.codigo_recusa === glosa
+          && rec.body.lote.itens.every((i: any) => !i.ativo), rec.body);
+    const l4 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'consulta', contas: [contaC2.id] });
+    const p4 = await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l4.body?.id}/protocolo`, { numero: 'PRT-MANUAL-1', data: '2026-12-09' });
+    check('protocolo registrado à mão', p4.body?.status === 'protocolado' && p4.body.protocolo === 'PRT-MANUAL-1', p4.body);
+    const rcDiv = recibo({ lote: l4.body.numero, protocolo: 'PRT-MANUAL-1', valor: '1.00', hash: '0'.repeat(32) });
+    const dv = await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rcDiv });
+    check('recibo com valor divergente e hash que não confere → avisos', dv.status === 200 && dv.body.avisos.some((a: string) => /hash/.test(a)) && dv.body.avisos.some((a: string) => /R\$ 1\.00/.test(a)), dv.body);
+    const ls = await call('faturamento', 'GET', '/api/v1/tiss/lotes?status=protocolado');
+    check('lista de lotes por situação', ls.body?.lotes?.some((l: any) => l.id === l1.body.id) && ls.body.lotes.every((l: any) => l.status === 'protocolado'));
+    const auL = await call('admin', 'GET', `/api/v1/audit?entidade_id=${l1.body.id}`);
+    check('auditoria: lote gerado e protocolado', ['lote_gerado', 'lote_protocolado'].every((a) => auL.body?.eventos?.some((e: any) => e.acao === a)), auL.body?.eventos?.map((e: any) => e.acao));
+    const vidaVe = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM tiss_batches)::int + (SELECT count(*) FROM tiss_batch_items)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga lotes nem itens', vidaVe === 0, vidaVe);
   }
 
   section('99. Desempenho: consultas por leitura');
