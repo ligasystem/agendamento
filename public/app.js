@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,104 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Planejamento estratégico (planos 5W2H)
+const PJ_ORIG = { planejamento: 'Planejamento estratégico', auditoria: 'Auditoria', acreditacao: 'Acreditação', ouvidoria: 'Ouvidoria', seguranca_paciente: 'Segurança do paciente', indicador: 'Indicador', outros: 'Outros' };
+const PJ_EV = { criacao: 'Criação', andamento: 'Andamento', reprogramacao: 'Reprogramação', conclusao: 'Conclusão', cancelamento: 'Cancelamento' };
+const pjData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const pjAdm = () => state.me.papel === 'admin';
+let pjAberto = null;
+const pjBotoes = (a) => (['pendente', 'em_andamento'].includes(a.situacao)
+  ? `<button class="sm" data-pj-and="${a.id}">Andamento</button> <button class="sm primary" data-pj-ok="${a.id}">Concluir</button>${pjAdm() ? ` <button class="sm" data-pj-rep="${a.id}">Reprogramar</button> <button class="sm" data-pj-can="${a.id}">Cancelar</button>` : ''}` : '');
+const pjLigar = (raiz) => {
+  const acao = (attr, fn) => raiz.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(() => fn(b.getAttribute(attr))));
+  acao('data-pj-and', async (id) => {
+    const f = await ask('Andamento da ação', '', [{ name: 'progresso', label: 'Progresso (0 a 99%)', type: 'number', required: true }, { name: 'nota', label: 'O que foi feito', required: true }]);
+    if (!f) return; await api('POST', `/plans/actions/${id}/progress`, { progresso: Number(f.progresso), nota: f.nota }); toast('Andamento registrado'); pjAtualizar();
+  });
+  acao('data-pj-ok', async (id) => {
+    const f = await ask('Concluir ação', '', [{ name: 'evidencia', label: 'Evidência (o que comprova a conclusão)', required: true }, { name: 'custo_real', label: 'Custo real (R$)', type: 'number', step: '0.01' }]);
+    if (!f) return; await api('POST', `/plans/actions/${id}/done`, { evidencia: f.evidencia, ...(f.custo_real ? { custo_real: reaisCampo(f.custo_real) } : {}) }); toast('Ação concluída'); pjAtualizar();
+  });
+  acao('data-pj-rep', async (id) => {
+    const f = await ask('Reprogramar prazo', '<p class="muted small">O prazo original fica guardado e a reprogramação é contada.</p>', [{ name: 'prazo', label: 'Novo prazo', type: 'date', required: true }, { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return; await api('POST', `/plans/actions/${id}/reschedule`, f); toast('Prazo reprogramado'); pjAtualizar();
+  });
+  acao('data-pj-can', async (id) => {
+    const f = await ask('Cancelar ação', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return; await api('POST', `/plans/actions/${id}/cancel`, f); toast('Ação cancelada'); pjAtualizar();
+  });
+};
+const pjAcoesTabela = (acoes, comPlano) => table([
+  ...(comPlano ? [['Plano', (a) => `${esc(a.plano.codigo)}<div class="sub">${esc(a.plano.titulo)}</div>`]] : [['Nº', (a) => `<b>${a.numero}</b>`]]),
+  ['O quê / como', (a) => `${esc(a.o_que)}<div class="sub">${esc(a.como)}</div>`], ['Quem / onde', (a) => `${esc(a.quem)}<div class="sub">${esc(a.onde)}</div>`],
+  ['Prazo', (a) => `${pjData(a.prazo)}${a.reprogramacoes ? `<div class="sub">original ${pjData(a.prazo_original)} · ${a.reprogramacoes} reprog.</div>` : ''}${a.atrasada ? `<div class="ps-alerta">${a.dias_atraso} dia(s) de atraso</div>` : ''}`],
+  ['Progresso', (a) => `${badge(a.situacao)}<div class="sub">${a.progresso}%</div>`],
+  ['Quanto', (a) => `${brl(a.quanto.previsto)}${a.quanto.realizado != null ? `<div class="sub">real ${brl(a.quanto.realizado)}</div>` : ''}`],
+  ['', pjBotoes],
+], acoes);
+const loadPlans = run(async () => {
+  const [p, l] = await Promise.all([api('GET', '/plans/dashboard'), api('GET', `/plans?situacao=${$('#pjSituacao').value}`)]);
+  $('#pjResumo').innerHTML = `<div><b>${p.planos_ativos}</b>planos ativos</div><div><b>${p.acoes_abertas}</b>ações abertas</div>
+    <div class="${p.atrasadas ? 'err' : ''}"><b>${p.atrasadas}</b>atrasadas</div><div><b>${p.vencem_em_7_dias}</b>vencem em 7 dias</div>
+    <div><b>${p.no_prazo_original_pct ?? '—'}${p.no_prazo_original_pct != null ? '%' : ''}</b>concluídas no prazo original (12 meses)</div>
+    <div><b>${brl(p.custo.realizado)}</b>realizado de ${brl(p.custo.previsto)} previsto</div>`;
+  $('#pjProximas').innerHTML = pjAcoesTabela(p.proximas, true);
+  pjLigar($('#pjProximas'));
+  $('#pjResp').innerHTML = table([['Responsável', (r) => esc(r.quem)], ['Abertas', (r) => r.abertas], ['Atrasadas', (r) => (r.atrasadas ? `<span class="ps-alerta">${r.atrasadas}</span>` : 0)]], p.por_responsavel);
+  $('#pjPlanos').innerHTML = table([
+    ['Plano', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${esc(x.titulo)}</div>`], ['Origem', (x) => `${esc(PJ_ORIG[x.origem])}${x.referencia ? `<div class="sub">${esc(x.referencia)}</div>` : ''}`],
+    ['Responsável', (x) => esc(x.responsavel)], ['Período', (x) => `${pjData(x.inicio)} a ${pjData(x.fim)}`],
+    ['Andamento', (x) => `${x.resumo.concluidas}/${x.resumo.acoes} ações (${x.resumo.concluido_pct}%)${x.resumo.atrasadas ? `<div class="ps-alerta">${x.resumo.atrasadas} atrasada(s)</div>` : ''}`],
+    ['Situação', (x) => badge(x.situacao)], ['', (x) => `<button class="sm" data-pj-abrir="${x.id}">Abrir</button>`],
+  ], l.planos);
+  document.querySelectorAll('#pjPlanos [data-pj-abrir]').forEach((b) => b.onclick = () => pjDetalhe(b.dataset.pjAbrir));
+});
+const pjDetalhe = run(async (id) => {
+  const p = await api('GET', `/plans/${id}`);
+  pjAberto = id;
+  const ativo = p.situacao === 'ativo';
+  $('#pjDet').hidden = false;
+  $('#pjDet').innerHTML = `<h3>${esc(p.codigo)} · ${esc(p.titulo)} ${badge(p.situacao)}</h3>
+    <p class="small"><b>Objetivo:</b> ${esc(p.objetivo)}</p>
+    <p class="small">${esc(PJ_ORIG[p.origem])}${p.referencia ? ` (${esc(p.referencia)})` : ''} · responsável ${esc(p.responsavel)} · ${pjData(p.inicio)} a ${pjData(p.fim)}
+      · ${p.resumo.concluidas}/${p.resumo.acoes} ações · progresso médio ${p.resumo.progresso_medio}% · ${brl(p.resumo.custo_realizado)} de ${brl(p.resumo.custo_previsto)}</p>
+    ${p.encerramento ? `<p class="small">${p.situacao === 'concluido' ? 'Balanço' : 'Motivo'}: ${esc(p.encerramento.nota)} — ${esc(p.encerramento.por)}</p>` : ''}
+    <div class="toolbar">${ativo && pjAdm() ? '<button class="sm primary" id="pjNovaAcao">Nova ação 5W2H</button><button class="sm" id="pjConcluir">Concluir plano</button><button class="sm" id="pjCancelar">Cancelar plano</button>' : ''}<button class="sm" id="pjFechar">Fechar</button></div>
+    ${pjAcoesTabela(p.acoes, false)}
+    <h4>Histórico</h4>${table([['Quando', (h) => dataHora(h.em)], ['Ação', (h) => h.numero], ['Etapa', (h) => esc(PJ_EV[h.tipo])], ['Nota', (h) => `${esc(h.nota)}${h.progresso != null ? ` <span class="sub">(${h.progresso}%)</span>` : ''}`], ['Por', (h) => esc(h.por)]],
+      p.acoes.flatMap((a) => a.historico.map((h) => ({ ...h, numero: a.numero }))).sort((x, y) => (x.em < y.em ? 1 : -1)).slice(0, 40))}`;
+  pjLigar($('#pjDet'));
+  $('#pjFechar').onclick = () => { $('#pjDet').hidden = true; pjAberto = null; };
+  if (ativo && pjAdm()) {
+    $('#pjNovaAcao').onclick = run(async () => {
+      const f = await ask('Nova ação (5W2H)', `<p class="muted small">Prazo entre ${pjData(p.inicio)} e ${pjData(p.fim)}.</p>`, [
+        { name: 'o_que', label: 'O quê (what)', required: true }, { name: 'por_que', label: 'Por quê (why)', required: true }, { name: 'onde', label: 'Onde (where)', required: true },
+        { name: 'quem', label: 'Quem (who)', required: true }, { name: 'prazo', label: 'Quando (when)', type: 'date', required: true }, { name: 'como', label: 'Como (how)', required: true },
+        { name: 'quanto', label: 'Quanto custa (how much, R$)', type: 'number', step: '0.01' }]);
+      if (!f) return; await api('POST', `/plans/${p.id}/actions`, { ...f, quanto: reaisCampo(f.quanto || 0) }); toast('Ação incluída'); pjAtualizar();
+    });
+    $('#pjConcluir').onclick = run(async () => {
+      const f = await ask('Concluir plano', '', [{ name: 'balanco', label: 'Balanço: o objetivo foi atingido?', required: true }]);
+      if (!f) return; await api('POST', `/plans/${p.id}/complete`, f); toast('Plano concluído'); pjAtualizar();
+    });
+    $('#pjCancelar').onclick = run(async () => {
+      const f = await ask('Cancelar plano', '<p class="muted small">As ações em aberto também serão canceladas.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/plans/${p.id}/cancel`, f); toast('Plano cancelado'); pjAtualizar();
+    });
+  }
+});
+const pjAtualizar = () => { loadPlans(); if (pjAberto) pjDetalhe(pjAberto); };
+$('#pjNovo').onclick = run(async () => {
+  const f = await ask('Novo plano de ação', '', [{ name: 'titulo', label: 'Título', required: true }, { name: 'objetivo', label: 'Objetivo (meta mensurável)', required: true },
+    { name: 'origem', label: 'Origem', options: Object.entries(PJ_ORIG) }, { name: 'referencia', label: 'Referência (ex.: OUV-2026-000001, achado da auditoria)' },
+    { name: 'responsavel', label: 'Responsável pelo plano', required: true }, { name: 'inicio', label: 'Início', type: 'date', required: true, value: today() },
+    { name: 'fim', label: 'Fim', type: 'date', required: true }]);
+  if (!f) return; if (!f.referencia) delete f.referencia;
+  const p = await api('POST', '/plans', f); toast(`Plano ${p.codigo} criado`); loadPlans(); pjDetalhe(p.id);
+});
+$('#pjRefresh').onclick = () => loadPlans();
+$('#pjSituacao').onchange = () => loadPlans();
 
 // ------------------------------------------------------------------ Rouparia (enxoval, setores e lavanderia)
 const RO_CAT = { cama: 'Cama', banho: 'Banho', vestuario: 'Vestuário', cirurgico: 'Cirúrgico', outros: 'Outros' };

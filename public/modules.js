@@ -123,7 +123,7 @@ export const MODULOS = [
     subs: [
       { nome: 'BSC - Balanced Scorecard', desc: 'Objetivos, metas e indicadores por perspectiva.', status: 'em_breve' },
       { nome: 'EIS', desc: 'Painel executivo: ocupação, absenteísmo, cancelamentos e canais de agendamento.', status: 'integrado', ir: { tab: 'indicadores' } },
-      { nome: 'Planejamento Estratégico', desc: 'Planos de ação e acompanhamento.', status: 'em_breve' },
+      { nome: 'Planejamento Estratégico', desc: 'Planos de ação 5W2H com origem, responsável e prazos; andamento, reprogramação, conclusão com evidência e painel de atrasos.', status: 'integrado', ir: { tab: 'planejamento' } },
       { nome: 'Relatórios', desc: 'Agenda, faltas, financeiro e estoque por período, em CSV.', status: 'integrado', ir: { tab: 'relatorios' } },
       { nome: 'Indicadores Hospitalares', desc: 'Ocupação da grade e dos leitos, absenteísmo, cancelamentos e canal de origem.', status: 'integrado', ir: { tab: 'indicadores' } },
     ],

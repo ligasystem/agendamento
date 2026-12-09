@@ -226,6 +226,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Rouparia:** enxoval por local (central, setores, roupa suja, lavanderia) somando os movimentos; cota por setor com
   distribuição sugerida; coleta; remessa à lavanderia pesada em kg, retorno com relave e condenadas, encerramento com
   extravio; baixas com motivo; giro do enxoval e índice de perda. Ver ADR-044.
+- **Planejamento estratégico:** planos de ação com origem (planejamento, auditoria, acreditação, ouvidoria, segurança do
+  paciente, indicador), responsável e período; ações 5W2H dentro do período; andamento, conclusão com evidência e custo real,
+  reprogramação com motivo guardando o prazo original; painel de atrasos, % no prazo e custo. Ver ADR-045.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

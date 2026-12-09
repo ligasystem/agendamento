@@ -74,6 +74,7 @@
         <button data-tab="sac">SAC / Ouvidoria</button>
         <button data-tab="same">Arquivo (SAME)</button>
         <button data-tab="rouparia">Rouparia</button>
+        <button data-tab="planejamento">Planos de ação</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -739,6 +740,23 @@
         <div id="roRemessas"></div>
         <h3 class="mn-h">Baixas do mês</h3>
         <div id="roBaixas"></div>
+      </section>
+
+      <section id="tab-planejamento" class="tab" hidden>
+        <div class="toolbar">
+          <button id="pjNovo" class="primary" data-admin>Novo plano</button>
+          <select id="pjSituacao"><option value="ativo">Planos ativos</option><option value="concluido">Concluídos</option><option value="cancelado">Cancelados</option><option value="todos">Todos</option></select>
+          <button id="pjRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Plano com objetivo, origem e período; ações 5W2H (o quê, por quê, onde, quem, quando, como, quanto). Andamento e conclusão com evidência por qualquer equipe; criar, reprogramar e cancelar só o admin. O prazo original fica guardado.</p>
+        <div id="pjResumo" class="ld-resumo"></div>
+        <div id="pjDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Próximas ações</h3>
+        <div id="pjProximas"></div>
+        <h3 class="mn-h">Por responsável</h3>
+        <div id="pjResp"></div>
+        <h3 class="mn-h">Planos</h3>
+        <div id="pjPlanos"></div>
       </section>
 
       <section id="tab-sac" class="tab" hidden>
