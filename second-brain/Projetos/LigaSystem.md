@@ -165,6 +165,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] SUS AIH: laudo, autorização do gestor, internação e alta (motivo de saída, mudança de procedimento, longa permanência), lote por competência, retorno e reapresentação (migration 054) → [[ADR-054 SUS AIH]]
 - [x] Migration 054 aplicada no Supabase (09/12/2026), antes do merge do PR de SUS AIH
 - [ ] Em produção, emitir os laudos das próximas internações SUS (recepção, aba SUS AIH)
+- [x] Contabilidade: plano de contas, partidas dobradas e estorno, integração com o operacional, fechamento da competência, balancete, razão, DRE e balanço (migration 055) → [[ADR-055 Contabilidade]]
+- [x] Migration 055 aplicada no Supabase (09/12/2026), antes do merge do PR de Contabilidade
+- [ ] Em produção, o admin carrega o plano padrão e confere as contas de integração; o faturamento integra e fecha as competências (aba Contabilidade)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

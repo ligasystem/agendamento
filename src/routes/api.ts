@@ -89,6 +89,7 @@ import * as hd from '../services/hemodialise.js';
 import * as tpl from '../services/transplantes.js';
 import * as cd from '../services/confortoDietas.js';
 import * as aih from '../services/aih.js';
+import * as ctb from '../services/contabilidade.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -848,6 +849,72 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Contabilidade: plano de contas, lançamentos em partidas dobradas, integração com o operacional, fechamento e relatórios
+api.get('/accounting/dashboard', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => ctb.painel(db, req.ctx))); }));
+api.get('/accounting/accounts', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => ctb.listarContas(db))); }));
+api.post('/accounting/accounts/default', allow('admin'), h(async (req, res) => { res.status(201).json(await tx(req, (db) => ctb.carregarPlanoPadrao(db, req.ctx))); }));
+api.post('/accounting/accounts', allow('admin'), h(async (req, res) => {
+  const b = ctb.contaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ctb.criarConta(db, req.ctx, b)));
+}));
+api.patch('/accounting/accounts/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = ctb.editarContaSchema.parse(req.body);
+  res.json(await tx(req, (db) => ctb.editarConta(db, req.ctx, id, b)));
+}));
+api.put('/accounting/integration', allow('admin'), h(async (req, res) => {
+  const b = ctb.integracaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => ctb.definirIntegracao(db, req.ctx, b)));
+}));
+api.get('/accounting/entries', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.listarLancamentos(db, req.ctx, q)));
+}));
+api.post('/accounting/entries', allow('faturamento'), h(async (req, res) => {
+  const b = ctb.lancamentoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ctb.lancar(db, req.ctx, b)));
+}));
+api.get('/accounting/entries/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ctb.obterLancamento(db, id)));
+}));
+api.post('/accounting/entries/:id/reverse', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = ctb.estornoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ctb.estornar(db, req.ctx, id, b)));
+}));
+api.get('/accounting/integration/preview', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.competenciaSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.previaIntegracao(db, req.ctx, q.competencia)));
+}));
+api.post('/accounting/integration/run', allow('faturamento'), h(async (req, res) => {
+  const b = ctb.competenciaSchema.parse(req.body);
+  res.json(await tx(req, (db) => ctb.integrar(db, req.ctx, b)));
+}));
+api.get('/accounting/periods', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => ctb.listarPeriodos(db))); }));
+api.post('/accounting/periods/close', allow('faturamento'), h(async (req, res) => {
+  const b = ctb.competenciaSchema.parse(req.body);
+  res.json(await tx(req, (db) => ctb.fecharPeriodo(db, req.ctx, b)));
+}));
+api.post('/accounting/periods/reopen', allow('admin'), h(async (req, res) => {
+  const b = ctb.competenciaSchema.extend({ motivo: z.string().trim().min(5).max(500) }).parse(req.body);
+  res.json(await tx(req, (db) => ctb.reabrirPeriodo(db, req.ctx, b)));
+}));
+api.get('/accounting/reports/trial-balance', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.balancete(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/ledger', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.razaoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.razao(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/income', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.dre(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/balance-sheet', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.balancoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.balanco(db, req.ctx, q)));
 }));
 
 // SUS AIH: laudo, autorização do gestor, internação, alta, lote por competência e retorno do SIH

@@ -3052,6 +3052,115 @@ async function main() {
   const ai_lst = (await call('recepcao', 'GET', `/api/v1/aih?situacao=todas&competencia=${ai_comp}`)).body;
   check('lista por competência', ai_lst?.aihs?.length === 2 && ai_lst.aihs.every((a: any) => a.competencia === ai_comp), ai_lst?.aihs?.map((a: any) => a.competencia));
 
+  section('11zx. Contabilidade: plano de contas, partidas dobradas, estorno, integração com o operacional, fechamento e relatórios');
+  const ct_get = (path: string, role: Parameters<typeof call>[0] = 'faturamento') => call(role, 'GET', `/api/v1/accounting${path}`);
+  const ct_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'faturamento') => call(role, 'POST', `/api/v1/accounting${path}`, b);
+  const ct_comp = today().slice(0, 7);
+  check('painel com plano vazio; recepção não acessa → 403', (await ct_get('/dashboard')).body?.plano_vazio === true && (await ct_get('/dashboard', 'recepcao')).status === 403);
+  check('faturamento não carrega o plano → 403', (await ct_post('/accounts/default', {})).status === 403);
+  const ct_pl = await ct_post('/accounts/default', {}, 'admin');
+  const ct_c = (codigo: string) => ct_pl.body?.contas?.find((c: any) => c.codigo === codigo);
+  check('plano padrão: grupos 1 a 5, analíticas, natureza e depreciação acumulada redutora; integração completa', ct_pl.status === 201 && ct_pl.body.contas.length > 40
+        && ct_c('1').tipo === 'sintetica' && ct_c('1.1.01.002').integracao === 'bancos' && ct_c('2.1.01.001').natureza === 'credora'
+        && ct_c('1.2.01.003').natureza === 'credora' && ct_c('1.2.01.003').redutora && ct_pl.body.integracao_pendente.length === 0, ct_pl.body?.integracao_pendente);
+  check('carregar de novo → 409', (await ct_post('/accounts/default', {}, 'admin')).body?.erro?.codigo === 'PLANO_JA_EXISTE');
+  const ct_nova = await ct_post('/accounts', { codigo: '1.1.01.003', nome: 'Aplicações financeiras', tipo: 'analitica' }, 'admin');
+  check('nova conta analítica (natureza do pai); código repetido, pai analítico e pai inexistente → 4xx', ct_nova.status === 201 && ct_nova.body.natureza === 'devedora' && ct_nova.body.nivel === 4
+        && (await ct_post('/accounts', { codigo: '1.1.01.003', nome: 'Outra', tipo: 'analitica' }, 'admin')).body?.erro?.codigo === 'CODIGO_EM_USO'
+        && (await ct_post('/accounts', { codigo: '1.1.01.001.01', nome: 'Caixa da recepção', tipo: 'analitica' }, 'admin')).body?.erro?.codigo === 'PAI_ANALITICO'
+        && (await ct_post('/accounts', { codigo: '1.9.01', nome: 'Sem pai', tipo: 'sintetica' }, 'admin')).body?.erro?.codigo === 'CONTA_PAI_INEXISTENTE', ct_nova.body);
+  const BANCOS = ct_c('1.1.01.002')?.id, CAPITAL = ct_c('3.1.01.001')?.id, APLIC = ct_nova.body?.id, SALARIOS = ct_c('2.1.02.001')?.id, PESSOAL = ct_c('5.2.01.001')?.id;
+  const ct_lc = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'faturamento') => ct_post('/entries', { data: today(), historico: 'Integralização do capital social', ...b }, role);
+  check('lançamento: débito ≠ crédito → 422; conta sintética → 422; data futura → 422; recepção → 403',
+        (await ct_lc({ partidas: [{ conta_id: BANCOS, debito: 100000 }, { conta_id: CAPITAL, credito: 99999.99 }] })).body?.erro?.codigo === 'PARTIDAS_DESIGUAIS'
+        && (await ct_lc({ partidas: [{ conta_id: ct_c('1.1.01')?.id, debito: 10 }, { conta_id: CAPITAL, credito: 10 }] })).body?.erro?.codigo === 'CONTA_SINTETICA'
+        && (await ct_lc({ data: addD(today(), 1), partidas: [{ conta_id: BANCOS, debito: 10 }, { conta_id: CAPITAL, credito: 10 }] })).body?.erro?.codigo === 'DATA_FUTURA'
+        && (await ct_lc({ partidas: [{ conta_id: BANCOS, debito: 10 }, { conta_id: CAPITAL, credito: 10 }] }, 'recepcao')).status === 403);
+  check('partida com débito e crédito juntos → 400', (await ct_lc({ partidas: [{ conta_id: BANCOS, debito: 10, credito: 10 }, { conta_id: CAPITAL, credito: 10 }] })).status === 400);
+  const ct_l1 = await ct_lc({ partidas: [{ conta_id: BANCOS, debito: 100000 }, { conta_id: CAPITAL, credito: 100000 }] });
+  check('integralização do capital: LC-AAAA-NNNNNN, manual, 2 partidas', ct_l1.status === 201 && /^LC-\d{4}-\d{6}$/.test(ct_l1.body.codigo) && ct_l1.body.origem === 'manual'
+        && ct_l1.body.valor === 100000 && ct_l1.body.partidas.length === 2 && ct_l1.body.partidas[0].debito === 100000, ct_l1.body);
+  const ct_l2 = await ct_lc({ historico: 'Aplicação em CDB', partidas: [{ conta_id: APLIC, debito: 20000 }, { conta_id: BANCOS, credito: 20000 }] });
+  const ct_l3 = await ct_lc({ historico: 'Folha do mês', partidas: [{ conta_id: PESSOAL, debito: 30000.5 }, { conta_id: SALARIOS, credito: 25000.5 }, { conta_id: BANCOS, credito: 5000 }] });
+  check('lançamento com 3 partidas (1 débito, 2 créditos)', ct_l3.status === 201 && ct_l3.body.partidas.length === 3 && ct_l3.body.valor === 30000.5, ct_l3.body);
+  const ct_es = await ct_post(`/entries/${ct_l2.body?.id}/reverse`, { motivo: 'Aplicação não realizada pelo banco' });
+  check('estorno: lançamento inverso, original estornado; de novo → 409; estorno do estorno → 422', ct_es.status === 201 && ct_es.body.origem === 'estorno'
+        && ct_es.body.estorno_de === ct_l2.body?.codigo && ct_es.body.partidas.find((p: any) => p.conta.id === APLIC)?.credito === 20000
+        && (await ct_get(`/entries/${ct_l2.body?.id}`)).body?.situacao === 'estornado'
+        && (await ct_post(`/entries/${ct_l2.body?.id}/reverse`, { motivo: 'Outra vez o estorno' })).body?.erro?.codigo === 'JA_ESTORNADO'
+        && (await ct_post(`/entries/${ct_es.body?.id}/reverse`, { motivo: 'Estornar o estorno' })).body?.erro?.codigo === 'ESTORNO_DE_ESTORNO', ct_es.body);
+
+  // integração com o operacional
+  const ct_t1 = (await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Manutenção do gerador (contábil)', categoria: 'servicos', valor: 1500, vencimento: today() })).body?.titulos?.[0];
+  const ct_t2 = (await call('faturamento', 'POST', '/api/v1/payables', { descricao: 'Taxa de alvará (contábil)', categoria: 'impostos', valor: 300, vencimento: today() })).body?.titulos?.[0];
+  await call('faturamento', 'POST', `/api/v1/payables/${ct_t1?.id}/pay`, { data_pagamento: today(), valor_pago: 1530.25, forma: 'pix' });
+  const ct_pv = (await ct_get(`/integration/preview?competencia=${ct_comp}`)).body;
+  check('prévia: provisões e pagamento dos títulos novos entre os fatos pendentes', ct_pv?.pendentes >= 3 && ct_pv.por_origem.contas_pagar_provisao?.quantidade >= 2
+        && ct_pv.fatos.some((f: any) => /Manutenção do gerador/.test(f.historico) && f.origem === 'contas_pagar_pagamento' && f.valor === 1530.25), ct_pv?.por_origem);
+  check('integração de competência futura → 422; recepção → 403', (await ct_post('/integration/run', { competencia: `${Number(ct_comp.slice(0, 4)) + 1}-01` })).body?.erro?.codigo === 'COMPETENCIA_FUTURA'
+        && (await ct_post('/integration/run', { competencia: ct_comp }, 'recepcao')).status === 403);
+  const ct_in = await ct_post('/integration/run', { competencia: ct_comp });
+  check('integração: lança todos os pendentes', ct_in.status === 200 && ct_in.body.lancamentos === ct_pv.pendentes && ct_in.body.por_origem.contas_pagar_provisao >= 2, ct_in.body);
+  check('integrar de novo não duplica', (await ct_post('/integration/run', { competencia: ct_comp })).body?.lancamentos === 0
+        && (await ct_get(`/integration/preview?competencia=${ct_comp}`)).body?.pendentes === 0);
+  const ct_ls = (await ct_get(`/entries?competencia=${ct_comp}&origem=contas_pagar_pagamento`)).body?.lancamentos ?? [];
+  const ct_pg = ct_ls.find((l: any) => /Manutenção do gerador/.test(l.historico));
+  check('pagamento com juros: D fornecedores 1.500, D despesas financeiras 30,25, C bancos 1.530,25', ct_pg?.valor === 1530.25
+        && ct_pg.partidas.some((p: any) => p.conta.codigo === '2.1.01.001' && p.debito === 1500) && ct_pg.partidas.some((p: any) => p.conta.codigo === '5.3.01.001' && p.debito === 30.25)
+        && ct_pg.partidas.some((p: any) => p.conta.codigo === '1.1.01.002' && p.credito === 1530.25), ct_pg);
+  await call('admin', 'POST', `/api/v1/payables/${ct_t2?.id}/cancel`, { motivo: 'Lançado em duplicidade' });
+  const ct_pv2 = (await ct_get(`/integration/preview?competencia=${ct_comp}`)).body;
+  check('título cancelado depois de provisionado: estorno pendente', ct_pv2?.a_estornar === 1 && ct_pv2.estornos[0].motivo === 'Conta a pagar cancelada', ct_pv2);
+  check('fechar com estorno pendente → 422', (await ct_post('/periods/close', { competencia: ct_comp })).body?.erro?.codigo === 'INTEGRACAO_PENDENTE');
+  const ct_in2 = await ct_post('/integration/run', { competencia: ct_comp });
+  check('integração estorna a provisão do título cancelado', ct_in2.body?.estornados?.length === 1 && ct_in2.body.lancamentos === 0, ct_in2.body);
+
+  // relatórios
+  const ct_bl = (await ct_get(`/reports/trial-balance?de=${ct_comp}&ate=${ct_comp}`)).body;
+  const ct_bc = (cod: string) => ct_bl?.contas?.find((c: any) => c.codigo === cod);
+  check('balancete: débitos = créditos; capital 100.000 credor; aplicações zeradas pelo estorno; sintética soma as filhas', ct_bl?.totais?.fechado === true
+        && ct_bc('3.1.01.001')?.saldo_atual === 100000 && ct_bc('1.1.01.003')?.saldo_atual === 0 && ct_bc('1.1.01.003')?.debitos === 20000
+        && Math.abs(ct_bc('1.1.01')?.saldo_atual - (ct_bc('1.1.01.001')?.saldo_atual ?? 0) - ct_bc('1.1.01.002')?.saldo_atual - ct_bc('1.1.01.003')?.saldo_atual) < 0.005, ct_bl?.totais);
+  const ct_rz = (await ct_get(`/reports/ledger?conta_id=${BANCOS}&de=${ct_comp}&ate=${ct_comp}`)).body;
+  check('razão de bancos: saldo corrido igual ao balancete', ct_rz?.movimentos?.length >= 4 && ct_rz.saldo_final === ct_bc('1.1.01.002')?.saldo_atual
+        && ct_rz.movimentos[0].saldo !== undefined, { final: ct_rz?.saldo_final, balancete: ct_bc('1.1.01.002')?.saldo_atual });
+  check('razão de conta sintética → 422', (await ct_get(`/reports/ledger?conta_id=${ct_c('1.1')?.id}&de=${ct_comp}&ate=${ct_comp}`)).body?.erro?.codigo === 'CONTA_SINTETICA');
+  const ct_dr = (await ct_get(`/reports/income?de=${ct_comp}&ate=${ct_comp}`)).body;
+  check('DRE: resultado = receitas − custos e despesas; pessoal e juros nas despesas', ct_dr && Math.abs(ct_dr.resultado - (ct_dr.total_receitas - ct_dr.total_custos_despesas)) < 0.005
+        && ct_dr.despesas.find((x: any) => x.codigo === '5.2')?.contas.some((c: any) => c.codigo === '5.2.01.001' && c.valor >= 30000.5)
+        && ct_dr.despesas.find((x: any) => x.codigo === '5.3')?.valor >= 30.25, ct_dr?.despesas);
+  const ct_bp = (await ct_get(`/reports/balance-sheet?competencia=${ct_comp}`)).body;
+  check('balanço: ativo = passivo + PL (com o resultado do exercício)', ct_bp?.fechado === true && ct_bp.patrimonio_liquido.resultado_do_exercicio === ct_dr.resultado
+        && ct_bp.ativo.total === ct_bp.passivo_mais_pl, { ativo: ct_bp?.ativo?.total, ppl: ct_bp?.passivo_mais_pl });
+
+  // contas: inativação e integração
+  const ct_i1 = await call('admin', 'PATCH', `/api/v1/accounting/accounts/${CAPITAL}`, { ativa: false });
+  const ct_i2 = await call('admin', 'PATCH', `/api/v1/accounting/accounts/${BANCOS}`, { ativa: false });
+  const ct_i3 = await call('admin', 'PATCH', `/api/v1/accounting/accounts/${APLIC}`, { ativa: false });
+  check('inativar: conta com saldo → 422; conta de integração → 422; aplicações zeradas → ok', ct_i1.body?.erro?.codigo === 'SALDO_NAO_ZERADO'
+        && ct_i2.body?.erro?.codigo === 'CONTA_DE_INTEGRACAO' && ct_i3.body?.ativa === false, [ct_i1.body, ct_i2.body, ct_i3.body]);
+  const ct_i4 = await ct_lc({ partidas: [{ conta_id: APLIC, debito: 10 }, { conta_id: BANCOS, credito: 10 }] });
+  const ct_i5 = await call('admin', 'PUT', '/api/v1/accounting/integration', { chave: 'caixa', conta_id: BANCOS });
+  check('lançar em conta inativa → 422; integrar caixa numa conta que já integra bancos → 409', ct_i4.body?.erro?.codigo === 'CONTA_INATIVA'
+        && ct_i5.body?.erro?.codigo === 'CONTA_EM_USO', [ct_i4.body, ct_i5.body?.erro ?? ct_i5.status]);
+
+  // fechamento
+  const ct_fc = await ct_post('/periods/close', { competencia: ct_comp });
+  check('competência fechada com o balancete batendo; de novo → 409', ct_fc.body?.situacao === 'fechado' && ct_fc.body.balancete.fechado === true
+        && (await ct_post('/periods/close', { competencia: ct_comp })).body?.erro?.codigo === 'PERIODO_JA_FECHADO', ct_fc.body);
+  check('competência fechada: lançamento, estorno e integração → 422', (await ct_lc({ partidas: [{ conta_id: BANCOS, debito: 10 }, { conta_id: CAPITAL, credito: 10 }] })).body?.erro?.codigo === 'PERIODO_FECHADO'
+        && (await ct_post(`/entries/${ct_l3.body?.id}/reverse`, { motivo: 'Folha lançada errada' })).body?.erro?.codigo === 'PERIODO_FECHADO'
+        && (await ct_post('/integration/run', { competencia: ct_comp })).body?.erro?.codigo === 'PERIODO_FECHADO');
+  check('reabrir: faturamento → 403; admin sem motivo → 400', (await ct_post('/periods/reopen', { competencia: ct_comp, motivo: 'Ajuste da folha' })).status === 403
+        && (await ct_post('/periods/reopen', { competencia: ct_comp }, 'admin')).status === 400);
+  const ct_rb = await ct_post('/periods/reopen', { competencia: ct_comp, motivo: 'Ajuste da folha de pagamento' }, 'admin');
+  check('reaberta pelo admin com motivo: lançamento volta a ser aceito', ct_rb.body?.situacao === 'reaberto'
+        && (await ct_lc({ historico: 'Ajuste da folha', partidas: [{ conta_id: SALARIOS, debito: 0.5 }, { conta_id: PESSOAL, credito: 0.5 }] })).status === 201, ct_rb.body);
+  const ct_pe = (await ct_get('/periods')).body?.periodos?.find((p: any) => p.competencia === ct_comp);
+  const ct_pn = (await ct_get('/dashboard')).body;
+  check('períodos e painel: reaberto com motivo, lançamentos do mês, balancete batendo', ct_pe?.situacao === 'reaberto' && ct_pe.motivo_reabertura === 'Ajuste da folha de pagamento'
+        && ct_pn?.plano_vazio === false && ct_pn.lancamentos_no_mes >= 6 && ct_pn.balancete_fechado === true && ct_pn.integracao_sem_conta.length === 0, ct_pn);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

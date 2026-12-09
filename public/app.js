@@ -171,7 +171,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2202,6 +2202,145 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Contabilidade
+const CT_ORIGEM = { manual: 'manual', contas_pagar_provisao: 'provisão de conta a pagar', contas_pagar_pagamento: 'pagamento de conta a pagar', particular: 'receita particular',
+  convenio: 'recebimento de convênio', depreciacao: 'depreciação', estorno: 'estorno' };
+const ctMoeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+const ctAdm = () => state.me.papel === 'admin';
+const ctState = { contas: [] };
+const ctAnaliticas = () => ctState.contas.filter((c) => c.tipo === 'analitica' && c.ativa).map((c) => [c.id, `${c.codigo} · ${c.nome}`]);
+const loadAccounting = run(async () => {
+  const comp = ($('#ctComp').value ||= today().slice(0, 7));
+  const [p, pl] = await Promise.all([api('GET', '/accounting/dashboard'), api('GET', '/accounting/accounts')]);
+  ctState.contas = pl.contas;
+  $('#ctPlano').hidden = !(ctAdm() && p.plano_vazio);
+  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar']) $(id).hidden = p.plano_vazio;
+  $('#ctReabrir').hidden = !ctAdm() || p.plano_vazio; $('#ctNovaConta').hidden = !ctAdm() || p.plano_vazio;
+  if (p.plano_vazio) {
+    $('#ctResumo').innerHTML = '<div class="warn"><b>Plano vazio</b>carregue o plano de contas padrão (admin)</div>';
+    $('#ctConteudo').innerHTML = '<p class="muted small">Sem plano de contas: o admin carrega o plano padrão hospitalar e confere as contas de integração com o operacional.</p>';
+    return;
+  }
+  const pend = Object.entries(p.pendencias).filter(([, v]) => v.fatos || v.estornos);
+  const per = p.periodos.find((x) => x.competencia === comp);
+  $('#ctResumo').innerHTML = `<div class="${p.integracao_sem_conta.length ? 'err' : ''}"><b>${p.contas}</b>contas no plano${p.integracao_sem_conta.length ? ` · ${p.integracao_sem_conta.length} integração(ões) sem conta` : ''}</div>
+    <div class="${pend.length ? 'warn' : ''}"><b>${pend.reduce((s, [, v]) => s + v.fatos + v.estornos, 0)}</b>fatos do operacional a integrar${pend.length ? ` (${pend.map(([k]) => fmtComp(k)).join(', ')})` : ''}</div>
+    <div><b>${p.lancamentos_no_mes}</b>lançamentos em ${fmtComp(p.competencia)}</div>
+    <div class="${p.resultado_do_mes < 0 ? 'err' : ''}"><b>${ctMoeda(p.resultado_do_mes)}</b>resultado do mês${p.receitas_do_mes ? ` · receitas ${ctMoeda(p.receitas_do_mes)}` : ''}</div>
+    <div><b>${ctMoeda(p.disponibilidades)}</b>disponibilidades (caixa e bancos)</div>
+    <div class="${p.balancete_fechado ? '' : 'err'}"><b>${p.balancete_fechado ? 'fechado' : 'NÃO fecha'}</b>balancete (débitos × créditos)</div>
+    <div class="${per?.situacao === 'fechado' ? '' : 'warn'}"><b>${per?.situacao ?? 'aberto'}</b>competência ${fmtComp(comp)}</div>`;
+  const vis = $('#ctVisao').value, alvo = $('#ctConteudo');
+  if (vis === 'lancamentos') {
+    const l = await api('GET', `/accounting/entries?competencia=${comp}${$('#ctOrigem').value ? `&origem=${$('#ctOrigem').value}` : ''}`);
+    alvo.innerHTML = l.lancamentos.length ? table([
+      ['Lançamento', (e) => `<b>${esc(e.codigo)}</b><div class="sub">${e.data.split('-').reverse().join('/')} · ${esc(CT_ORIGEM[e.origem])}</div>`],
+      ['Histórico', (e) => `${esc(e.historico)}${e.motivo_estorno ? `<div class="sub">motivo: ${esc(e.motivo_estorno)}</div>` : ''}`],
+      ['Partidas', (e) => e.partidas.map((x) => `<div class="ct-partida"><span>${x.debito ? 'D' : 'C'}</span> ${esc(x.conta.codigo)} ${esc(x.conta.nome)} <b>${ctMoeda(x.debito ?? x.credito)}</b></div>`).join('')],
+      ['Valor', (e) => ctMoeda(e.valor)],
+      ['Situação', (e) => (e.situacao === 'estornado' ? `<span class="badge b-cancelado">estornado</span><div class="sub">por ${esc(e.estornado_por ?? '')}</div>` : e.estorno_de ? `<span class="sub">estorno de ${esc(e.estorno_de)}</span>` : '<span class="badge b-realizado">lançado</span>')],
+      ['', (e) => (e.situacao === 'lancado' && e.origem !== 'estorno' && per?.situacao !== 'fechado' ? `<button class="sm" data-ct-est="${e.id}" data-cod="${esc(e.codigo)}">Estornar</button>` : '')],
+    ], l.lancamentos) : '<p class="muted small">Nenhum lançamento na competência.</p>';
+    alvo.querySelectorAll('[data-ct-est]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask(`Estornar ${b.dataset.cod}`, '<p class="muted small">O estorno é um lançamento inverso com data de hoje; o original fica marcado como estornado.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; const r = await api('POST', `/accounting/entries/${b.dataset.ctEst}/reverse`, f); toast(`Estorno ${r.codigo} lançado`); loadAccounting();
+    }));
+  } else if (vis === 'balancete') {
+    const r = await api('GET', `/accounting/reports/trial-balance?de=${comp}&ate=${comp}`);
+    alvo.innerHTML = `<p class="small ${r.totais.fechado ? 'muted' : 'ps-alerta'}">Débitos ${ctMoeda(r.totais.debitos)} · créditos ${ctMoeda(r.totais.creditos)} · ${r.totais.fechado ? 'balancete fechado' : 'NÃO fecha'}</p>` + table([
+      ['Conta', (c) => `<span class="ct-n${c.nivel}">${c.tipo === 'sintetica' ? '<b>' : ''}${esc(c.codigo)} ${esc(c.nome)}${c.tipo === 'sintetica' ? '</b>' : ''}</span>`],
+      ['Saldo anterior', (c) => ctMoeda(c.saldo_anterior)], ['Débitos', (c) => ctMoeda(c.debitos)], ['Créditos', (c) => ctMoeda(c.creditos)],
+      ['Saldo atual', (c) => `<b>${ctMoeda(c.saldo_atual)}</b>`],
+      ['', (c) => (c.tipo === 'analitica' ? `<button class="sm" data-ct-rz="${c.id}">Razão</button>` : '')],
+    ], r.contas);
+    alvo.querySelectorAll('[data-ct-rz]').forEach((b) => b.onclick = () => { $('#ctVisao').value = 'razao'; ctState.razao = b.dataset.ctRz; loadAccounting(); });
+  } else if (vis === 'razao') {
+    const opts = ctState.contas.filter((c) => c.tipo === 'analitica');
+    ctState.razao ||= opts[0]?.id;
+    alvo.innerHTML = `<div class="toolbar"><select id="ctRzConta">${opts.map((c) => `<option value="${c.id}" ${c.id === ctState.razao ? 'selected' : ''}>${esc(c.codigo)} · ${esc(c.nome)}</option>`).join('')}</select></div><div id="ctRz"></div>`;
+    $('#ctRzConta').onchange = (e) => { ctState.razao = e.target.value; loadAccounting(); };
+    const r = await api('GET', `/accounting/reports/ledger?conta_id=${ctState.razao}&de=${comp}&ate=${comp}`);
+    $('#ctRz').innerHTML = `<p class="small muted">Saldo anterior ${ctMoeda(r.saldo_anterior)} · saldo final <b>${ctMoeda(r.saldo_final)}</b> (natureza ${r.conta.natureza})</p>` + (r.movimentos.length ? table([
+      ['Data', (m) => m.data.split('-').reverse().join('/')], ['Lançamento', (m) => esc(m.codigo)], ['Histórico', (m) => `${esc(m.historico)}<div class="sub">${esc(m.origem)}</div>`],
+      ['Débito', (m) => (m.debito ? ctMoeda(m.debito) : '')], ['Crédito', (m) => (m.credito ? ctMoeda(m.credito) : '')], ['Saldo', (m) => `<b>${ctMoeda(m.saldo)}</b>`],
+    ], r.movimentos) : '<p class="muted small">Sem movimento na competência.</p>');
+  } else if (vis === 'dre') {
+    const r = await api('GET', `/accounting/reports/income?de=${comp}&ate=${comp}`);
+    const bloco = (g) => `<tr class="ct-g"><td>${esc(g.codigo)} ${esc(g.nome)}</td><td>${ctMoeda(g.valor)}</td></tr>` + g.contas.map((c) => `<tr><td class="ct-n4">${esc(c.codigo)} ${esc(c.nome)}</td><td>${ctMoeda(c.valor)}</td></tr>`).join('');
+    alvo.innerHTML = `<table class="ct-dre"><tbody>${r.receitas.map(bloco).join('')}<tr class="ct-t"><td>Receita total</td><td>${ctMoeda(r.total_receitas)}</td></tr>
+      <tr class="ct-t"><td>Resultado bruto (receitas − custos dos serviços)</td><td>${ctMoeda(r.resultado_bruto)}</td></tr>${r.despesas.map(bloco).join('')}
+      <tr class="ct-t"><td>Custos e despesas</td><td>${ctMoeda(r.total_custos_despesas)}</td></tr>
+      <tr class="ct-t ${r.resultado < 0 ? 'ps-alerta' : ''}"><td>Resultado do período${r.margem_pct != null ? ` (margem ${num(r.margem_pct)}%)` : ''}</td><td>${ctMoeda(r.resultado)}</td></tr></tbody></table>`;
+  } else if (vis === 'balanco') {
+    const r = await api('GET', `/accounting/reports/balance-sheet?competencia=${comp}`);
+    const col = (t, g, extra = '') => `<div><h3 class="mn-h">${t} · ${ctMoeda(g.total)}</h3><table class="ct-dre"><tbody>${g.contas.map((c) => `<tr class="${c.nivel < 3 ? 'ct-g' : ''}"><td class="ct-n${c.nivel}">${esc(c.codigo)} ${esc(c.nome)}</td><td>${ctMoeda(c.saldo)}</td></tr>`).join('')}${extra}</tbody></table></div>`;
+    alvo.innerHTML = `<p class="small ${r.fechado ? 'muted' : 'ps-alerta'}">Posição em ${r.ate.split('-').reverse().join('/')} · ativo ${ctMoeda(r.ativo.total)} · passivo + PL ${ctMoeda(r.passivo_mais_pl)} · ${r.fechado ? 'fechado' : 'NÃO fecha'}</p>
+      <div class="ct-bp">${col('Ativo', r.ativo)}${col('Passivo', r.passivo)}${col('Patrimônio líquido', r.patrimonio_liquido, `<tr><td class="ct-n3">Resultado do exercício (receitas − despesas)</td><td>${ctMoeda(r.patrimonio_liquido.resultado_do_exercicio)}</td></tr>`)}</div>`;
+  } else if (vis === 'plano') {
+    alvo.innerHTML = `<h3 class="mn-h">Contas de integração com o operacional</h3>` + table([
+      ['Fato', (i) => esc(i.nome)], ['Conta', (i) => (i.conta ? `${esc(i.conta.codigo)} · ${esc(i.conta.nome)}` : '<span class="ps-alerta">sem conta</span>')],
+      ['', (i) => (ctAdm() ? `<button class="sm" data-ct-int="${i.chave}">Trocar</button>` : '')],
+    ], pl.integracao) + '<h3 class="mn-h">Plano de contas</h3>' + table([
+      ['Conta', (c) => `<span class="ct-n${c.nivel}">${c.tipo === 'sintetica' ? '<b>' : ''}${esc(c.codigo)} ${esc(c.nome)}${c.tipo === 'sintetica' ? '</b>' : ''}</span>`],
+      ['Tipo', (c) => `${c.tipo}<div class="sub">${c.natureza}${c.redutora ? ' · redutora' : ''}</div>`], ['Integração', (c) => esc(c.integracao_nome ?? '')],
+      ['Situação', (c) => (c.ativa ? 'ativa' : '<span class="muted">inativa</span>')],
+      ['', (c) => (ctAdm() ? `<button class="sm" data-ct-ed="${c.id}" data-nome="${esc(c.nome)}">Renomear</button><button class="sm" data-ct-at="${c.id}" data-ativa="${c.ativa}">${c.ativa ? 'Inativar' : 'Reativar'}</button>` : '')],
+    ], pl.contas);
+    alvo.querySelectorAll('[data-ct-int]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask('Conta de integração', '', [{ name: 'conta_id', label: 'Conta analítica', options: ctAnaliticas() }]); if (!f) return;
+      await api('PUT', '/accounting/integration', { chave: b.dataset.ctInt, conta_id: f.conta_id }); toast('Integração atualizada'); loadAccounting();
+    }));
+    alvo.querySelectorAll('[data-ct-ed]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask('Renomear conta', '', [{ name: 'nome', label: 'Nome', required: true, value: b.dataset.nome }]); if (!f) return;
+      await api('PATCH', `/accounting/accounts/${b.dataset.ctEd}`, f); toast('Conta renomeada'); loadAccounting();
+    }));
+    alvo.querySelectorAll('[data-ct-at]').forEach((b) => b.onclick = run(async () => {
+      await api('PATCH', `/accounting/accounts/${b.dataset.ctAt}`, { ativa: b.dataset.ativa !== 'true' }); toast(b.dataset.ativa === 'true' ? 'Conta inativada' : 'Conta reativada'); loadAccounting();
+    }));
+  } else {
+    const r = await api('GET', '/accounting/periods');
+    alvo.innerHTML = r.periodos.length ? table([
+      ['Competência', (x) => `<b>${fmtComp(x.competencia)}</b>`], ['Lançamentos', (x) => x.lancamentos],
+      ['Situação', (x) => `<span class="badge b-${x.situacao === 'fechado' ? 'realizado' : x.situacao === 'reaberto' ? 'pendente' : 'agendado'}">${x.situacao}</span>
+        ${x.fechado_em ? `<div class="sub">fechada ${dataHora(x.fechado_em)} · ${esc(x.fechado_por)}</div>` : ''}${x.motivo_reabertura ? `<div class="sub">reaberta ${dataHora(x.reaberto_em)}: ${esc(x.motivo_reabertura)}</div>` : ''}`],
+    ], r.periodos) : '<p class="muted small">Nenhuma competência com lançamentos.</p>';
+  }
+});
+$('#ctRefresh').onclick = loadAccounting;
+$('#ctComp').onchange = loadAccounting; $('#ctVisao').onchange = () => { $('#ctOrigem').hidden = $('#ctVisao').value !== 'lancamentos'; loadAccounting(); }; $('#ctOrigem').onchange = loadAccounting;
+$('#ctPlano').onclick = run(async () => { const r = await api('POST', '/accounting/accounts/default', {}); toast(`Plano padrão carregado: ${r.contas.length} contas`); loadAccounting(); });
+$('#ctNovaConta').onclick = run(async () => {
+  const f = await ask('Nova conta', '<p class="muted small">O código segue o pai (ex.: 1.1.01.003 abaixo de 1.1.01). A natureza vem do pai; só a analítica recebe lançamentos.</p>', [
+    { name: 'codigo', label: 'Código', required: true }, { name: 'nome', label: 'Nome', required: true }, { name: 'tipo', label: 'Tipo', options: [['analitica', 'Analítica'], ['sintetica', 'Sintética']] }]);
+  if (!f) return; const r = await api('POST', '/accounting/accounts', f); toast(`Conta ${r.codigo} criada`); loadAccounting();
+});
+$('#ctNovo').onclick = run(async () => {
+  const contas = ctAnaliticas(), campos = [{ name: 'data', label: 'Data', type: 'date', required: true, value: today() }, { name: 'historico', label: 'Histórico', required: true }];
+  for (let i = 1; i <= 4; i++) campos.push({ name: `c${i}`, label: `Partida ${i}: conta${i > 2 ? ' (opcional)' : ''}`, options: [['', '—'], ...contas] },
+    { name: `t${i}`, label: 'Débito ou crédito', options: [['D', 'Débito'], ['C', 'Crédito']], value: i === 1 ? 'D' : 'C' }, { name: `v${i}`, label: 'Valor (R$)', type: 'number', step: '0.01' });
+  const f = await ask('Novo lançamento', '<p class="muted small">Partidas dobradas: a soma dos débitos é igual à dos créditos. Use contas analíticas.</p>', campos);
+  if (!f) return;
+  const partidas = [1, 2, 3, 4].filter((i) => f[`c${i}`] && f[`v${i}`]).map((i) => ({ conta_id: f[`c${i}`], [f[`t${i}`] === 'D' ? 'debito' : 'credito']: Number(String(f[`v${i}`]).replace(',', '.')) }));
+  const r = await api('POST', '/accounting/entries', { data: f.data, historico: f.historico, partidas }); toast(`Lançamento ${r.codigo} gravado`); loadAccounting();
+});
+$('#ctIntegrar').onclick = run(async () => {
+  const comp = $('#ctComp').value, p = await api('GET', `/accounting/integration/preview?competencia=${comp}`);
+  if (!p.pendentes && !p.a_estornar) return toast(`Nada a integrar em ${fmtComp(comp)}`);
+  const lin = Object.entries(p.por_origem).map(([o, v]) => `<li>${esc(CT_ORIGEM[o])}: ${v.quantidade} · ${ctMoeda(v.valor)}</li>`).join('') + (p.a_estornar ? `<li>${p.a_estornar} estorno(s): ${p.estornos.map((e) => esc(`${e.codigo} (${e.motivo})`)).join(', ')}</li>` : '');
+  const f = await ask(`Integrar ${fmtComp(comp)}`, `<p class="muted small">Lançamentos automáticos a partir de contas a pagar, receitas particulares, recebimentos de convênio e depreciação:</p><ul>${lin}</ul>`, []);
+  if (!f) return; const r = await api('POST', '/accounting/integration/run', { competencia: comp });
+  toast(`${r.lancamentos} lançamento(s)${r.estornados.length ? ` e ${r.estornados.length} estorno(s)` : ''} gerados`); loadAccounting();
+});
+$('#ctFechar').onclick = run(async () => {
+  const comp = $('#ctComp').value;
+  if (!(await ask(`Fechar ${fmtComp(comp)}`, '<p class="muted small">Com a competência fechada, nenhum lançamento, estorno ou integração entra nela; só o admin reabre, com motivo.</p>', []))) return;
+  const r = await api('POST', '/accounting/periods/close', { competencia: comp }); toast(`Competência ${fmtComp(r.competencia)} fechada`); loadAccounting();
+});
+$('#ctReabrir').onclick = run(async () => {
+  const comp = $('#ctComp').value, f = await ask(`Reabrir ${fmtComp(comp)}`, '', [{ name: 'motivo', label: 'Motivo da reabertura', required: true }]); if (!f) return;
+  await api('POST', '/accounting/periods/reopen', { competencia: comp, motivo: f.motivo }); toast('Competência reaberta'); loadAccounting();
+});
 
 // ------------------------------------------------------------------ SUS AIH
 const AI_SAIDA = { 11: 'Alta curado', 12: 'Alta melhorado', 14: 'Alta a pedido', 15: 'Alta com previsão de retorno', 16: 'Alta por evasão', 18: 'Alta por outros motivos',
