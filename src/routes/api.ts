@@ -84,6 +84,7 @@ import * as bsc from '../services/bsc.js';
 import * as lic from '../services/licitacoes.js';
 import * as inv from '../services/investimentos.js';
 import * as chk from '../services/checkup.js';
+import * as hc from '../services/homeCare.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -843,6 +844,65 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Home Care: admissão com elegibilidade, plano de visitas, agenda da semana, registro das visitas, insumos e alta
+api.get('/homecare/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => hc.painel(db, req.ctx))); }));
+api.get('/homecare/admissions', allow(...STAFF), h(async (req, res) => {
+  const q = hc.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => hc.listar(db, req.ctx, q)));
+}));
+api.post('/homecare/admissions', allow('recepcao'), h(async (req, res) => {
+  const b = hc.admissaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hc.admitir(db, req.ctx, b)));
+}));
+api.get('/homecare/admissions/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => hc.obter(db, req.ctx, id)));
+}));
+api.post('/homecare/admissions/:id/plan', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.planoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.ajustarPlano(db, req.ctx, id, b)));
+}));
+api.post('/homecare/admissions/:id/visits', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.avulsaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hc.avulsa(db, req.ctx, id, b)));
+}));
+api.post('/homecare/admissions/:id/suspend', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.suspender(db, req.ctx, id, b)));
+}));
+api.post('/homecare/admissions/:id/resume', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => hc.reativar(db, req.ctx, id)));
+}));
+api.post('/homecare/admissions/:id/discharge', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.altaSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.darAlta(db, req.ctx, id, b)));
+}));
+api.post('/homecare/admissions/:id/supplies', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.insumoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.enviarInsumo(db, req.ctx, id, b)));
+}));
+api.post('/homecare/admissions/:id/supplies/return', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.insumoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.devolverInsumo(db, req.ctx, id, b)));
+}));
+api.post('/homecare/schedule', allow('recepcao'), h(async (req, res) => {
+  const b = hc.semanaSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.gerarSemana(db, req.ctx, b)));
+}));
+api.get('/homecare/visits', allow(...STAFF), h(async (req, res) => {
+  const q = hc.diaSchema.parse(req.query);
+  res.json(await tx(req, (db) => hc.agendaDoDia(db, req.ctx, q)));
+}));
+api.post('/homecare/visits/:id/record', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.registroSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.registrar(db, req.ctx, id, b)));
+}));
+api.post('/homecare/visits/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hc.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hc.cancelarVisita(db, req.ctx, id, b)));
 }));
 
 // Check-up: pacotes, pedidos, vínculo com a agenda, devolutiva e rateio do preço

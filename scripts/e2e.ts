@@ -2529,6 +2529,94 @@ async function main() {
   check('pacote inativo não abre pedido → 409', ck_in.body?.ativo === false
         && (await ck_post('/orders', { paciente_id: ck_pid, pacote_id: ck_pk.body?.id }, 'recepcao')).body?.erro?.codigo === 'PACOTE_INATIVO');
 
+  section('11zs. Home Care: elegibilidade, plano, agenda da semana, visitas, insumos do estoque, suspensão e alta');
+  const hc_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => call(role, 'POST', `/api/v1/homecare${path}`, b);
+  const hc_pac = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(970), nome: 'Joaquim Domiciliar Teste' });
+  const hc_base = { paciente_id: hc_pac.body?.id, origem: 'alta_hospitalar', complexidade: 'alta', endereco: 'Rua das Acácias, 120, apto 31 - Jardim Teste', regiao: 'Zona Sul',
+    cuidador: 'Marta (filha)', cuidador_telefone: '+5511977770001', medico: 'Dra. Paula Teste', diagnostico: 'Neoplasia de pulmão em cuidados paliativos',
+    elegibilidade: { cuidador: true, domicilio: true, termo: true },
+    plano: [{ categoria: 'medico', visitas_semana: 1 }, { categoria: 'enfermeiro', visitas_semana: 3 }, { categoria: 'tecnico_enfermagem', visitas_semana: 7 }] };
+  check('sem termo → 422; complexidade alta sem médico → 422; farmácia não admite → 403',
+        (await hc_post('/admissions', { ...hc_base, elegibilidade: { cuidador: true, domicilio: true, termo: false } })).body?.erro?.codigo === 'NAO_ELEGIVEL'
+        && (await hc_post('/admissions', { ...hc_base, plano: hc_base.plano.slice(1) })).body?.erro?.codigo === 'PLANO_INSUFICIENTE'
+        && (await hc_post('/admissions', hc_base, 'farmacia')).status === 403);
+  const hc_a = await hc_post('/admissions', hc_base);
+  const hc_id = hc_a.body?.id;
+  check('admissão HC ativa com plano; segunda admissão do mesmo paciente → 409', hc_a.status === 201 && /^HC-\d{4}-\d{6}$/.test(hc_a.body.codigo) && hc_a.body.situacao === 'ativo'
+        && hc_a.body.plano.length === 3 && (await hc_post('/admissions', hc_base)).body?.erro?.codigo === 'JA_EM_HOME_CARE', hc_a.body);
+  const hc_seg = (() => { const d = new Date(Date.parse(today() + 'T12:00:00Z')); return addD(today(), -((d.getUTCDay() + 6) % 7)); })();
+  const hc_g1 = await hc_post('/schedule', { semana: addD(hc_seg, 7) });
+  const hc_g2 = await hc_post('/schedule', { semana: addD(hc_seg, 9) });
+  check('agenda da próxima semana gera 11 visitas; gerar de novo não duplica', hc_g1.body?.visitas_criadas === 11 && hc_g1.body.semana === addD(hc_seg, 7)
+        && hc_g2.body?.visitas_criadas === 0 && hc_g2.body.semana === addD(hc_seg, 7), [hc_g1.body, hc_g2.body]);
+  const hc_d1 = (await call('recepcao', 'GET', `/api/v1/homecare/admissions/${hc_id}`)).body;
+  const hc_enf = hc_d1?.visitas?.filter((v: any) => v.categoria === 'enfermeiro').map((v: any) => v.data).sort();
+  check('enfermeiro 3x/semana: segunda, terça e quinta', JSON.stringify(hc_enf) === JSON.stringify([addD(hc_seg, 7), addD(hc_seg, 8), addD(hc_seg, 10)]), hc_enf);
+  check('semana passada → 422; mais de 4 semanas à frente → 422', (await hc_post('/schedule', { semana: addD(hc_seg, -7) })).body?.erro?.codigo === 'SEMANA_PASSADA'
+        && (await hc_post('/schedule', { semana: addD(hc_seg, 35) })).body?.erro?.codigo === 'SEMANA_DISTANTE');
+  const hc_g0 = await hc_post('/schedule', {});
+  const hc_dia = (await call('farmacia', 'GET', '/api/v1/homecare/visits')).body;
+  const hc_tec = hc_dia?.visitas?.find((v: any) => v.categoria === 'tecnico_enfermagem' && v.admissao.id === hc_id);
+  check('semana atual gerada e a visita do técnico está na agenda de hoje com endereço e cuidador', hc_g0.body?.visitas_criadas > 0 && hc_tec?.situacao === 'agendada'
+        && hc_tec.admissao.endereco.startsWith('Rua das Acácias') && hc_tec.admissao.cuidador_telefone === '+5511977770001', hc_dia);
+  const hc_reg = { resultado: 'realizada', profissional: 'Téc. Ana Teste', duracao_min: 60, evolucao: 'Curativo da lesão sacral, sinais vitais estáveis, sem dor' };
+  const hc_r1 = await hc_post(`/visits/${hc_tec?.id}/record`, hc_reg, 'farmacia');
+  check('visita realizada registrada pela equipe', hc_r1.status === 200 && hc_r1.body.visitas.find((v: any) => v.id === hc_tec?.id)?.situacao === 'realizada', hc_r1.body);
+  const hc_fut = hc_d1?.visitas?.find((v: any) => v.categoria === 'medico');
+  check('registrar de novo → 409; visita futura realizada → 422', (await hc_post(`/visits/${hc_tec?.id}/record`, hc_reg)).body?.erro?.codigo === 'VISITA_JA_REGISTRADA'
+        && (await hc_post(`/visits/${hc_fut?.id}/record`, hc_reg)).body?.erro?.codigo === 'VISITA_FUTURA');
+  const hc_nr = await hc_post(`/visits/${hc_d1?.visitas?.find((v: any) => v.categoria === 'enfermeiro')?.id}/record`, { resultado: 'nao_realizada', motivo: 'paciente_internado', nota: 'Internado pelo PA' });
+  check('não realizada por internação sugere suspender', hc_nr.body?.aviso?.includes('suspenda'), hc_nr.body);
+  const hc_av = await hc_post(`/admissions/${hc_id}/visits`, { categoria: 'enfermeiro', data: today(), profissional: 'Enf. Carlos Teste', duracao_min: 45,
+    evolucao: 'Visita extra por dispneia relatada pela cuidadora', intercorrencia: 'Dispneia moderada, saturação 89%, orientada oxigenoterapia' });
+  check('visita avulsa com intercorrência; avulsa no futuro → 422', hc_av.status === 201 && hc_av.body.visitas.some((v: any) => v.avulsa && v.intercorrencia?.startsWith('Dispneia'))
+        && (await hc_post(`/admissions/${hc_id}/visits`, { categoria: 'medico', data: addD(today(), 1), profissional: 'Dra. Paula Teste', duracao_min: 30, evolucao: 'Visita que ainda não aconteceu' })).body?.erro?.codigo === 'VISITA_FUTURA');
+  check('plano: tirar o médico com complexidade alta → 422; baixar para média e tirar → ok',
+        (await hc_post(`/admissions/${hc_id}/plan`, { plano: [{ categoria: 'medico', visitas_semana: 0 }] })).body?.erro?.codigo === 'PLANO_INSUFICIENTE'
+        && (await hc_post(`/admissions/${hc_id}/plan`, { complexidade: 'media', plano: [{ categoria: 'medico', visitas_semana: 0 }, { categoria: 'fisioterapia', visitas_semana: 2 }] })).body?.complexidade === 'media');
+  const hc_est = async () => (await call('farmacia', 'GET', '/api/v1/inventory')).body?.itens?.find((i: any) => i.codigo === 'KIT-AVP');
+  const hc_e0 = await hc_est();
+  const hc_s1 = await hc_post(`/admissions/${hc_id}/supplies`, { item_codigo: 'KIT-AVP', quantidade: 10, nota: 'Troca semanal' }, 'farmacia');
+  const hc_e1 = await hc_est();
+  check('envio ao domicílio baixa o estoque', hc_s1.status === 200 && Number(hc_e0?.saldo) - Number(hc_e1?.saldo) === 10
+        && hc_s1.body.insumos_no_domicilio[0]?.saldo === 10, [hc_e0, hc_e1, hc_s1.body?.insumos_no_domicilio]);
+  check('recepção não envia → 403; acima do disponível → 409', (await hc_post(`/admissions/${hc_id}/supplies`, { item_codigo: 'KIT-AVP', quantidade: 1 })).status === 403
+        && (await hc_post(`/admissions/${hc_id}/supplies`, { item_codigo: 'KIT-AVP', quantidade: 100000 }, 'farmacia')).body?.erro?.codigo === 'ESTOQUE_INSUFICIENTE');
+  const hc_dv = await hc_post(`/admissions/${hc_id}/supplies/return`, { item_codigo: 'KIT-AVP', quantidade: 4 }, 'farmacia');
+  check('devolução volta ao estoque; acima do enviado → 422', hc_dv.body?.insumos_no_domicilio?.[0]?.saldo === 6 && Number((await hc_est())?.saldo) === Number(hc_e1?.saldo) + 4
+        && (await hc_post(`/admissions/${hc_id}/supplies/return`, { item_codigo: 'KIT-AVP', quantidade: 7 }, 'farmacia')).body?.erro?.codigo === 'DEVOLUCAO_ACIMA_DO_ENVIADO');
+  const hc_pn1 = (await call('faturamento', 'GET', '/api/v1/homecare/dashboard')).body;
+  check('painel: ativo, semana e intercorrência dos últimos 7 dias', hc_pn1?.ativos === 1 && hc_pn1.por_complexidade.media === 1 && hc_pn1.semana.realizadas >= 2
+        && hc_pn1.intercorrencias_7_dias.some((i: any) => i.admissao.id === hc_id && i.nota.startsWith('Dispneia')), hc_pn1);
+  const hc_su = await hc_post(`/admissions/${hc_id}/suspend`, { motivo: 'Internado pelo pronto-atendimento com pneumonia' });
+  check('suspensão cancela as visitas agendadas a partir de hoje', hc_su.body?.situacao === 'suspenso' && hc_su.body.visitas_canceladas > 0
+        && !hc_su.body.visitas.some((v: any) => v.situacao === 'agendada' && v.data >= today()), hc_su.body);
+  check('suspensa: avulsa → 409; não entra na agenda gerada; reativar → ativo',
+        (await hc_post(`/admissions/${hc_id}/visits`, { categoria: 'enfermeiro', data: today(), profissional: 'Enf. Carlos Teste', duracao_min: 30, evolucao: 'Tentativa durante a internação' })).body?.erro?.codigo === 'ADMISSAO_NAO_ATIVA'
+        && (await hc_post('/schedule', { semana: addD(hc_seg, 14) })).body?.visitas_criadas === 0
+        && (await hc_post(`/admissions/${hc_id}/resume`, {})).body?.situacao === 'ativo');
+  const hc_g3 = await hc_post('/schedule', { semana: addD(hc_seg, 14) });
+  check('reativada volta para a agenda com o plano novo (enfermeiro 3, técnico 7, fisio 2)', hc_g3.body?.visitas_criadas === 12, hc_g3.body);
+  const hc_al = await hc_post(`/admissions/${hc_id}/discharge`, { motivo: 'melhora', nota: 'Lesão cicatrizada, segue no ambulatório' });
+  check('alta cancela as futuras e avisa os insumos a recolher', hc_al.body?.situacao === 'alta' && hc_al.body.alta.motivo === 'melhora' && hc_al.body.visitas_canceladas > 0
+        && hc_al.body.aviso?.includes('Kit acesso venoso'), hc_al.body);
+  check('depois da alta: envio → 409, devolução ainda aceita; nova admissão do paciente permitida',
+        (await hc_post(`/admissions/${hc_id}/supplies`, { item_codigo: 'KIT-AVP', quantidade: 1 }, 'farmacia')).body?.erro?.codigo === 'ADMISSAO_ENCERRADA'
+        && (await hc_post(`/admissions/${hc_id}/supplies/return`, { item_codigo: 'KIT-AVP', quantidade: 6 }, 'farmacia')).body?.insumos_no_domicilio?.length === 0
+        && (await hc_post('/admissions', { ...hc_base, complexidade: 'baixa', plano: [{ categoria: 'enfermeiro', visitas_semana: 1 }] })).status === 201);
+  const hc_pn2 = (await call('recepcao', 'GET', '/api/v1/homecare/dashboard')).body;
+  const hc_ls = (await call('recepcao', 'GET', '/api/v1/homecare/admissions?situacao=todos')).body;
+  check('painel com a alta do mês; lista com as duas admissões', hc_pn2?.altas_no_mes?.some((x: any) => x.motivo === 'melhora') && hc_pn2.ativos === 1 && hc_ls?.admissoes?.length === 2, [hc_pn2, hc_ls?.admissoes?.length]);
+
+  const hc_p2 = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(971), nome: 'Iracema Domiciliar Teste' });
+  const hc_b = await hc_post('/admissions', { ...hc_base, paciente_id: hc_p2.body?.id, complexidade: 'media', inicio: addD(today(), -14), plano: [{ categoria: 'enfermeiro', visitas_semana: 2 }] });
+  await hc_post(`/admissions/${hc_b.body?.id}/visits`, { categoria: 'enfermeiro', data: addD(today(), -10), profissional: 'Enf. Carlos Teste', duracao_min: 40, evolucao: 'Primeira visita de avaliação domiciliar' });
+  const hc_bd = (await call('recepcao', 'GET', `/api/v1/homecare/admissions/${hc_b.body?.id}`)).body;
+  const hc_pn3 = (await call('recepcao', 'GET', '/api/v1/homecare/dashboard')).body;
+  check('aderência: 1 de 4 visitas esperadas em 15 dias → 25% e alerta; admissão de hoje ainda sem percentual', hc_bd?.aderencia?.categorias?.[0]?.esperadas === 4
+        && hc_bd.aderencia.categorias[0].pct === 25 && hc_pn3?.aderencia_baixa?.some((x: any) => x.id === hc_b.body?.id && x.aderencia_pct === 25)
+        && !hc_pn3.aderencia_baixa.some((x: any) => x.id !== hc_b.body?.id), [hc_bd?.aderencia, hc_pn3?.aderencia_baixa]);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
