@@ -190,6 +190,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] CPF e telefone de pacientes cifrados no banco (Vault + pgcrypto, busca por HMAC; view `patients` transparente) → [[ADR-058 CPF e telefone cifrados]]
 - [x] Estoque por lote e validade: baixa FEFO, lote vencido não conta no dia do atendimento, cota diária (FDG-18F), descarte e lotes a vencer → [[ADR-059 Estoque por lote]]
 - [x] Agenda multidisciplinar: jornadas sequenciais (mesmo dia, espera curta) e consultas conjuntas, tudo ou nada, cancelamento do grupo → [[ADR-060 Agenda multidisciplinar]]
+- [x] FHIR R4 de leitura da agenda (Patient, Practitioner, Location, Schedule, Slot, Appointment) com chave `integracao_fhir` → [[ADR-061 FHIR R4 de leitura]]
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]
 - [x] Definir senhas dos papéis `ligasystem_app` e `ligasystem_worker` no Supabase (SQL Editor) e configurar o `.env`

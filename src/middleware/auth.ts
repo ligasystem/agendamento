@@ -4,7 +4,7 @@ import { pool } from '../db.js';
 import { AppError, forbidden } from '../lib/errors.js';
 import { SESSION_TOKEN_RE, sessionFromToken } from '../services/users.js';
 
-export type Role = 'api_bot_whatsapp' | 'recepcao' | 'farmacia' | 'faturamento' | 'admin';
+export type Role = 'api_bot_whatsapp' | 'recepcao' | 'farmacia' | 'faturamento' | 'admin' | 'integracao_fhir';
 export type Origin = 'whatsapp_ia' | 'recepcao' | 'sistema';
 
 export interface TenantSettings {

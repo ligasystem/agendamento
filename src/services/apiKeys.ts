@@ -11,7 +11,7 @@ import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
 
-const PAPEIS = ['admin', 'recepcao', 'farmacia', 'faturamento', 'api_bot_whatsapp'] as const;
+const PAPEIS = ['admin', 'recepcao', 'farmacia', 'faturamento', 'api_bot_whatsapp', 'integracao_fhir'] as const;
 
 export const chaveCriarSchema = z.object({
   nome: z.string().trim().min(3).max(80),
@@ -21,7 +21,7 @@ export const chaveCriarSchema = z.object({
 export const chaveTrocarSchema = z.object({ transicao_horas: z.number().int().min(0).max(168).default(24) });
 
 function gerar(papel: string) {
-  const prefixo = (papel === 'api_bot_whatsapp' ? 'bot' : papel.slice(0, 3)) + crypto.randomBytes(3).toString('hex');
+  const prefixo = (papel === 'api_bot_whatsapp' ? 'bot' : papel === 'integracao_fhir' ? 'fhir' : papel.slice(0, 3)) + crypto.randomBytes(3).toString('hex');
   const chave = `ls_${prefixo}_${crypto.randomBytes(24).toString('hex')}`;
   return { prefixo, chave, hash: crypto.createHash('sha256').update(chave).digest('hex') };
 }

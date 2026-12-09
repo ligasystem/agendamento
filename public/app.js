@@ -124,6 +124,7 @@ $('#pwForm').onsubmit = async (ev) => {
 async function boot() {
   state.me = await api('GET', '/me');
   if (state.me.papel === 'api_bot_whatsapp') throw new Error('Chave do agente de IA não acessa a interface web');
+  if (state.me.papel === 'integracao_fhir') throw new Error('Chave de integração FHIR não acessa a interface web');
   if (state.me.troca_senha_obrigatoria) return showPasswordScreen(true);
   state.tz = state.me.fuso_horario;
   state.catalog = await api('GET', '/catalog');
@@ -1868,7 +1869,7 @@ const loadUsers = run(async () => {
 });
 
 const CHAVE_PAPEIS = [['api_bot_whatsapp', 'Agente IA WhatsApp / LigaZap'], ['recepcao', 'Recepção (estação)'], ['farmacia', 'Farmácia (estação)'],
-  ['faturamento', 'Faturamento (integração)'], ['admin', 'Administrador']];
+  ['faturamento', 'Faturamento (integração)'], ['integracao_fhir', 'Integração FHIR (leitura da agenda)'], ['admin', 'Administrador']];
 const chavePapel = (p) => CHAVE_PAPEIS.find((x) => x[0] === p)?.[1] ?? p;
 const dtHora = (v) => (v ? new Date(v).toLocaleString('pt-BR', { timeZone: state.tz }) : '');
 function showNewKey(titulo, out) {

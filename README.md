@@ -93,7 +93,7 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 
 ## Próximos passos sugeridos para produção
 - **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
-- **Integração HL7/FHIR** com o prontuário: prescrição oncológica eletrônica e resultados de exames.
+- **FHIR de escrita** com o prontuário: prescrição oncológica eletrônica e resultados de exames. A leitura da agenda em FHIR R4 já existe.
 - **Login pelo provedor do hospital (SSO/OIDC).** Os usuários nominais com e-mail e senha já existem; falta delegar a autenticação ao Azure AD/Google do hospital.
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 
@@ -324,6 +324,19 @@ npm run user:create -- rec@hospital.com.br "Recepção 1" hospital-exemplo recep
 O assistente do LigaZap agenda direto no LigaSystem pelo conector de API dele (sem mudar o código do LigaZap):
 rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o JSON das operações:
 [docs/INTEGRACAO-LIGAZAP.md](docs/INTEGRACAO-LIGAZAP.md).
+
+## FHIR R4 (leitura da agenda)
+Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):
+- **Recursos:** `Patient`, `Practitioner`, `Location`, `Schedule`, `Slot` e `Appointment`.
+- **`metadata`:** público, traz o CapabilityStatement.
+- **Credencial:** chave com papel **Integração FHIR**, criada em Usuários → Chaves de API. A recepção e o faturamento também leem.
+
+Exemplos:
+- `GET /fhir/R4/Patient?identifier=http://rnds.saude.gov.br/fhir/r4/NamingSystem/cpf|52998224725`
+- `GET /fhir/R4/Appointment?practitioner=<id>&date=ge2026-12-01&date=lt2026-12-08&status=booked`
+- `GET /fhir/R4/Slot?schedule=Schedule/prof-<id>&start=ge2026-12-10&start=lt2026-12-11&status=free`
+
+Paginação: `_count` (até 200) e `_offset`. Os links `next` e `previous` ficam no Bundle.
 
 ## Criar API Keys reais
 

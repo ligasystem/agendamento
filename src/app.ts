@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { api } from './routes/api.js';
+import { fhir } from './routes/fhir.js';
 import { errorHandler } from './middleware/errors.js';
 import { pool } from './db.js';
 import { login, loginSchema } from './services/users.js';
@@ -45,6 +46,7 @@ export function buildApp() {
     } catch (e) { next(e); }
   });
   app.use('/api/v1', api);
+  app.use('/fhir/R4', fhir);
   app.get('/docs/openapi.yaml', (_req, res) => res.sendFile(path.resolve(root, 'docs/openapi.yaml')));
   app.use(express.static(path.resolve(root, 'public')));
   app.use('/api', (_req, res) => res.status(404).json({ erro: { codigo: 'ROTA_INEXISTENTE', mensagem: 'Rota não encontrada' } }));
