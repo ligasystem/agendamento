@@ -82,6 +82,7 @@ import * as rou from '../services/rouparia.js';
 import * as pln from '../services/planejamento.js';
 import * as bsc from '../services/bsc.js';
 import * as lic from '../services/licitacoes.js';
+import * as inv from '../services/investimentos.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -841,6 +842,53 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Projetos de investimento: fluxo de caixa, VPL/TIR/payback, aprovação, desembolsos e pós-avaliação
+api.get('/investments/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => inv.painel(db, req.ctx))); }));
+api.get('/investments', allow(...STAFF), h(async (req, res) => {
+  const q = inv.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => inv.listar(db, req.ctx, q)));
+}));
+api.post('/investments', allow('faturamento'), h(async (req, res) => {
+  const b = inv.projetoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => inv.criar(db, req.ctx, b)));
+}));
+api.get('/investments/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => inv.obter(db, req.ctx, id)));
+}));
+api.post('/investments/:id/cashflows', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.fluxosBodySchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.atualizarFluxos(db, req.ctx, id, b)));
+}));
+api.post('/investments/:id/approve', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.aprovacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.aprovar(db, req.ctx, id, b)));
+}));
+api.post('/investments/:id/reject', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.notaSchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.rejeitar(db, req.ctx, id, b)));
+}));
+api.post('/investments/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.cancelar(db, req.ctx, id, b)));
+}));
+api.post('/investments/:id/disbursements', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.desembolsoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => inv.desembolsar(db, req.ctx, id, b)));
+}));
+api.post('/investments/disbursements/:id/reverse', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.estornar(db, req.ctx, id, b)));
+}));
+api.post('/investments/:id/revise', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.revisaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.revisar(db, req.ctx, id, b)));
+}));
+api.post('/investments/:id/complete', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = inv.notaSchema.parse(req.body);
+  res.json(await tx(req, (db) => inv.concluir(db, req.ctx, id, b)));
 }));
 
 // Licitações e contratos: processo, propostas, homologação, contrato, aditivos e execução

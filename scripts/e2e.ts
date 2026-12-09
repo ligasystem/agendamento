@@ -2412,6 +2412,55 @@ async function main() {
         && (await call('recepcao', 'GET', '/api/v1/contracts')).body?.contratos?.length === 1 && (await call('recepcao', 'GET', '/api/v1/contracts?situacao=todos')).body?.contratos?.length === 2
         && (await call('recepcao', 'GET', '/api/v1/procurement?situacao=todos')).body?.processos?.length === 4);
 
+  section('11zq. Projetos de investimento: VPL, TIR e payback, aprovação, desembolsos até o aprovado, revisão e pós-avaliação');
+  const iv_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => call(role, 'POST', `/api/v1/investments${path}`, b);
+  const iv_fl = (anual: number) => [{ ano: 0, investimento: 100000, entradas: 0, saidas: 0 }, ...[1, 2, 3, 4, 5].map((ano) => ({ ano, investimento: 0, entradas: anual + 20000, saidas: 20000 }))];
+  const iv_proj = { titulo: 'Segundo ultrassom para a central de exames', justificativa: 'Fila de ultrassom passa de 20 dias e há demanda reprimida de convênios',
+    categoria: 'equipamento', patrocinador: 'Diretoria técnica', responsavel: 'Coordenação de imagem', tma_pct: 10, fluxos: iv_fl(30000) };
+  check('recepção não propõe → 403; fluxo pulando ano → 400; sem investimento → 400', (await iv_post('', iv_proj, 'recepcao')).status === 403
+        && (await iv_post('', { ...iv_proj, fluxos: [iv_fl(1)[0], { ...iv_fl(1)[2], ano: 2 }] }, 'faturamento')).status === 400
+        && (await iv_post('', { ...iv_proj, fluxos: iv_fl(30000).map((f) => ({ ...f, investimento: 0 })) }, 'faturamento')).status === 400);
+  const iv_p = await iv_post('', iv_proj, 'faturamento');
+  const iv_a = iv_p.body?.analise;
+  check('análise: VPL, TIR, paybacks e índice de lucratividade', iv_p.status === 201 && /^PI-\d{4}-\d{6}$/.test(iv_p.body.codigo) && iv_a?.vpl === 13723.6 && iv_a.tir_pct === 15.24
+        && iv_a.payback_anos === 3.33 && iv_a.payback_descontado_anos === 4.26 && iv_a.indice_lucratividade === 1.14 && iv_a.fluxo[5].acumulado === 50000, iv_a);
+  const iv_tma = await iv_post(`/${iv_p.body?.id}/cashflows`, { tma_pct: 16, fluxos: iv_fl(30000) }, 'faturamento');
+  check('TMA acima da TIR: VPL negativo', iv_tma.body?.analise?.vpl < 0 && iv_tma.body.analise.viavel === false, iv_tma.body?.analise);
+  check('recepção não aprova → 403; VPL negativo sem justificativa → 422', (await iv_post(`/${iv_p.body?.id}/approve`, { nota: 'Aprovado na reunião de diretoria' }, 'recepcao')).status === 403
+        && (await iv_post(`/${iv_p.body?.id}/approve`, { nota: 'Aprovado na reunião de diretoria' })).body?.erro?.codigo === 'APROVACAO_VPL_NEGATIVO');
+  const iv_ap = await iv_post(`/${iv_p.body?.id}/approve`, { nota: 'Aprovado na reunião de diretoria de dezembro', justificativa_vpl: 'Exigência de prazo dos convênios para exames de estadiamento oncológico' });
+  check('aprovado com o investimento como valor e a justificativa na decisão', iv_ap.body?.situacao === 'aprovado' && iv_ap.body.execucao?.aprovado === 100000
+        && iv_ap.body.decisao?.nota?.includes('VPL negativo') && (await iv_post(`/${iv_p.body?.id}/cashflows`, { fluxos: iv_fl(1000) }, 'faturamento')).body?.erro?.codigo === 'SITUACAO_INVALIDA', iv_ap.body?.decisao);
+  const iv_ds = (b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'faturamento') => iv_post(`/${iv_p.body?.id}/disbursements`, { data: today(), valor: 60000, descricao: 'Sinal do equipamento', ...b }, role);
+  check('desembolso: recepção → 403; futuro → 422; contrato inexistente → 404', (await iv_ds({}, 'recepcao')).status === 403
+        && (await iv_ds({ data: addD(today(), 1) })).body?.erro?.codigo === 'DATA_FUTURA' && (await iv_ds({ contrato_id: '00000000-0000-4000-8000-000000000009' })).status === 404);
+  const iv_d1 = await iv_ds({ documento: 'NF 7781', contrato_id: lc_c2.body?.id });
+  check('desembolso ligado a contrato; acima do saldo aprovado → 422', iv_d1.status === 201 && iv_d1.body.execucao.realizado === 60000 && iv_d1.body.desembolsos[0].contrato?.codigo === lc_c2.body?.codigo
+        && (await iv_ds({ valor: 50000, descricao: 'Instalação e treinamento' })).body?.erro?.codigo === 'ACIMA_DO_APROVADO', iv_d1.body?.execucao);
+  check('revisão abaixo do realizado → 422; recepção → 403', (await iv_post(`/${iv_p.body?.id}/revise`, { novo_valor: 50000, motivo: 'Desconto negociado com o fabricante' })).body?.erro?.codigo === 'ABAIXO_DO_REALIZADO'
+        && (await iv_post(`/${iv_p.body?.id}/revise`, { novo_valor: 120000, motivo: 'Inclusão de transdutor endocavitário' }, 'recepcao')).status === 403);
+  const iv_rv = await iv_post(`/${iv_p.body?.id}/revise`, { novo_valor: 120000, motivo: 'Inclusão de transdutor endocavitário' });
+  check('revisão: aprovado novo, original guardado', iv_rv.body?.execucao?.aprovado === 120000 && iv_rv.body.execucao.aprovado_original === 100000 && iv_rv.body.revisoes.length === 1, iv_rv.body?.execucao);
+  const iv_d2 = await iv_ds({ valor: 55000, descricao: 'Saldo do equipamento e transdutor' });
+  const iv_p2 = await iv_post('', { ...iv_proj, titulo: 'Painel solar no telhado do bloco B', categoria: 'obra_reforma', fluxos: iv_fl(45000) }, 'faturamento');
+  const iv_p3 = await iv_post('', { ...iv_proj, titulo: 'Sistema de prontuário com assinatura em nuvem', categoria: 'tecnologia', fluxos: iv_fl(26000) }, 'faturamento');
+  const iv_pn = (await call('recepcao', 'GET', '/api/v1/investments/dashboard')).body;
+  check('painel: carteira, propostos por VPL, execução e acima de 90%', iv_pn?.carteira?.propostos === 2 && iv_pn.carteira.aprovados === 1
+        && iv_pn.propostos.por_vpl[0]?.codigo === iv_p2.body?.codigo && iv_pn.propostos.vpl_negativo === 1 && iv_pn.em_execucao.realizado === 115000
+        && iv_pn.acima_de_90_pct[0]?.executado_pct === 95.8, iv_pn);
+  const iv_es = await iv_post(`/disbursements/${iv_d2.body?.desembolsos?.[0]?.id}/reverse`, { motivo: 'Lançado em duplicidade com a NF do contrato' });
+  check('estorno devolve o saldo; de novo → 409', iv_es.body?.execucao?.realizado === 60000
+        && (await iv_post(`/disbursements/${iv_d2.body?.desembolsos?.[0]?.id}/reverse`, { motivo: 'Lançado em duplicidade com a NF' })).body?.erro?.codigo === 'JA_ESTORNADO');
+  check('com desembolso não cancela → 422', (await iv_post(`/${iv_p.body?.id}/cancel`, { motivo: 'Diretoria desistiu da compra' })).body?.erro?.codigo === 'TEM_DESEMBOLSO');
+  await iv_ds({ valor: 45000, descricao: 'Saldo do equipamento e transdutor' });
+  const iv_cl = await iv_post(`/${iv_p.body?.id}/complete`, { nota: 'Equipamento em uso desde a semana passada' });
+  check('concluído com pós-avaliação contra o aprovado original', iv_cl.body?.situacao === 'concluido' && iv_cl.body.execucao.realizado === 105000
+        && iv_cl.body.execucao.variacao_sobre_original_pct === 5 && iv_cl.body.encerramento?.nota?.startsWith('Equipamento'), iv_cl.body?.execucao);
+  check('rejeitar e cancelar propostos; concluir sem desembolso → 409', (await iv_post(`/${iv_p2.body?.id}/reject`, { nota: 'Telhado precisa de reforço estrutural antes' })).body?.situacao === 'rejeitado'
+        && (await iv_post(`/${iv_p3.body?.id}/cancel`, { motivo: 'Fornecedor descontinuou o produto' })).body?.situacao === 'cancelado'
+        && (await iv_post(`/${iv_p3.body?.id}/complete`, { nota: 'Tentativa de concluir cancelado' })).body?.erro?.codigo === 'SITUACAO_INVALIDA'
+        && (await call('recepcao', 'GET', '/api/v1/investments')).body?.projetos?.length === 3 && (await call('recepcao', 'GET', '/api/v1/investments?situacao=concluido')).body?.projetos?.length === 1);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

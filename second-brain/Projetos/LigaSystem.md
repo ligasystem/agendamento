@@ -144,6 +144,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Tela: "hoje" no fuso do hospital (antes, em navegador fora do fuso, a data do dia podia sair errada à noite)
 - [x] Migration 047 aplicada no Supabase (09/12/2026), antes do merge do PR de Licitações
 - [ ] Cadastrar os contratos vigentes em produção (abrir o processo de origem na aba Licitações e contratos)
+- [x] Projetos de investimento: VPL, TIR, payback, aprovação com justificativa do VPL negativo, desembolsos, revisão e pós-avaliação (migration 048) → [[ADR-048 Projetos de investimento]]
+- [x] Migration 048 aplicada no Supabase (09/12/2026), antes do merge do PR de Investimentos
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
