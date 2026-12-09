@@ -53,4 +53,4 @@ Uma revisão mostrou três problemas:
   - Reserva de estoque: de 3 consultas por item para 1 no total.
 - As listas passam a custar o mesmo com 10 ou 300 registros. Antes, cresciam linha a linha.
 - Suspensão do plano de radioterapia: `releaseAppointments` libera todas as frações juntas (status, financeiro, leitos, mapa cirúrgico, estoque e auditoria em lote). A fila de espera só é percorrida fração a fração se houver alguém aguardando aquele tipo. 63 → 13 consultas.
-- Os painéis com 10–20 consultas fixas (Contabilidade, Home Care, Transplantes, Hemodiálise) ainda levam 1–2 s. O próximo passo, se pesar no uso, é juntar as contagens em menos consultas.
+- Painéis: as contagens independentes viram subconsultas de um único SELECT (linha com `row_to_json`, listas com `json_agg`); a prévia contábil dos dois meses sai de uma apuração só. Contabilidade 21 → 13, Home Care 14 → 9, Transplantes 13 → 11, Hemodiálise 12 → 11. O que resta são as listas que o painel reaproveita.

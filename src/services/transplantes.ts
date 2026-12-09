@@ -418,15 +418,20 @@ export async function painel(db: Db, ctx: Ctx) {
     const d = cs.filter((c) => c.situacao === 'ativo').map((c) => c.dias_em_lista).sort((a, b) => a - b);
     porOrgao[o] = { ativos: d.length, semiativos: cs.filter((c) => c.situacao === 'semiativo').length, mediana_dias_em_lista: d.length ? d[Math.floor((d.length - 1) / 2)] : null };
   }
-  const { rows: [of] } = await db.query(
-    `SELECT count(DISTINCT o.id)::int AS ofertas, count(*) FILTER (WHERE e.decision = 'aceito')::int AS aceites, count(*) FILTER (WHERE e.decision = 'recusado')::int AS recusas
-       FROM transplant_offers o LEFT JOIN transplant_evaluations e ON e.offer_id = o.id WHERE o.created_at > now() - interval '90 days'`);
-  const { rows: rec } = await db.query(
-    `SELECT e.refusal_reason AS motivo, count(*)::int AS n FROM transplant_evaluations e WHERE e.decision = 'recusado' AND e.decided_at > now() - interval '90 days' GROUP BY 1 ORDER BY 2 DESC`);
-  const { rows: tx } = await db.query(
-    `SELECT c.organ, p.donor_type, count(*)::int AS n, avg(p.cold_ischemia_hours)::numeric(4,1) AS isquemia, count(*) FILTER (WHERE p.delayed_graft_function)::int AS dgf,
-            count(*) FILTER (WHERE p.graft_status <> 'funcionante' AND p.graft_status_on <= p.performed_on + 365)::int AS perdas_1_ano
-       FROM transplant_procedures p JOIN transplant_candidates c ON c.id = p.candidate_id WHERE p.performed_on > $1::date - 365 GROUP BY 1, 2 ORDER BY 1, 2`, [hoje]);
+  // indicadores numa ida ao banco: cada bloco é uma subconsulta (linha ou lista em JSON)
+  const { rows: [k] } = await db.query(
+    `SELECT
+       (SELECT row_to_json(x) FROM (
+          SELECT count(DISTINCT o.id)::int AS ofertas, count(*) FILTER (WHERE e.decision = 'aceito')::int AS aceites, count(*) FILTER (WHERE e.decision = 'recusado')::int AS recusas
+            FROM transplant_offers o LEFT JOIN transplant_evaluations e ON e.offer_id = o.id WHERE o.created_at > now() - interval '90 days') x) AS "of",
+       (SELECT COALESCE(json_agg(x ORDER BY x.n DESC), '[]') FROM (
+          SELECT e.refusal_reason AS motivo, count(*)::int AS n FROM transplant_evaluations e
+           WHERE e.decision = 'recusado' AND e.decided_at > now() - interval '90 days' GROUP BY 1) x) AS rec,
+       (SELECT COALESCE(json_agg(x ORDER BY x.organ, x.donor_type), '[]') FROM (
+          SELECT c.organ, p.donor_type, count(*)::int AS n, avg(p.cold_ischemia_hours)::numeric(4,1) AS isquemia, count(*) FILTER (WHERE p.delayed_graft_function)::int AS dgf,
+                 count(*) FILTER (WHERE p.graft_status <> 'funcionante' AND p.graft_status_on <= p.performed_on + 365)::int AS perdas_1_ano
+            FROM transplant_procedures p JOIN transplant_candidates c ON c.id = p.candidate_id WHERE p.performed_on > $1::date - 365 GROUP BY 1, 2) x) AS tx`, [hoje]);
+  const { of, rec, tx } = k;
   const { transplantes } = await listarTransplantes(db, ctx);
   const total = tx.reduce((n: number, t: any) => n + t.n, 0);
   return {
