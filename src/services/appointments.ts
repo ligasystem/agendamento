@@ -4,11 +4,11 @@ import type { Ctx } from '../middleware/auth.js';
 import { AppError, forbidden, notFound } from '../lib/errors.js';
 import { fmtLocal, maskCpf, normalizePhone, weekdayLocal } from '../lib/format.js';
 import { decodeSlot } from '../lib/slotToken.js';
-import { audit } from './audit.js';
+import { audit, auditMany } from './audit.js';
 import { abrirTerminalDoLeito } from './higienizacao.js';
 import { getPreparo, getProcedure, getProtocol, occupancyMinutes, type Procedure, type TherapyProtocol } from './catalog.js';
 import { evaluateCoverage, financialPendency, type FinancialStatus } from './financial.js';
-import { requirements, reserve, settle } from './inventory.js';
+import { requirements, reserve, settle, settlePorAgendamento } from './inventory.js';
 import { enqueue } from './outbox.js';
 import { resolvePatient, findPatients } from './patients.js';
 import { notifyWaitlist } from './waitlist.js';
@@ -477,23 +477,58 @@ export async function confirmAppointment(db: Db, ctx: Ctx, id: string, o: z.infe
   return publicView(out);
 }
 
+interface Liberar {
+  id: string; status: string; type: string; procedure_id: string; specialty_id: string | null;
+  professional_id: string | null; start_at: Date; procedure_name: string;
+}
+
 /** Libera agenda, estorna estoque, cancela financeiro, libera leito e avisa a fila de espera. */
 export async function releaseAppointment(db: Db, ctx: Ctx, dto: AppointmentDTO, newStatus: 'cancelado' | 'faltou' | 'reagendado', reason: string) {
-  await setStatus(db, dto.id, newStatus, newStatus === 'faltou' ? {} : { cancel_reason: reason });
-  const estornos = await settle(db, ctx, dto.id, 'estorno');
-  await db.query(`UPDATE financial_records SET status = 'cancelado' WHERE appointment_id = $1 AND status NOT IN ('faturado','particular_pago')`, [dto.id]);
+  return liberar(db, ctx, [{ id: dto.id, status: dto.status, type: dto.tipo, procedure_id: dto._internal.procedure_id,
+    specialty_id: dto._internal.specialty_id, professional_id: dto._internal.professional_id,
+    start_at: dto._internal.start_at, procedure_name: dto.procedimento.nome }], newStatus, reason);
+}
+
+/** Mesma liberação para vários agendamentos (ex.: suspensão de plano), com um número fixo de idas ao banco. */
+export async function releaseAppointments(db: Db, ctx: Ctx, ids: string[], newStatus: 'cancelado' | 'faltou' | 'reagendado', reason: string) {
+  if (!ids.length) return { estornos: 0, notified: 0 };
+  const { rows } = await db.query(
+    `SELECT a.id, a.status, a.type, a.procedure_id, a.specialty_id, a.professional_id, a.start_at, p.name AS procedure_name
+       FROM appointments a JOIN procedures p ON p.id = a.procedure_id
+      WHERE a.id = ANY($1::uuid[]) ORDER BY a.start_at, a.id FOR UPDATE OF a`, [ids]);
+  return liberar(db, ctx, rows, newStatus, reason);
+}
+
+async function liberar(db: Db, ctx: Ctx, alvos: Liberar[], newStatus: 'cancelado' | 'faltou' | 'reagendado', reason: string) {
+  const ids = alvos.map((a) => a.id);
+  // status, financeiro, leitos e mapa cirúrgico numa ida; devolve os leitos que estavam ocupados
+  const { rows: ocupados } = await db.query(
+    `WITH ap AS (UPDATE appointments SET status = $2::text::appointment_status, version = version + 1,
+                        cancel_reason = CASE WHEN $2::text = 'faltou' THEN cancel_reason ELSE $3 END
+                  WHERE id = ANY($1::uuid[]))
+        , fin AS (UPDATE financial_records SET status = 'cancelado'
+                   WHERE appointment_id = ANY($1::uuid[]) AND status NOT IN ('faturado','particular_pago'))
+        , cir AS (UPDATE surgeries SET map_status = 'suspenso' WHERE appointment_id = ANY($1::uuid[]))
+        , br AS (SELECT id, bed_id, status FROM bed_reservations WHERE appointment_id = ANY($1::uuid[]) FOR UPDATE)
+        , lib AS (UPDATE bed_reservations x SET status = 'liberado' FROM br WHERE x.id = br.id)
+     SELECT id, bed_id FROM br WHERE status = 'ocupado'`, [ids, newStatus, reason]);
+  const { total: estornos, porAgendamento } = await settlePorAgendamento(db, ctx, ids, 'estorno');
   // leito que estava ocupado precisa de limpeza terminal antes de receber outro paciente
-  const { rows: ocupados } = await db.query(`SELECT id, bed_id FROM bed_reservations WHERE appointment_id = $1 AND status = 'ocupado'`, [dto.id]);
-  await db.query(`UPDATE bed_reservations SET status = 'liberado' WHERE appointment_id = $1`, [dto.id]);
   for (const o of ocupados) await abrirTerminalDoLeito(db, ctx, o.bed_id, o.id);
-  await db.query(`UPDATE surgeries SET map_status = 'suspenso' WHERE appointment_id = $1`, [dto.id]);
-  await audit(db, ctx, { entity: 'appointment', entityId: dto.id, action: newStatus, oldStatus: dto.status, newStatus, reason,
-                         diff: { estoque_estornado_itens: estornos } });
+  await auditMany(db, ctx, alvos.map((a) => ({ entity: 'appointment', entityId: a.id, action: newStatus, oldStatus: a.status, newStatus, reason,
+                                                diff: { estoque_estornado_itens: porAgendamento.get(a.id) ?? 0 } })));
   let notified = 0;
-  if (new Date(dto.inicio) > new Date())
-    notified = await notifyWaitlist(db, ctx, { id: dto.id, type: dto.tipo, procedure_id: dto._internal.procedure_id,
-      specialty_id: dto._internal.specialty_id, professional_id: dto._internal.professional_id,
-      start_at: dto._internal.start_at, procedure_name: dto.procedimento.nome });
+  let futuros = alvos.filter((a) => new Date(a.start_at) > new Date());
+  if (futuros.length > 1) {
+    // em lote, só percorre a fila se houver alguém aguardando um desses tipos
+    const { rows: [f] } = await db.query(
+      `SELECT EXISTS (SELECT 1 FROM waitlist WHERE status = 'aguardando' AND type::text = ANY($1::text[])) AS tem`,
+      [[...new Set(futuros.map((a) => a.type))]]);
+    if (!f.tem) futuros = [];
+  }
+  for (const a of futuros)
+    notified += await notifyWaitlist(db, ctx, { id: a.id, type: a.type, procedure_id: a.procedure_id, specialty_id: a.specialty_id,
+      professional_id: a.professional_id, start_at: new Date(a.start_at), procedure_name: a.procedure_name });
   return { estornos, notified };
 }
 

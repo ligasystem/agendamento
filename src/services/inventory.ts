@@ -95,25 +95,34 @@ export async function reserve(db: Db, ctx: Ctx, appointmentId: string, reqs: Req
  *  - 'baixa'   → realizado: consome saldo físico
  *  - 'estorno' → cancelado/falta/reagendado: devolve a reserva
  */
-export async function settle(db: Db, ctx: Ctx, appointmentId: string, mode: 'baixa' | 'estorno') {
+export async function settle(db: Db, ctx: Ctx, appointmentId: string | string[], mode: 'baixa' | 'estorno') {
+  return (await settlePorAgendamento(db, ctx, appointmentId, mode)).total;
+}
+
+/** Como settle, mas devolve também quantas reservas foram liquidadas em cada agendamento. */
+export async function settlePorAgendamento(db: Db, ctx: Ctx, appointmentId: string | string[], mode: 'baixa' | 'estorno') {
+  const porAgendamento = new Map<string, number>();
+  const ids = Array.isArray(appointmentId) ? appointmentId : [appointmentId];
   const { rows } = await db.query(
-    `SELECT r.id, r.inventory_item_id, r.quantity FROM inventory_reservations r
-      WHERE r.appointment_id = $1 AND r.status = 'reservada' ORDER BY r.inventory_item_id
-      FOR UPDATE`, [appointmentId]);
-  if (!rows.length) return 0;
+    `SELECT r.id, r.inventory_item_id, r.quantity, r.appointment_id FROM inventory_reservations r
+      WHERE r.appointment_id = ANY($1::uuid[]) AND r.status = 'reservada'
+      ORDER BY array_position($1::uuid[], r.appointment_id), r.inventory_item_id
+      FOR UPDATE`, [ids]);
+  for (const r of rows) porAgendamento.set(r.appointment_id, (porAgendamento.get(r.appointment_id) ?? 0) + 1);
+  if (!rows.length) return { total: 0, porAgendamento };
   await db.query(`SELECT id FROM inventory_items WHERE id = ANY($1) ORDER BY id FOR UPDATE`,
                  [rows.map((r) => r.inventory_item_id)]);
   // Saldos, situação das reservas e movimentos numa ida ao banco. GREATEST(0, x − a − b) = aplicar a e b em sequência.
   await db.query(
-    `WITH r AS (SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::numeric[]) WITH ORDINALITY AS r(id, item, qtd, ordem))
+    `WITH r AS (SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::numeric[], $7::uuid[]) WITH ORDINALITY AS r(id, item, qtd, ag, ordem))
      , u AS (UPDATE inventory_items i
                 SET quantity_on_hand = CASE WHEN $4 = 'baixa' THEN GREATEST(0, i.quantity_on_hand - s.qtd) ELSE i.quantity_on_hand END,
                     quantity_reserved = GREATEST(0, i.quantity_reserved - s.qtd)
                FROM (SELECT item, sum(qtd) AS qtd FROM r GROUP BY item) s WHERE i.id = s.item)
      , v AS (UPDATE inventory_reservations x SET status = $5 FROM r WHERE x.id = r.id)
      INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, appointment_id, actor)
-     SELECT $6, item, $4::movement_type, qtd, $7, $8 FROM r ORDER BY ordem`,
+     SELECT $6, item, $4::movement_type, qtd, ag, $8 FROM r ORDER BY ordem`,
     [rows.map((r) => r.id), rows.map((r) => r.inventory_item_id), rows.map((r) => r.quantity), mode, mode === 'baixa' ? 'consumida' : 'estornada',
-     ctx.tenantId, appointmentId, ctx.actorName]);
-  return rows.length;
+     ctx.tenantId, rows.map((r) => r.appointment_id), ctx.actorName]);
+  return { total: rows.length, porAgendamento };
 }
