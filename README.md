@@ -286,7 +286,8 @@ Rotas usadas só pelo painel: `GET /patients?busca=`, `GET /patients/:id`, `POST
 ## Cadastrar um hospital real
 
 O cadastro (especialidades, profissionais, salas, equipamentos, leitos, convênios e cobertura,
-preparos, procedimentos, protocolos de infusão e grade de agendas) fica num arquivo YAML.
+preparos, procedimentos, protocolos de infusão, grade de agendas, fornecedores, estoque com saldo inicial e itens
+consumidos por procedimento e protocolo) fica num arquivo YAML.
 
 ```bash
 copy cadastro\exemplo.yaml cadastro\meu-hospital.yaml        # Windows (Linux/macOS: cp)
@@ -298,6 +299,8 @@ npm run key:create -- admin "Administrador" <slug>
 - `cadastro/exemplo.yaml` é o modelo comentado (dados fictícios). Os demais arquivos de `cadastro/` ficam **fora do Git**.
 - Pode rodar de novo a cada mudança: os itens são atualizados pelo código ou nome, nada é apagado,
   e agendas que saíram do arquivo são desativadas. Tudo roda numa transação só.
+- O saldo inicial do estoque entra uma vez só (contagem física da implantação); depois o saldo é do sistema, e um
+  valor diferente no arquivo é ignorado e listado. Itens de consumo que saíram do arquivo são listados, não removidos.
 - Usa `WORKER_DATABASE_URL` do `.env`, como o `key:create`.
 
 ## Usuários e login
