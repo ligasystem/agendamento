@@ -35,6 +35,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - name: xmllint (o e2e valida as guias TISS no XSD da ANS)
+        run: command -v xmllint || (sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils)
       - name: Papéis do banco e .env de teste
         run: |
           PGUSER=postgres PGPASSWORD=postgres psql -q -v ON_ERROR_STOP=1 -d postgres -f db/roles.sql
