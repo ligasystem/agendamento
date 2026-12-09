@@ -144,7 +144,7 @@ async function lockResources(db: Db, s: { professionalId: string | null; roomId:
 }
 
 export async function createAppointment(db: Db, ctx: Ctx, b: CreateAppointmentInput,
-                                        opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean; memo?: Memo } = {}) {
+                                        opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean; memo?: Memo; grupo?: EtapaDeGrupo } = {}) {
   const r = await criarAgendamento(db, ctx, b, opts);
   return r.dto ?? getAppointment(db, ctx, r.id);
 }
@@ -158,8 +158,11 @@ export async function createAppointmentResumo(db: Db, ctx: Ctx, b: CreateAppoint
   return r.dto ? { id: r.dto.id, protocolo: r.dto.protocolo, inicio: r.dto.inicio } : { id: r.id, protocolo: r.protocolo, inicio: r.inicio };
 }
 
+/** Etapa de jornada multidisciplinar: liga ao grupo e não acusa conflito do paciente com as outras etapas do mesmo grupo. */
+export interface EtapaDeGrupo { id: string; irmaos: string[] }
+
 async function criarAgendamento(db: Db, ctx: Ctx, b: CreateAppointmentInput,
-                                opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean; memo?: Memo }) {
+                                opts: { rescheduledFrom?: string; ignoreId?: string; silent?: boolean; memo?: Memo; grupo?: EtapaDeGrupo }) {
   const memo = opts.memo;
   // 1. Slot (token assinado ou modo explícito da equipe)
   const slot = await resolveSlot(db, ctx, b, memo);
@@ -189,6 +192,14 @@ async function criarAgendamento(db: Db, ctx: Ctx, b: CreateAppointmentInput,
     `SELECT slot_conflicts($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS c`,
     [p.appointment_type, slot.professionalId, slot.roomId, slot.equipmentId, slot.chairId, slot.start, slot.end,
      patient.id, isEncaixe, opts.ignoreId ?? null])).rows[0].c;
+  // Consulta conjunta: as outras etapas do mesmo grupo ocupam o paciente no mesmo horário de propósito.
+  if (conflicts.includes('paciente') && opts.grupo?.irmaos.length) {
+    const { rows: [o] } = await db.query(
+      `SELECT EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = $1 AND a.status IN ('agendado','confirmado','em_atendimento')
+                         AND tstzrange(a.start_at, a.end_at) && tstzrange($2, $3) AND a.id <> ALL($4::uuid[])) AS outro`,
+      [patient.id, slot.start, slot.end, opts.grupo.irmaos]);
+    if (!o.outro) conflicts.splice(conflicts.indexOf('paciente'), 1);
+  }
   if (conflicts.includes('paciente'))
     throw new AppError(409, 'PACIENTE_COM_CONFLITO', 'O paciente já possui outro agendamento neste horário.');
   if (conflicts.length)
@@ -214,14 +225,14 @@ async function criarAgendamento(db: Db, ctx: Ctx, b: CreateAppointmentInput,
   const { rows: [ap] } = await db.query(
     `INSERT INTO appointments (tenant_id, protocol, type, subtype, patient_id, procedure_id, therapy_protocol_id, specialty_id,
         professional_id, room_id, equipment_id, chair_id, start_at, end_at, pharma_validation_status, encaixe_reason,
-        source, created_by, cycle_number, notes, waitlist_id, rescheduled_from)
-     VALUES ($1, next_protocol(), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+        source, created_by, cycle_number, notes, waitlist_id, rescheduled_from, group_id)
+     VALUES ($1, next_protocol(), $2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
      RETURNING *`,
     [ctx.tenantId, p.appointment_type, subtype, patient.id, p.id, slot.protocol?.id ?? null, p.specialty_id,
      slot.professionalId, slot.roomId, slot.equipmentId, slot.chairId, slot.start, slot.end,
      p.requires_pharma_validation ? 'pendente' : 'nao_aplicavel', b.encaixe_motivo ?? null,
      ctx.origin, `${ctx.actorName} (${ctx.role})`, b.ciclo ?? null, b.observacoes ?? null, b.waitlist_id ?? null,
-     opts.rescheduledFrom ?? null]);
+     opts.rescheduledFrom ?? null, opts.grupo?.id ?? null]);
 
   // 7. Estoque: lock dos itens + reserva (rollback total se item crítico faltar)
   const reqs = await requirements(db, p.id, slot.protocol?.id ?? null, true, { data: diaLocal(slot.start, ctx.timezone), tz: ctx.timezone, agendamento: ap.id });
@@ -347,6 +358,7 @@ export async function getAppointment(db: Db, ctx: Ctx, id: string, lock = false)
     status: a.status as string,
     tipo: a.type as string,
     subtipo: a.subtype as string,
+    grupo_id: (a.group_id ?? null) as string | null,
     paciente: {
       id: ctx.isBot ? undefined : a.patient_id,
       nome: a.patient_name, cpf: maskCpf(a.cpf), prontuario: a.medical_record,

@@ -272,6 +272,7 @@ components:
         status: { type: string, enum: [agendado, confirmado, em_atendimento, realizado, faltou, cancelado, reagendado] }
         tipo: { type: string }
         subtipo: { type: string }
+        grupo_id: { type: string, format: uuid, nullable: true, description: 'Jornada multidisciplinar a que a etapa pertence (ADR-060)' }
         inicio_local: { type: string }
         local: { type: object }
         validacao_farmaceutica: { type: string, enum: [nao_aplicavel, pendente, validado, reprovado] }

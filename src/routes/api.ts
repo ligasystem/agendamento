@@ -67,6 +67,7 @@ import { atualizarDroga, calcular, calculoSchema, devolucaoPqSchema, devolverPre
 import { administracaoSchema, concluirAdministracao, fimAdmSchema, iniciarAdministracao, interromperAdministracao, interrupcaoSchema,
   painelEnfSchema, painelEnfermagem, reacaoSchema, registrarReacao, registrarSinais, sinaisSchema } from '../services/enfermagem.js';
 import * as lab from '../services/laboratorio.js';
+import * as jornadas from '../services/jornadas.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -231,6 +232,35 @@ api.post('/appointments', allow(...BOT_AND_STAFF), idempotency({ requiredForBot:
   const body = createAppointmentSchema.parse(req.body);
   const dto = await tx(req, (db) => createAppointment(db, req.ctx, body));
   res.status(201).json(publicView(dto));
+}));
+
+// ---- agenda multidisciplinar (jornadas)
+api.get('/pathways', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => jornadas.listarJornadas(db))); }));
+api.post('/pathways', allow('admin'), h(async (req, res) => {
+  const b = jornadas.jornadaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => jornadas.criarJornada(db, req.ctx, b)));
+}));
+api.patch('/pathways/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({ ativo: z.boolean() }).strict().parse(req.body);
+  res.json(await tx(req, (db) => jornadas.ativarJornada(db, req.ctx, id, b.ativo)));
+}));
+api.get('/pathways/:codigo/availability', allow('recepcao'), h(async (req, res) => {
+  const q = jornadas.jornadaDispSchema.parse(req.query);
+  res.json(await tx(req, (db) => jornadas.disponibilidadeJornada(db, req.ctx, String(req.params.codigo), q)));
+}));
+api.post('/pathways/:codigo/appointments', allow('recepcao'), idempotency(), h(async (req, res) => {
+  const b = jornadas.agendarJornadaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => jornadas.agendarJornada(db, req.ctx, String(req.params.codigo), b)));
+}));
+api.get('/appointment-groups/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => jornadas.obterGrupo(db, req.ctx, id)));
+}));
+api.post('/appointment-groups/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({ motivo: z.string().trim().min(3).max(300) }).parse(req.body);
+  res.json(await tx(req, (db) => jornadas.cancelarGrupo(db, req.ctx, id, b.motivo)));
 }));
 
 api.get('/appointments/patient', allow(...BOT_AND_STAFF), h(async (req, res) => {

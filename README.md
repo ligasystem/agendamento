@@ -96,7 +96,6 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 - **Integração HL7/FHIR** com o prontuário: prescrição oncológica eletrônica e resultados de exames.
 - **Login pelo provedor do hospital (SSO/OIDC).** Os usuários nominais com e-mail e senha já existem; falta delegar a autenticação ao Azure AD/Google do hospital.
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
-- **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
 
 ## Painel (Web UI)
 
@@ -109,6 +108,8 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   como **em breve**. No celular, o menu vira grade. Para incluir ou ligar um submódulo, edite só `public/modules.js`.
 - **Pacientes:** busca por nome, CPF, telefone ou prontuário; cadastro completo (convênio, plano, carteirinha) e edição, ambos auditados.
 - **Novo agendamento:** escolhe o paciente, busca horários já checando cobertura, carteirinha, estoque e preparo, e agenda. Encaixe usa o fuso do hospital.
+  Jornada multidisciplinar: várias etapas (ex.: mastologia → nutrição → psico-oncologia) em sequência no mesmo dia ou em consulta
+  conjunta, agendadas e canceladas juntas, tudo ou nada. Ver ADR-060.
 - **Agenda do dia**, estoque, financeiro, fila de espera, auditoria e webhooks (admin).
 - **Centro cirúrgico:** mapa do dia por sala, com equipe (cirurgião primeiro), anestesia, lateralidade, OPME, RPA e leito
   pós-operatório. A recepção faz check-in (paciente em sala), envia à RPA e marca como realizado.

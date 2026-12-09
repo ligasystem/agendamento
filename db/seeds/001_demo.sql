@@ -45,6 +45,7 @@ INSERT INTO professionals (id, tenant_id, name, kind, council, specialty_id) VAL
  ('30000000-0000-4000-8000-000000000007', :A, 'Farm. Gustavo Nunes', 'farmaceutico', 'CRF-SP 3001',   '20000000-0000-4000-8000-000000000006'),
  ('30000000-0000-4000-8000-000000000008', :A, 'Nutri. Helena Dias',  'nutricionista','CRN-3 4001',    '20000000-0000-4000-8000-000000000006'),
  ('30000000-0000-4000-8000-000000000009', :A, 'Dra. Júlia Torres',   'medico',       'CRM-SP 100009', '20000000-0000-4000-8000-000000000007'),
+ ('30000000-0000-4000-8000-000000000010', :A, 'Psic. Laura Campos',  'psicologo',    'CRP-06 5001',   '20000000-0000-4000-8000-000000000006'),
  ('30000000-0000-4000-8000-000000000101', :B, 'Dr. Igor Martins',    'medico',       'CRM-RJ 500001', '20000000-0000-4000-8000-000000000101');
 
 -- ---------------------------------------------------------------- salas, equipamentos, poltronas, leitos
@@ -52,6 +53,7 @@ INSERT INTO rooms (id, tenant_id, name, kind, floor) VALUES
  ('40000000-0000-4000-8000-000000000001', :A, 'Consultório 1',          'consultorio',    '2º'),
  ('40000000-0000-4000-8000-000000000002', :A, 'Consultório 2',          'consultorio',    '2º'),
  ('40000000-0000-4000-8000-000000000003', :A, 'Consultório 3',          'consultorio',    '2º'),
+ ('40000000-0000-4000-8000-000000000004', :A, 'Consultório 4 (multiprofissional)', 'consultorio', '2º'),
  ('40000000-0000-4000-8000-000000000010', :A, 'Sala PET-CT',            'sala_exame',     'Térreo'),
  ('40000000-0000-4000-8000-000000000011', :A, 'Sala Tomografia',        'sala_exame',     'Térreo'),
  ('40000000-0000-4000-8000-000000000012', :A, 'Sala Ressonância',       'sala_exame',     'Térreo'),
@@ -159,6 +161,8 @@ INSERT INTO procedures (id, tenant_id, code, name, appointment_type, default_sub
  ('70000000-0000-4000-8000-000000000003', :A, '10101012-HEM1', 'Primeira consulta - Hematologia',      'consulta', 'primeira_consulta', NULL, '20000000-0000-4000-8000-000000000002', 40, 0, 'consultorio', NULL, true, false, 0, NULL, 0, 650),
  ('70000000-0000-4000-8000-000000000004', :A, '10101012-MAS1', 'Consulta - Mastologia',                'consulta', 'primeira_consulta', NULL, '20000000-0000-4000-8000-000000000003', 30, 0, 'consultorio', NULL, true, false, 0, NULL, 0, 500),
  ('70000000-0000-4000-8000-000000000005', :A, '10102019-PAR',  'Parecer oncológico (interconsulta)',   'consulta', 'parecer', NULL, '20000000-0000-4000-8000-000000000001', 30, 0, 'consultorio', NULL, false, false, 0, NULL, 0, 400),
+ ('70000000-0000-4000-8000-000000000006', :A, '50000187-NUT',  'Consulta - Nutrição oncológica',       'consulta', 'primeira_consulta', NULL, '20000000-0000-4000-8000-000000000006', 30, 0, 'consultorio', NULL, false, false, 0, NULL, 0, 180),
+ ('70000000-0000-4000-8000-000000000007', :A, '50000144-PSI',  'Consulta - Psico-oncologia',           'consulta', 'primeira_consulta', NULL, '20000000-0000-4000-8000-000000000006', 30, 0, 'consultorio', NULL, false, false, 0, NULL, 0, 200),
  ('70000000-0000-4000-8000-000000000010', :A, '41001060-PET',  'PET-CT oncológico corpo inteiro (FDG)','exame', 'exame', 'pet_ct',      '20000000-0000-4000-8000-000000000005', 90, 15, 'sala_exame', '60000000-0000-4000-8000-000000000001', true, false, 0, NULL, 0, 4800),
  ('70000000-0000-4000-8000-000000000011', :A, '41001095-TC',   'TC tórax e abdome com contraste',      'exame', 'exame', 'tomografia',  '20000000-0000-4000-8000-000000000005', 30, 0,  'sala_exame', '60000000-0000-4000-8000-000000000002', true, false, 0, NULL, 0, 1200),
  ('70000000-0000-4000-8000-000000000012', :A, '41101227-RM',   'RM de mamas com gadolínio',            'exame', 'exame', 'ressonancia', '20000000-0000-4000-8000-000000000005', 45, 0,  'sala_exame', '60000000-0000-4000-8000-000000000003', true, false, 0, NULL, 0, 1600),
@@ -240,6 +244,10 @@ FROM (VALUES
    ARRAY['70000000-0000-4000-8000-000000000003']::uuid[], '13:00', '17:00', 20, true, ARRAY[1,2,3,4,5]),
  ('Mastologia - Dra. Carla',       'consulta', '30000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000003', '40000000-0000-4000-8000-000000000003', NULL,
    ARRAY['70000000-0000-4000-8000-000000000004']::uuid[], '08:00', '12:00', 30, true, ARRAY[1,3,5]),
+ ('Nutrição - Helena',             'consulta', '30000000-0000-4000-8000-000000000008', '20000000-0000-4000-8000-000000000006', '40000000-0000-4000-8000-000000000004', NULL,
+   ARRAY['70000000-0000-4000-8000-000000000006']::uuid[], '08:00', '12:00', 30, false, ARRAY[1,3,5]),
+ ('Psico-oncologia - Laura',       'consulta', '30000000-0000-4000-8000-000000000010', '20000000-0000-4000-8000-000000000006', '40000000-0000-4000-8000-000000000004', NULL,
+   ARRAY['70000000-0000-4000-8000-000000000007']::uuid[], '08:00', '12:00', 30, false, ARRAY[1,3,5]),
  ('PET-CT',                        'exame', NULL, NULL, '40000000-0000-4000-8000-000000000010', '41000000-0000-4000-8000-000000000001',
    ARRAY['70000000-0000-4000-8000-000000000010']::uuid[], '07:00', '13:00', 30, true, ARRAY[1,2,3,4,5]),
  ('Tomografia',                    'exame', NULL, NULL, '40000000-0000-4000-8000-000000000011', '41000000-0000-4000-8000-000000000002',
@@ -262,6 +270,17 @@ FROM (VALUES
    NULL, '07:00', '19:00', 30, true, ARRAY[1,2,3,4,5])
 ) x(name, t, prof, spec, room, eq, procs, st, et, slot, bot, days)
 CROSS JOIN LATERAL unnest(x.days) d;
+
+-- ---------------------------------------------------------------- jornadas multidisciplinares (ADR-060)
+INSERT INTO care_pathways (id, tenant_id, code, name, mode, max_gap_minutes) VALUES
+ ('7a000000-0000-4000-8000-000000000001', :A, 'MAMA-1A', 'Primeira consulta de mama: mastologia, nutrição e psico-oncologia', 'sequencial', 30),
+ ('7a000000-0000-4000-8000-000000000002', :A, 'CONJ-SUP', 'Consulta conjunta de suporte: nutrição e psico-oncologia', 'conjunta', 0);
+INSERT INTO care_pathway_steps (tenant_id, pathway_id, position, procedure_id) VALUES
+ (:A, '7a000000-0000-4000-8000-000000000001', 1, '70000000-0000-4000-8000-000000000004'),
+ (:A, '7a000000-0000-4000-8000-000000000001', 2, '70000000-0000-4000-8000-000000000006'),
+ (:A, '7a000000-0000-4000-8000-000000000001', 3, '70000000-0000-4000-8000-000000000007'),
+ (:A, '7a000000-0000-4000-8000-000000000002', 1, '70000000-0000-4000-8000-000000000006'),
+ (:A, '7a000000-0000-4000-8000-000000000002', 2, '70000000-0000-4000-8000-000000000007');
 
 -- Tenant B: uma agenda simples
 INSERT INTO schedule_templates (tenant_id, name, appointment_type, professional_id, specialty_id, room_id, weekday, start_time, end_time, slot_minutes)
