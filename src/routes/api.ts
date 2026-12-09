@@ -4,6 +4,7 @@ import { withTenantTx } from '../db.js';
 import { AppError } from '../lib/errors.js';
 import { fmtLocal } from '../lib/format.js';
 import { allow, authenticate, BOT_AND_STAFF, STAFF } from '../middleware/auth.js';
+import { limitarPorCredencial } from '../middleware/rateLimit.js';
 import { idempotency } from '../middleware/idempotency.js';
 import { availabilityQuerySchema, getAvailability } from '../services/availability.js';
 import {
@@ -124,6 +125,7 @@ const uuidParam = (req: Request) => z.string().uuid({ message: 'id inválido' })
 
 export const api = Router();
 api.use(authenticate);
+api.use(limitarPorCredencial);
 
 // Conector de API do LigaZap (atendimento de WhatsApp): rotas no formato que ele já sabe chamar
 api.use('/ligazap', allow('api_bot_whatsapp'), ligazap);

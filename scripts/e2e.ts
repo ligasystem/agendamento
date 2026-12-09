@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app.js';
 import { pool, observarConsultas } from '../src/db.js';
+import { criarLimitador } from '../src/middleware/rateLimit.js';
 import { somaDiasUteis } from '../src/services/laudos.js';
 import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
 
@@ -3283,6 +3284,20 @@ async function main() {
         painel.ok && /script-src 'self'(;|$)/.test(csp) && csp.includes("frame-ancestors 'none'") && csp.includes("object-src 'none'")
         && painel.headers.get('x-frame-options') === 'DENY' && painel.headers.get('referrer-policy') === 'no-referrer', { csp });
   check('API também responde com os cabeçalhos', (await fetch('http://localhost:3999/health')).headers.get('x-frame-options') === 'DENY');
+
+  section('98b. Limite de requisições por credencial');
+  {
+    let t = 0; const lim = criarLimitador(60, () => t);
+    const rajada = Array.from({ length: 61 }, () => lim('k').ok);
+    check('rajada: 60 passam, a 61ª é recusada', rajada.slice(0, 60).every(Boolean) && !rajada[60]);
+    const r = lim('k');
+    check('recusa informa quando tentar de novo', !r.ok && r.esperarSeg === 1, r);
+    t += 1000;
+    check('repõe uma ficha por segundo (60/min)', lim('k').ok && !lim('k').ok);
+    check('credenciais independentes', lim('outra').ok);
+    t += 120_000;
+    check('balde não passa da capacidade depois de ocioso', Array.from({ length: 61 }, () => lim('k').ok).filter(Boolean).length === 60);
+  }
 
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
