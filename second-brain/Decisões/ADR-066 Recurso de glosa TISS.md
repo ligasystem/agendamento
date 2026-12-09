@@ -45,3 +45,11 @@ Com o lote (ADR-064) e o demonstrativo (ADR-065), as glosas da operadora entram 
   - Acesso: faturamento e admin.
 - Painel: Glosas → "Recurso de glosa TISS", para gerar por lote com uma justificativa por glosa, baixar, protocolar, cancelar e importar o recibo.
 - O domínio de códigos de glosa ficou com os 768 códigos do `dm_tipoGlosa`; o "4" vinha do `maxLength` do XSD e saiu.
+
+## Produção
+- 2026-12-09: migration `064_tiss_recursos` aplicada no Supabase de produção.
+- Conferência depois:
+  - RLS ligada em `tiss_appeals` e `tiss_appeal_items`, com uma política cada;
+  - o `ligasystem_app` grava, e `anon` não lê;
+  - nenhuma falha do pg_cron nos últimos 10 minutos;
+  - os avisos de segurança do Supabase estão vazios.
