@@ -80,6 +80,7 @@
         <button data-tab="investimentos">Investimentos</button>
         <button data-tab="checkup">Check-up</button>
         <button data-tab="homecare">Home Care</button>
+        <button data-tab="hemodialise">Hemodiálise</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -762,6 +763,26 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-hemodialise" class="tab" hidden>
+        <div class="toolbar">
+          <button id="hdNovo" class="primary">Novo paciente</button>
+          <button id="hdMaquina">Nova máquina</button>
+          <label class="small">Escala do dia <input type="date" id="hdDia"></label>
+          <select id="hdSituacao"><option value="ativo">No programa</option><option value="encerrados">Encerrados</option><option value="todos">Todos</option></select>
+          <button id="hdRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Programa de diálise crônica: prescrição, escala e turno, acesso vascular e sorologia (validade de 90 dias). A equipe inicia a sessão numa máquina livre e desinfetada (HBsAg reagente só em máquina HBV), finaliza com peso, PA, UF e intercorrências e registra a desinfecção. Exames mensais calculam URR e Kt/V (Daugirdas).</p>
+        <div id="hdResumo" class="ld-resumo"></div>
+        <div id="hdAlertas"></div>
+        <div id="hdDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Escala do dia</h3>
+        <div id="hdEscala"></div>
+        <h3 class="mn-h">Máquinas</h3>
+        <div id="hdMaquinas"></div>
+        <h3 class="mn-h">Pacientes</h3>
+        <div id="hdProgramas"></div>
       </section>
 
       <section id="tab-homecare" class="tab" hidden>

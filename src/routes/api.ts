@@ -85,6 +85,7 @@ import * as lic from '../services/licitacoes.js';
 import * as inv from '../services/investimentos.js';
 import * as chk from '../services/checkup.js';
 import * as hc from '../services/homeCare.js';
+import * as hd from '../services/hemodialise.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -844,6 +845,66 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Hemodiálise: máquinas (dedicação HBV e desinfecção), programa com sorologia e prescrição, sessões, faltas e exames mensais (Kt/V)
+api.get('/dialysis/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => hd.painel(db, req.ctx))); }));
+api.get('/dialysis/day', allow(...STAFF), h(async (req, res) => {
+  const q = hd.diaSchema.parse(req.query);
+  res.json(await tx(req, (db) => hd.dia(db, req.ctx, q)));
+}));
+api.get('/dialysis/machines', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => hd.listarMaquinas(db))); }));
+api.post('/dialysis/machines', allow('admin'), h(async (req, res) => {
+  const b = hd.maquinaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hd.criarMaquina(db, req.ctx, b)));
+}));
+api.post('/dialysis/machines/:id/status', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hd.maquinaSituacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hd.situacaoMaquina(db, req.ctx, id, b)));
+}));
+api.get('/dialysis/patients', allow(...STAFF), h(async (req, res) => {
+  const q = hd.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => hd.listar(db, req.ctx, q)));
+}));
+api.post('/dialysis/patients', allow('recepcao'), h(async (req, res) => {
+  const b = hd.programaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hd.inscrever(db, req.ctx, b)));
+}));
+api.get('/dialysis/patients/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => hd.obter(db, req.ctx, id)));
+}));
+api.post('/dialysis/patients/:id/prescription', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = hd.prescricaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hd.ajustarPrescricao(db, req.ctx, id, b)));
+}));
+api.post('/dialysis/patients/:id/serology', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = hd.sorologiaSchema.parse(req.body);
+  res.json(await tx(req, (db) => hd.registrarSorologia(db, req.ctx, id, b)));
+}));
+api.post('/dialysis/patients/:id/close', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = hd.encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => hd.encerrar(db, req.ctx, id, b)));
+}));
+api.post('/dialysis/sessions', allow(...STAFF), h(async (req, res) => {
+  const b = hd.inicioSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hd.iniciar(db, req.ctx, b)));
+}));
+api.post('/dialysis/sessions/:id/finish', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = hd.fimSchema.parse(req.body);
+  res.json(await tx(req, (db) => hd.finalizar(db, req.ctx, id, b)));
+}));
+api.post('/dialysis/sessions/:id/disinfection', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = hd.desinfeccaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hd.desinfetar(db, req.ctx, id, b)));
+}));
+api.post('/dialysis/absences', allow(...STAFF), h(async (req, res) => {
+  const b = hd.faltaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hd.falta(db, req.ctx, b)));
+}));
+api.post('/dialysis/labs', allow(...STAFF), h(async (req, res) => {
+  const b = hd.exameSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hd.registrarExames(db, req.ctx, b)));
 }));
 
 // Home Care: admissão com elegibilidade, plano de visitas, agenda da semana, registro das visitas, insumos e alta

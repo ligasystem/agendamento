@@ -246,6 +246,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Home Care:** admissão com elegibilidade (cuidador, domicílio, termo), complexidade e plano de visitas por
   categoria; agenda da semana gerada pelo plano, registro das visitas com evolução e intercorrência, suspensão por
   internação e alta; insumos enviados ao domicílio saem do estoque e as devoluções voltam; aderência ao plano em 28 dias. Ver ADR-050.
+- **Hemodiálise:** programa com prescrição, escala por turno, acesso vascular e sorologia de 90 dias; máquinas comuns
+  e dedicadas HBV, sessão só em máquina livre e desinfetada, meta e taxa de UF, intercorrências, faltas, exames mensais
+  com URR e Kt/V de Daugirdas e painel de adequação. Ver ADR-051.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

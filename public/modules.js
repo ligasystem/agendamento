@@ -32,7 +32,7 @@ export const MODULOS = [
       { nome: 'Anatomia Patológica', desc: 'Biópsias e peças da coleta ao laudo, comunicação ao médico e prazos de 30 e 60 dias do paciente oncológico.', status: 'integrado', ir: { tab: 'patologia' } },
       { nome: 'Banco de Sangue', desc: 'Agência transfusional: bolsas, tipagem, compatibilidade, prova cruzada, transfusão e reação (hemovigilância).', status: 'integrado', ir: { tab: 'sangue' } },
       { nome: 'Exames (Imagem e Análises Clínicas)', desc: 'Agenda de exames com preparo, sala e equipamento.', status: 'integrado', ir: { tab: 'agenda', agType: 'exame' } },
-      { nome: 'Hemodiálise', desc: 'Sessões, máquinas e acompanhamento do paciente renal.', status: 'em_breve' },
+      { nome: 'Hemodiálise', desc: 'Programa de diálise crônica: escala por turno, máquinas com dedicação HBV e desinfecção, sessões com UF e intercorrências, sorologia e Kt/V mensal.', status: 'integrado', ir: { tab: 'hemodialise' } },
       { nome: 'Imunização', desc: 'Lotes e validade, esquema com intervalo mínimo, vacina viva bloqueada em quimioterapia, carteira e rede de frio.', status: 'integrado', ir: { tab: 'imunizacao' } },
       { nome: 'Laboratório', desc: 'Pedido, coleta, resultados com referência, valor crítico comunicado e liberação; alimenta a prescrição de QT.', status: 'integrado', ir: { tab: 'laboratorio' } },
       { nome: 'Quimioterapia', desc: 'Central de infusão: poltronas, protocolos e validação farmacêutica.', status: 'integrado', ir: { tab: 'agenda', agType: 'medicacao' } },

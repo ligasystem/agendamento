@@ -242,3 +242,6 @@ label.inline > input { margin-top: 0; width: auto; }
 
 /* Licitações */
 textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; width: 100%; background: #fff; margin-top: .2rem; resize: vertical; }
+.checks { display: flex; flex-wrap: wrap; gap: .25rem .9rem; margin-top: .3rem; }
+.checks label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; color: var(--ink); }
+.checks input { width: auto; margin: 0; }

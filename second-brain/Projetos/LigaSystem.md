@@ -152,6 +152,10 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Home Care: elegibilidade, plano de visitas, agenda da semana, registro das visitas, insumos do estoque, suspensão e alta (migration 050) → [[ADR-050 Home Care]]
 - [x] Migration 050 aplicada no Supabase (09/12/2026), antes do merge do PR do Home Care
 - [ ] Em produção, admitir os pacientes do home care e gerar a agenda toda semana (recepção, aba Home Care)
+- [x] Hemodiálise: máquinas com dedicação HBV e desinfecção, programa com sorologia e prescrição, sessões com UF, faltas e Kt/V mensal (migration 051) → [[ADR-051 Hemodiálise]]
+- [x] Tela: campo de múltipla escolha (caixas de seleção) nos formulários
+- [x] Migration 051 aplicada no Supabase (09/12/2026), antes do merge do PR da Hemodiálise
+- [ ] Em produção, cadastrar as máquinas de diálise (admin) e incluir os pacientes do programa (recepção, aba Hemodiálise)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

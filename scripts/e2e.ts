@@ -2617,6 +2617,88 @@ async function main() {
         && hc_bd.aderencia.categorias[0].pct === 25 && hc_pn3?.aderencia_baixa?.some((x: any) => x.id === hc_b.body?.id && x.aderencia_pct === 25)
         && !hc_pn3.aderencia_baixa.some((x: any) => x.id !== hc_b.body?.id), [hc_bd?.aderencia, hc_pn3?.aderencia_baixa]);
 
+  section('11zt. Hemodiálise: máquinas e dedicação HBV, programa, sessão com UF e desinfecção, falta, sorologia e Kt/V');
+  const hd_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'farmacia') => call(role, 'POST', `/api/v1/dialysis${path}`, b);
+  const hd_maq = (codigo: string, serie: string, dedicada = 'comum') => hd_post('/machines', { codigo, modelo: 'Fresenius 4008S', serie, dedicada }, 'admin');
+  check('farmácia não cadastra máquina → 403', (await hd_post('/machines', { codigo: 'X1', modelo: 'Fresenius 4008S', serie: 'SX1' })).status === 403);
+  const hd_m1 = await hd_maq('m01', 'SN-1001'), hd_m2 = await hd_maq('m02', 'SN-1002'), hd_h1 = await hd_maq('h01', 'SN-2001', 'hbv');
+  check('máquinas comuns e HBV disponíveis; série repetida → 409', hd_m1.status === 201 && hd_m1.body.codigo === 'M01' && hd_m1.body.estado === 'disponivel'
+        && hd_h1.body?.dedicada === 'hbv' && (await hd_maq('m03', 'SN-1001')).body?.erro?.codigo === 'MAQUINA_JA_EXISTE', hd_m1.body);
+  const hd_ds = new Date(Date.parse(today() + 'T12:00:00Z')).getUTCDay();
+  const hd_esc = [2, 4, 6].includes(hd_ds) ? 'ter_qui_sab' : 'seg_qua_sex', hd_out = hd_esc === 'seg_qua_sex' ? 'ter_qui_sab' : 'seg_qua_sex';
+  const hd_pac = async (n: number, nome: string) => (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(n), nome })).body?.id;
+  const hd_base = { nefrologista: 'Dr. Renato Rim', acesso: 'fav', acesso_desde: addD(today(), -400), peso_seco: 70, fluxo_sangue: 350, heparina_ui: 5000,
+    escala: hd_esc, turno: 1, hbsag: 'nao_reagente', anti_hcv: 'nao_reagente', anti_hiv: 'nao_reagente', data_sorologia: addD(today(), -80), inicio: addD(today(), -20) };
+  const hd_pa1 = await hd_pac(980, 'Geraldo Diálise Teste');
+  check('sorologia de 120 dias → 422; 4 sessões na escala de 3 dias → 422',
+        (await hd_post('/patients', { ...hd_base, paciente_id: hd_pa1, data_sorologia: addD(today(), -120) }, 'recepcao')).body?.erro?.codigo === 'SOROLOGIA_VENCIDA'
+        && (await hd_post('/patients', { ...hd_base, paciente_id: hd_pa1, sessoes_semana: 4 }, 'recepcao')).body?.erro?.codigo === 'SESSOES_ACIMA_DA_ESCALA');
+  const hd_p1 = await hd_post('/patients', { ...hd_base, paciente_id: hd_pa1 }, 'recepcao');
+  check('programa HD com alerta de sorologia vencendo; segundo programa → 409', hd_p1.status === 201 && /^HD-\d{4}-\d{6}$/.test(hd_p1.body.codigo)
+        && hd_p1.body.alertas.some((a: string) => a.startsWith('Sorologia vence')) && (await hd_post('/patients', { ...hd_base, paciente_id: hd_pa1 }, 'recepcao')).body?.erro?.codigo === 'JA_NO_PROGRAMA', hd_p1.body);
+  const hd_p2 = await hd_post('/patients', { ...hd_base, paciente_id: await hd_pac(981, 'Lourdes HBV Teste'), hbsag: 'reagente', acesso: 'cateter_temporario', acesso_desde: addD(today(), -100),
+    data_sorologia: addD(today(), -10), peso_seco: 55, turno: 2 }, 'recepcao');
+  const hd_p3 = await hd_post('/patients', { ...hd_base, paciente_id: await hd_pac(982, 'Osvaldo Extra Teste'), escala: hd_out, peso_seco: 60, data_sorologia: addD(today(), -5) }, 'recepcao');
+  check('paciente com cateter há 100 dias recebe alerta de FAV', hd_p2.body?.alertas?.some((a: string) => a.startsWith('Cateter há 100 dias')), hd_p2.body?.alertas);
+  const hd_dia = (await call('recepcao', 'GET', '/api/v1/dialysis/day')).body;
+  check('escala do dia: pacientes da escala de hoje por turno (P3 fora)', hd_ds === 0 || (hd_dia?.turnos?.[0]?.pacientes?.some((p: any) => p.programa.id === hd_p1.body?.id)
+        && hd_dia.turnos[1].pacientes.some((p: any) => p.programa.id === hd_p2.body?.id) && !hd_dia.turnos.some((t: any) => t.pacientes.some((p: any) => p.programa.id === hd_p3.body?.id))), hd_dia?.turnos);
+  check('não reagente em máquina HBV → 422; HBsAg reagente em máquina comum → 422',
+        (await hd_post('/sessions', { programa_id: hd_p1.body?.id, maquina_id: hd_h1.body?.id, peso_pre: 72, pa_pre: '140x90' })).body?.erro?.codigo === 'MAQUINA_DEDICADA_HBV'
+        && (await hd_post('/sessions', { programa_id: hd_p2.body?.id, maquina_id: hd_m1.body?.id, peso_pre: 57, pa_pre: '130x80' })).body?.erro?.codigo === 'MAQUINA_NAO_DEDICADA');
+  const hd_s1 = await hd_post('/sessions', { programa_id: hd_p1.body?.id, maquina_id: hd_m1.body?.id, peso_pre: 72, pa_pre: '140x90' });
+  check('sessão iniciada com meta de UF de 2.000 mL; segunda do dia → 409; PA mal formatada → 400', hd_s1.status === 201 && hd_s1.body.sessao.meta_uf_ml === 2000
+        && hd_s1.body.sessao.situacao === 'em_andamento' && (await hd_post('/sessions', { programa_id: hd_p1.body?.id, maquina_id: hd_m2.body?.id, peso_pre: 72, pa_pre: '140x90' })).body?.erro?.codigo === 'SESSAO_DO_DIA_EXISTE'
+        && (await hd_post('/sessions', { programa_id: hd_p3.body?.id, maquina_id: hd_m2.body?.id, peso_pre: 66, pa_pre: '14/9' })).status === 400, hd_s1.body);
+  check('máquina em uso → 409', (await hd_post('/sessions', { programa_id: hd_p3.body?.id, maquina_id: hd_m1.body?.id, peso_pre: 66, pa_pre: '150x90' })).body?.erro?.codigo === 'MAQUINA_EM_USO');
+  const hd_s3 = await hd_post('/sessions', { programa_id: hd_p3.body?.id, maquina_id: hd_m2.body?.id, peso_pre: 66, pa_pre: '150x90' });
+  check('sessão extra com taxa de UF alta gera avisos', hd_s3.status === 201 && hd_s3.body.sessao.meta_uf_ml === 6000 && hd_s3.body.avisos.some((a: string) => a.includes('fora da escala'))
+        && hd_s3.body.avisos.some((a: string) => a.includes('25 mL/kg/h')), hd_s3.body);
+  check('manutenção com sessão em andamento → 409', (await hd_post(`/machines/${hd_m2.body?.id}/status`, { situacao: 'manutencao', nota: 'Troca da bomba de sangue' }, 'admin')).body?.erro?.codigo === 'MAQUINA_EM_USO');
+  check('fim com menos de 60 min sem interrupção → 422', (await hd_post(`/sessions/${hd_s1.body?.sessao?.id}/finish`, { peso_pos: 70, pa_pos: '120x80', duracao_min: 30 })).body?.erro?.codigo === 'DURACAO_CURTA');
+  const hd_f1 = await hd_post(`/sessions/${hd_s1.body?.sessao?.id}/finish`, { peso_pos: 69.5, pa_pos: '120x80', duracao_min: 240, intercorrencias: ['caibras'] });
+  check('sessão concluída com UF 2.500 mL e taxa 8,9 mL/kg/h, sem avisos', hd_f1.body?.sessao?.situacao === 'concluida' && hd_f1.body.sessao.uf_ml === 2500 && hd_f1.body.sessao.taxa_uf === 8.9
+        && hd_f1.body.avisos.length === 0, hd_f1.body);
+  const hd_mq = async (id: string) => (await call('farmacia', 'GET', '/api/v1/dialysis/machines')).body?.maquinas?.find((m: any) => m.id === id);
+  check('máquina aguarda desinfecção depois da sessão', (await hd_mq(hd_m1.body?.id))?.estado === 'aguardando_desinfeccao');
+  const hd_p4 = await hd_post('/patients', { ...hd_base, paciente_id: await hd_pac(983, 'Rita Fila Teste'), data_sorologia: addD(today(), -5) }, 'recepcao');
+  check('sessão em máquina sem desinfecção → 409', (await hd_post('/sessions', { programa_id: hd_p4.body?.id, maquina_id: hd_m1.body?.id, peso_pre: 72, pa_pre: '140x90' })).body?.erro?.codigo === 'MAQUINA_SEM_DESINFECCAO');
+  const hd_dz = await hd_post(`/sessions/${hd_s1.body?.sessao?.id}/disinfection`, { metodo: 'termica' });
+  check('desinfecção libera a máquina; duas vezes → 409', hd_dz.body?.maquina?.estado === 'disponivel' && hd_dz.body.sessao.desinfeccao?.metodo === 'termica'
+        && (await hd_post(`/sessions/${hd_s1.body?.sessao?.id}/disinfection`, { metodo: 'quimica' })).body?.erro?.codigo === 'JA_DESINFETADA');
+  const hd_s2 = await hd_post('/sessions', { programa_id: hd_p2.body?.id, maquina_id: hd_h1.body?.id, peso_pre: 57, pa_pre: '130x80' });
+  const hd_f2 = await hd_post(`/sessions/${hd_s2.body?.sessao?.id}/finish`, { peso_pos: 56.5, pa_pos: '110x70', duracao_min: 50, intercorrencias: ['coagulacao_sistema'], interrupcao: 'Coagulação do sistema extracorpóreo' });
+  const hd_f3 = await hd_post(`/sessions/${hd_s3.body?.sessao?.id}/finish`, { peso_pos: 63.5, pa_pos: '140x85', duracao_min: 240, intercorrencias: ['hipotensao'] });
+  check('HBsAg reagente na máquina HBV, interrompida com motivo; peso pós acima do seco avisa', hd_f2.body?.sessao?.situacao === 'interrompida'
+        && hd_f3.body?.avisos?.some((a: string) => a.includes('acima do peso seco')), [hd_f2.body, hd_f3.body]);
+  const hd_l1 = await hd_post('/labs', { sessao_id: hd_s1.body?.sessao?.id, ureia_pre: 150, ureia_pos: 45, hemoglobina: 11.2, albumina: 3.9, fosforo: 4.8, potassio: 5.0 });
+  check('exames: URR 70% e Kt/V de Daugirdas 1,42 na meta', hd_l1.status === 201 && hd_l1.body.exame.urr === 70 && hd_l1.body.exame.ktv === 1.42 && hd_l1.body.exame.fora_da_meta.length === 0, hd_l1.body?.exame);
+  const hd_l3 = await hd_post('/labs', { sessao_id: hd_s3.body?.sessao?.id, ureia_pre: 120, ureia_pos: 60, fosforo: 6.8 });
+  check('Kt/V 0,85 e fósforo alto fora da meta; mês repetido → 409; sessão interrompida → 422', hd_l3.body?.exame?.ktv === 0.85
+        && hd_l3.body.exame.fora_da_meta.includes('Kt/V abaixo de 1,2') && hd_l3.body.exame.fora_da_meta.includes('Fósforo acima de 5,5 mg/dL')
+        && (await hd_post('/labs', { sessao_id: hd_s1.body?.sessao?.id, ureia_pre: 140, ureia_pos: 40 })).body?.erro?.codigo === 'EXAMES_DO_MES_EXISTEM'
+        && (await hd_post('/labs', { sessao_id: hd_s2.body?.sessao?.id, ureia_pre: 140, ureia_pos: 40 })).body?.erro?.codigo === 'SESSAO_NAO_CONCLUIDA', hd_l3.body?.exame);
+  const hd_fa1 = await hd_post('/absences', { programa_id: hd_p1.body?.id, data: addD(today(), -2), motivo: 'Sem transporte' });
+  const hd_fa2 = await hd_post('/absences', { programa_id: hd_p1.body?.id, data: addD(today(), -4), motivo: 'Mal-estar em casa' });
+  check('faltas: a segunda em 30 dias avisa; no dia com sessão → 409; futura → 422', hd_fa1.status === 201 && hd_fa2.body?.faltas_30_dias === 2 && hd_fa2.body.aviso?.includes('2 faltas')
+        && (await hd_post('/absences', { programa_id: hd_p1.body?.id, motivo: 'Teste' })).body?.erro?.codigo === 'SESSAO_DO_DIA_EXISTE'
+        && (await hd_post('/absences', { programa_id: hd_p1.body?.id, data: addD(today(), 1), motivo: 'Teste' })).body?.erro?.codigo === 'DATA_FUTURA', hd_fa2.body);
+  const hd_sr = await hd_post(`/patients/${hd_p1.body?.id}/serology`, { hbsag: 'nao_reagente', anti_hcv: 'reagente', anti_hiv: 'nao_reagente', data_sorologia: today() });
+  check('soroconversão anti-HCV avisa a CCIH; sorologia anterior → 422', hd_sr.body?.aviso?.includes('anti-HCV') && hd_sr.body.sorologia.vence === addD(today(), 90)
+        && (await hd_post(`/patients/${hd_p1.body?.id}/serology`, { hbsag: 'nao_reagente', anti_hcv: 'reagente', anti_hiv: 'nao_reagente', data_sorologia: addD(today(), -3) })).body?.erro?.codigo === 'SOROLOGIA_ANTERIOR', hd_sr.body?.aviso);
+  const hd_pr = await hd_post(`/patients/${hd_p1.body?.id}/prescription`, { peso_seco: 69, duracao_min: 270, motivo: 'Edema persistente e hipertensão pré-diálise' });
+  check('prescrição ajustada; mesmos valores → 422; acesso sem data → 400', hd_pr.body?.prescricao?.peso_seco === 69 && hd_pr.body.prescricao.duracao_min === 270
+        && (await hd_post(`/patients/${hd_p1.body?.id}/prescription`, { peso_seco: 69, motivo: 'Repetindo o mesmo valor' })).body?.erro?.codigo === 'NADA_A_ALTERAR'
+        && (await hd_post(`/patients/${hd_p1.body?.id}/prescription`, { acesso: 'protese', motivo: 'Nova prótese' })).status === 400, hd_pr.body?.prescricao);
+  check('máquina em manutenção; encerrar programa (transplante) e de novo → 409',
+        (await hd_post(`/machines/${hd_m2.body?.id}/status`, { situacao: 'manutencao', nota: 'Troca da bomba de sangue' }, 'admin')).body?.estado === 'manutencao'
+        && (await hd_post(`/patients/${hd_p3.body?.id}/close`, { situacao: 'transplantado', nota: 'Transplante renal de doador falecido' }, 'recepcao')).body?.situacao === 'transplantado'
+        && (await hd_post(`/patients/${hd_p3.body?.id}/close`, { situacao: 'alta', nota: 'Tentativa repetida' }, 'recepcao')).body?.erro?.codigo === 'PROGRAMA_ENCERRADO');
+  const hd_pn = (await call('faturamento', 'GET', '/api/v1/dialysis/dashboard')).body;
+  check('painel: ativos, HBV, cateter, adequação, intercorrências e máquinas', hd_pn?.ativos === 3 && hd_pn.hbsag_reagente === 1 && hd_pn.cateter_mais_90_dias.some((p: any) => p.id === hd_p2.body?.id)
+        && hd_pn.adequacao.com_exame === 1 && hd_pn.adequacao.ktv_ok_pct === 100 && hd_pn.maquinas.por_estado.manutencao === 1 && hd_pn.maquinas.por_estado.aguardando_desinfeccao === 1
+        && hd_pn.ultimos_30_dias.sessoes === 3 && hd_pn.ultimos_30_dias.faltas === 2 && hd_pn.ultimos_30_dias.intercorrencias.length === 3, hd_pn);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };
