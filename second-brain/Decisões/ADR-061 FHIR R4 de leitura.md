@@ -36,6 +36,7 @@ Prontuários, sistemas de imagem (RIS/PACS) e BI dos hospitais precisam ler a ag
 - **Servidor FHIR separado (HAPI) com sincronização:** custa um serviço a mais e cria uma segunda cópia dos dados pessoais, contra a premissa de custo zero.
 
 ## Consequências
+- Aplicada em produção em 09/12/2026 (migration `060_fhir`): `api_role` ganhou `integracao_fhir`. O pg_cron segue sem erro e o Supabase não apontou avisos de segurança.
 - O Slot mostra a grade, não a disponibilidade para um procedimento. Para agendar, o sistema externo usa a disponibilidade da API (que confere cobertura, estoque e preparo) ou a recepção.
 - A leitura por FHIR expõe CPF e telefone a quem tem a chave, como já acontece com a recepção. A chave deve ser criada só para o sistema que precisa, com validade, e trocada pelo painel (ADR-057).
 - Leituras não geram linha de auditoria uma a uma. O acesso fica no log de requisições do Render e no controle das chaves.
