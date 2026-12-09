@@ -253,3 +253,14 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; pad
 .b-solicitada, .b-apresentada { background: var(--info-bg); color: var(--info); }
 .b-autorizada { background: var(--ok-bg); color: var(--ok); }
 .b-negada, .b-rejeitada { background: var(--err-bg); color: var(--err); }
+
+/* Contabilidade */
+.ct-partida { font-size: .85em; white-space: nowrap; }
+.ct-partida span { display: inline-block; width: 1.2em; font-weight: 600; color: var(--muted, #667); }
+.ct-n1 { padding-left: 0; } .ct-n2 { padding-left: .8em; } .ct-n3 { padding-left: 1.6em; } .ct-n4 { padding-left: 2.4em; } .ct-n5 { padding-left: 3.2em; }
+.ct-dre { width: 100%; max-width: 760px; border-collapse: collapse; }
+.ct-dre td { padding: .3em .6em; border-bottom: 1px solid #eee; }
+.ct-dre td:last-child { text-align: right; white-space: nowrap; }
+.ct-dre .ct-g td { font-weight: 600; background: #f7f8fa; }
+.ct-dre .ct-t td { font-weight: 700; border-top: 2px solid #ccd; }
+.ct-bp { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1em; }

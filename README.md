@@ -258,6 +258,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **SUS AIH:** laudo com CNS, SIGTAP hospitalar, CID e caráter (urgência em até 72 h), AIH autorizada pelo gestor,
   internação e alta com motivo de saída do SIH, mudança de procedimento autorizada, longa permanência justificada e UTI,
   lote por competência no prazo de apresentação com CSV, retorno do SIH e reapresentação. Ver ADR-054.
+- **Contabilidade:** plano de contas hospitalar (sintéticas, analíticas, natureza e redutoras), lançamentos em partidas
+  dobradas com estorno por lançamento inverso, integração por competência com contas a pagar, receitas particulares,
+  convênios e depreciação (sem duplicar, com estorno do cancelado), fechamento e reabertura com motivo, balancete, razão,
+  DRE e balanço patrimonial. Ver ADR-055.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA

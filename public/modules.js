@@ -110,7 +110,7 @@ export const MODULOS = [
     id: 'controladoria', nome: 'Controladoria', cor: 220, icone: 'balanca',
     descricao: 'Controle econômico: contabilidade, custos, orçamento e patrimônio.',
     subs: [
-      { nome: 'Contabilidade', desc: 'Lançamentos, plano de contas e balancetes.', status: 'em_breve' },
+      { nome: 'Contabilidade', desc: 'Plano de contas hospitalar, lançamentos em partidas dobradas e estorno, integração com contas a pagar, receitas, convênios e depreciação, fechamento da competência, balancete, razão, DRE e balanço.', status: 'integrado', ir: { tab: 'contabilidade' } },
       { nome: 'Custos (Absorção / Centro de Custos)', desc: 'Centros de custo, rateio das contas, materiais ao custo médio, absorção dos centros de apoio, resultado por setor e custo por procedimento.', status: 'integrado', ir: { tab: 'custos' } },
       { nome: 'Orçamento', desc: 'Planejado x realizado por centro de custo, com aprovação e reabertura justificada.', status: 'integrado', ir: { tab: 'orcamento' } },
       { nome: 'Patrimônio', desc: 'Bens tombados, depreciação no custo do centro, transferência, baixa e inventário físico.', status: 'integrado', ir: { tab: 'patrimonio' } },
