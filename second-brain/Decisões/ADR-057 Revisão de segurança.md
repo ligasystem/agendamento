@@ -26,4 +26,5 @@ Defesa em profundidade com cabeçalhos em todas as respostas:
 ## Consequências
 - Conferido no navegador: as 61 abas renderizam igual com e sem CSP, sem violação no console. A impressão do cronograma de RT (janela própria) continua funcionando.
 - Um script ou CSS de CDN no futuro exige incluir o domínio na CSP (`src/app.ts`).
-- Fica para depois: limite de requisições por chave de API e criptografia de CPF/telefone em repouso (já listados em "Próximos passos" do README).
+- Limite por credencial (`src/middleware/rateLimit.ts`): 600 requisições/min por usuário ou chave (`RATE_LIMIT_PER_MIN`), em balde de fichas na memória. Acima disso, 429 `LIMITE_DE_REQUISICOES` com `Retry-After`. Cobre um agente de WhatsApp em laço ou uma chave vazada. Uma pessoa no painel fica muito abaixo; o agente atende ~200 passos de conversa por minuto antes de encostar no limite. O e2e roda com limite alto porque dispara em rajada.
+- Fica para depois: criptografia de CPF/telefone em repouso (listado em "Próximos passos" do README). Exige busca por hash, porque a recepção procura paciente por CPF e telefone.
