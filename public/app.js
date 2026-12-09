@@ -2,13 +2,13 @@
 import { initHub } from './hub.js';
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const BADGE_TXT = { em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
+const BADGE_TXT = { lancada: 'lançada', em_esterilizacao: 'em esterilização', nao_realizado: 'não realizado', iniciado_no_prazo: 'tratamento no prazo',
   iniciado_fora_do_prazo: 'tratamento fora do prazo', em_risco: 'em risco', vencido: 'vencido', disponivel: 'disponível',
   concluida: 'concluída', emergencia: 'emergência', aguardando_triagem: 'aguardando triagem',
   aguardando_atendimento: 'aguardando médico', em_observacao: 'em observação', evadido: 'evadiu', em_analise: 'em análise', investigacao: 'em investigação' };
 const badge = (v) => (v ? `<span class="badge b-${esc(v)}">${esc(BADGE_TXT[v] ?? String(v).replaceAll('_', ' '))}</span>` : '');
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: state.tz });
-const today = () => new Date().toLocaleDateString('sv-SE');
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: state.tz });
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); };
 const state = { key: sessionStorage.getItem('ligasystemKey'), me: null, catalog: null, tz: 'America/Sao_Paulo' };
 
@@ -39,6 +39,7 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 function ask(title, html, fields = []) {
   $('#modalBody').innerHTML = `<h2>${esc(title)}</h2>${html ?? ''}` + fields.map((f) => `<label>${esc(f.label)}${
     f.options ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}"${f.value != null && String(o[0]) === String(f.value) ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
+              : f.type === 'textarea' ? `<textarea name="${f.name}" rows="${f.rows ?? 5}" ${f.required ? 'required' : ''} placeholder="${esc(f.placeholder ?? '')}">${esc(f.value ?? '')}</textarea>`
               : `<input name="${f.name}" type="${f.type ?? 'text'}" ${f.step ? `step="${f.step}" min="0"` : ''} ${f.required ? 'required' : ''} value="${esc(f.value ?? '')}">`}</label>`).join('');
   $('#modalOk').hidden = false;
   return new Promise((resolve) => {
@@ -168,7 +169,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2200,173 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Licitações e contratos
+const LC_MOD = { cotacao_previa: 'Cotação prévia', pregao_eletronico: 'Pregão eletrônico', concorrencia: 'Concorrência', dispensa: 'Dispensa', inexigibilidade: 'Inexigibilidade' };
+const LC_CAT = { materiais: 'Materiais', medicamentos: 'Medicamentos', servicos: 'Serviços', utilidades: 'Utilidades', outros: 'Outros' };
+const LC_AD = { prazo: 'Prazo', acrescimo: 'Acréscimo', supressao: 'Supressão' };
+const lcData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const lcAdm = () => state.me.papel === 'admin';
+const lcCompras = () => ['admin', 'farmacia', 'faturamento'].includes(state.me.papel);
+const lcNum = (v) => Number(String(v).replace(/\./g, '').replace(',', '.'));
+let lcAberto = null;
+const lcContratosTabela = (cs) => table([
+  ['Contrato', (c) => `<b>${esc(c.codigo)}</b><div class="sub">${esc(c.fornecedor)}</div>`], ['Objeto', (c) => esc(c.objeto)],
+  ['Vigência', (c) => `${lcData(c.inicio)} a ${lcData(c.fim)}${c.vencido ? '<div class="ps-alerta">vencido</div>' : c.dias_para_vencer != null && c.dias_para_vencer <= 90 ? `<div class="ps-alerta">vence em ${c.dias_para_vencer} dia(s)</div>` : ''}`],
+  ['Valor', (c) => brl(c.valor)], ['Executado', (c) => `${brl(c.executado)}<div class="sub ${c.executado_pct >= 80 ? 'ps-alerta' : ''}">${num(c.executado_pct)}%</div>`],
+  ['Saldo', (c) => brl(c.saldo)], ['Situação', (c) => badge(c.situacao)], ['', (c) => `<button class="sm" data-lc-ct="${c.id}">Abrir</button>`],
+], cs);
+const lcLigar = (raiz) => raiz.querySelectorAll('[data-lc-ct]').forEach((b) => b.onclick = () => lcContrato(b.dataset.lcCt));
+const loadProcurement = run(async () => {
+  const [p, l, c] = await Promise.all([api('GET', '/procurement/dashboard'), api('GET', `/procurement?situacao=${$('#lcSituacao').value}`),
+    api('GET', `/contracts?situacao=${$('#lcCtSituacao').value}`)]);
+  $('#lcResumo').innerHTML = `<div><b>${p.processos.abertos}</b>processos abertos</div><div class="${p.processos.aguardando_homologacao ? 'warn' : ''}"><b>${p.processos.aguardando_homologacao}</b>aguardando homologação</div>
+    <div><b>${brl(p.economia.valor)}</b>economia em 12 meses${p.economia.pct != null ? ` (${num(p.economia.pct)}%)` : ''}</div>
+    <div><b>${p.contratos.vigentes}</b>contratos vigentes</div><div><b>${brl(p.contratos.saldo)}</b>saldo de ${brl(p.contratos.valor_vigente)}</div>
+    <div><b>${brl(p.contratos.executado_no_mes)}</b>executado no mês</div>
+    <div class="${p.vencidos.length ? 'err' : ''}"><b>${p.vencidos.length}</b>vencidos</div><div class="${p.vencem_em_90_dias.length ? 'warn' : ''}"><b>${p.vencem_em_90_dias.length}</b>vencem em 90 dias</div>`;
+  const atencao = [...p.vencidos, ...p.vencem_em_90_dias, ...p.saldo_baixo.filter((x) => !p.vencem_em_90_dias.some((y) => y.id === x.id))];
+  $('#lcAtencao').innerHTML = atencao.length ? lcContratosTabela(atencao) : '<p class="muted small">Nenhum contrato vencido, a vencer em 90 dias ou com 80% executado.</p>';
+  $('#lcProcessos').innerHTML = table([
+    ['Processo', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${esc(LC_MOD[x.modalidade])} · ${esc(LC_CAT[x.categoria])}</div>`], ['Objeto', (x) => esc(x.objeto)],
+    ['Propostas até', (x) => `${lcData(x.propostas_ate)}${x.situacao === 'aberto' && !x.prazo_aberto ? '<div class="ps-alerta">prazo encerrado</div>' : ''}`],
+    ['Propostas', (x) => x.propostas], ['Estimado', (x) => brl(x.estimado)], ['Homologado', (x) => (x.homologado == null ? '—' : brl(x.homologado))],
+    ['Situação', (x) => badge(x.situacao)], ['', (x) => `<button class="sm" data-lc-pr="${x.id}">Abrir</button>`],
+  ], l.processos);
+  $('#lcContratos').innerHTML = lcContratosTabela(c.contratos);
+  document.querySelectorAll('#lcProcessos [data-lc-pr]').forEach((b) => b.onclick = () => lcProcesso(b.dataset.lcPr));
+  lcLigar($('#lcAtencao')); lcLigar($('#lcContratos'));
+});
+const lcProcesso = run(async (id) => {
+  const p = await api('GET', `/procurement/${id}`);
+  lcAberto = { tipo: 'processo', id };
+  const aberto = p.situacao === 'aberto';
+  $('#lcDet').hidden = false;
+  $('#lcDet').innerHTML = `<h3>${esc(p.codigo)} · ${esc(p.objeto)} ${badge(p.situacao)}</h3>
+    <p class="small">${esc(LC_MOD[p.modalidade])} · ${esc(LC_CAT[p.categoria])} · propostas até ${lcData(p.propostas_ate)} · estimado ${brl(p.resumo.estimado)}
+      ${p.resumo.homologado != null ? ` · homologado ${brl(p.resumo.homologado)} · economia ${brl(p.resumo.economia)}${p.resumo.economia_pct != null ? ` (${num(p.resumo.economia_pct)}%)` : ''}` : ''}</p>
+    ${p.justificativa ? `<p class="small"><b>Justificativa:</b> ${esc(p.justificativa)}</p>` : ''}
+    ${p.justificativas.poucas_propostas ? `<p class="small"><b>Menos de 3 propostas:</b> ${esc(p.justificativas.poucas_propostas)}</p>` : ''}
+    ${p.justificativas.preco ? `<p class="small"><b>Acima do estimado:</b> ${esc(p.justificativas.preco)}</p>` : ''}
+    ${p.encerramento?.nota ? `<p class="small">Encerramento: ${esc(p.encerramento.nota)} — ${esc(p.encerramento.por)}</p>` : ''}
+    <div class="toolbar">${aberto && p.prazo_aberto && lcCompras() ? '<button class="sm primary" id="lcProposta">Registrar proposta</button>' : ''}
+      ${aberto && lcAdm() ? '<button class="sm primary" id="lcHomologar">Homologar</button><button class="sm" id="lcEncerrar">Encerrar sem vencedor</button>' : ''}<button class="sm" id="lcFechar">Fechar</button></div>
+    <h4>Itens</h4>${table([
+      ['Nº', (i) => i.numero], ['Item', (i) => `${esc(i.descricao)}<div class="sub">${num(i.quantidade)} ${esc(i.unidade)}</div>`],
+      ['Estimado', (i) => `${brl(i.preco_estimado)}<div class="sub">total ${brl(i.total_estimado)}</div>`],
+      ['Cotações', (i) => i.cotacoes.map((c) => `<div class="${c.valida ? '' : 'muted'}">${brl(c.preco_unitario)} · ${esc(c.fornecedor)}${c.valida ? '' : ' (fora)'}</div>`).join('') || '—'],
+      ['Vencedor', (i) => (i.vencedor ? `<b>${esc(i.vencedor.fornecedor.nome)}</b><div class="sub">${brl(i.vencedor.preco_unitario)} · total ${brl(i.vencedor.total)}</div>` : p.situacao === 'homologado' ? '<span class="ps-alerta">sem vencedor</span>' : '—')],
+    ], p.itens)}
+    <h4>Propostas</h4>${table([
+      ['Fornecedor', (b) => `${esc(b.fornecedor.nome)}<div class="sub">recebida ${dataHora(b.recebida_em)}</div>`], ['Validade', (b) => `${lcData(b.validade)}${b.vencida ? '<div class="ps-alerta">vencida</div>' : ''}`],
+      ['Itens cotados', (b) => b.itens_cotados], ['Total', (b) => brl(b.total)], ['Situação', (b) => `${badge(b.situacao)}${b.motivo_desclassificacao ? `<div class="sub">${esc(b.motivo_desclassificacao)}</div>` : ''}`],
+      ['', (b) => (aberto && lcAdm() && b.situacao === 'valida' ? `<button class="sm" data-lc-dq="${b.id}">Desclassificar</button>` : '')],
+    ], p.propostas)}
+    ${p.vencedores.length ? `<h4>Vencedores</h4>${table([['Fornecedor', (v) => esc(v.nome)], ['Valor', (v) => brl(v.valor)],
+      ['Contrato', (v) => (v.contrato ? `<button class="sm" data-lc-ct="${v.contrato.id}">${esc(v.contrato.codigo)}</button>` : lcAdm() ? `<button class="sm primary" data-lc-gc="${v.id}">Gerar contrato</button>` : '—')]], p.vencedores)}` : ''}`;
+  $('#lcFechar').onclick = () => { $('#lcDet').hidden = true; lcAberto = null; };
+  lcLigar($('#lcDet'));
+  if ($('#lcProposta')) $('#lcProposta').onclick = run(async () => {
+    const { fornecedores } = await api('GET', '/suppliers');
+    const ativos = fornecedores.filter((f) => f.ativo !== false);
+    if (!ativos.length) { toast('Cadastre o fornecedor na aba Compras → Fornecedores', true); return; }
+    const f = await ask('Registrar proposta', '<p class="muted small">Deixe em branco o item que o fornecedor não cotou.</p>', [
+      { name: 'fornecedor_id', label: 'Fornecedor', options: ativos.map((x) => [x.id, x.nome]) }, { name: 'validade', label: 'Validade da proposta', type: 'date', required: true, value: addDays(today(), 30) },
+      ...p.itens.map((i) => ({ name: `p_${i.id}`, label: `${i.numero}. ${i.descricao} (${num(i.quantidade)} ${i.unidade}) · preço unitário`, type: 'number', step: 'any' })),
+      { name: 'observacao', label: 'Observação' }]);
+    if (!f) return;
+    const precos = p.itens.filter((i) => f[`p_${i.id}`] !== '').map((i) => ({ item_id: i.id, preco_unitario: Number(f[`p_${i.id}`]) }));
+    await api('POST', `/procurement/${p.id}/bids`, { fornecedor_id: f.fornecedor_id, validade: f.validade, precos, ...(f.observacao ? { observacao: f.observacao } : {}) });
+    toast('Proposta registrada'); lcAtualizar();
+  });
+  if (aberto && lcAdm()) {
+    $('#lcHomologar').onclick = run(async () => {
+      const f = await ask('Homologar', '<p class="muted small">Vence o menor preço de cada item entre as propostas válidas e na validade. Cotação prévia pede 3 propostas ou justificativa; total acima do estimado pede justificativa.</p>', [
+        { name: 'justificativa_poucas_propostas', label: 'Justificativa (menos de 3 propostas)' }, { name: 'justificativa_preco', label: 'Justificativa (acima do estimado)' }]);
+      if (!f) return; Object.keys(f).forEach((k) => { if (!f[k]) delete f[k]; });
+      await api('POST', `/procurement/${p.id}/award`, f); toast('Processo homologado'); lcAtualizar();
+    });
+    $('#lcEncerrar').onclick = run(async () => {
+      const f = await ask('Encerrar sem vencedor', '', [{ name: 'situacao', label: 'Situação', options: [['deserto', 'Deserto (sem proposta)'], ['fracassado', 'Fracassado (todas desclassificadas)'], ['cancelado', 'Cancelado']] },
+        { name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/procurement/${p.id}/close`, f); toast('Processo encerrado'); lcAtualizar();
+    });
+    $('#lcDet').querySelectorAll('[data-lc-dq]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask('Desclassificar proposta', '', [{ name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/procurement/bids/${b.dataset.lcDq}/disqualify`, f); toast('Proposta desclassificada'); lcAtualizar();
+    }));
+  }
+  $('#lcDet').querySelectorAll('[data-lc-gc]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Gerar contrato', '<p class="muted small">O valor é a soma dos itens que o fornecedor venceu. Vigência até 60 meses; gestor e fiscal devem ser pessoas diferentes.</p>', [
+      { name: 'inicio', label: 'Início da vigência', type: 'date', required: true, value: today() }, { name: 'fim', label: 'Fim da vigência', type: 'date', required: true, value: addDays(today(), 365) },
+      { name: 'gestor', label: 'Gestor do contrato', required: true }, { name: 'fiscal', label: 'Fiscal do contrato', required: true }]);
+    if (!f) return; const c = await api('POST', `/procurement/${p.id}/contracts`, { fornecedor_id: b.dataset.lcGc, ...f }); toast(`Contrato ${c.codigo} gerado`); loadProcurement(); lcContrato(c.id);
+  }));
+});
+const lcContrato = run(async (id) => {
+  const c = await api('GET', `/contracts/${id}`);
+  lcAberto = { tipo: 'contrato', id };
+  const vig = c.situacao === 'vigente', v = c.valores;
+  $('#lcDet').hidden = false;
+  $('#lcDet').innerHTML = `<h3>${esc(c.codigo)} · ${esc(c.fornecedor.nome)} ${badge(c.situacao)}${c.vencido ? ' <span class="ps-alerta">vencido</span>' : ''}</h3>
+    <p class="small">${esc(c.objeto)} · processo ${esc(c.processo.codigo)} (${esc(LC_MOD[c.processo.modalidade])}) · ${lcData(c.inicio)} a ${lcData(c.fim)}${c.dias_para_vencer != null && c.dias_para_vencer >= 0 ? ` (${c.dias_para_vencer} dia(s))` : ''} · gestor ${esc(c.gestor)} · fiscal ${esc(c.fiscal)}</p>
+    <div class="ld-resumo"><div><b>${brl(v.inicial)}</b>valor inicial</div><div><b>${brl(v.atual)}</b>valor atual</div><div><b>${brl(v.executado)}</b>executado (${num(v.executado_pct)}%)</div>
+      <div><b>${brl(v.saldo)}</b>saldo</div><div><b>${brl(v.acrescimo_disponivel)}</b>acréscimo ainda possível</div><div><b>${brl(v.supressao_disponivel)}</b>supressão ainda possível</div></div>
+    ${c.encerramento ? `<p class="small">${c.situacao === 'rescindido' ? 'Rescisão' : 'Encerramento'}: ${esc(c.encerramento.nota)} — ${esc(c.encerramento.por)}</p>` : ''}
+    <div class="toolbar">${vig && lcCompras() ? '<button class="sm primary" id="lcExec">Lançar execução (NF)</button>' : ''}${vig && lcAdm() ? '<button class="sm" id="lcAditivo">Aditivo</button><button class="sm" id="lcEncCt">Encerrar / rescindir</button>' : ''}<button class="sm" id="lcFechar">Fechar</button></div>
+    <h4>Execuções</h4>${table([
+      ['Data', (e) => lcData(e.data)], ['Nota fiscal', (e) => esc(e.nota_fiscal)], ['Descrição', (e) => esc(e.descricao)], ['Valor', (e) => brl(e.valor)],
+      ['Título a pagar', (e) => `${badge(e.titulo.situacao)}<div class="sub">vence ${lcData(e.titulo.vencimento)}</div>`],
+      ['Situação', (e) => `${badge(e.situacao)}${e.estorno ? `<div class="sub">${esc(e.estorno.motivo)}</div>` : ''}`],
+      ['', (e) => (lcAdm() && e.situacao === 'lancada' && e.titulo.situacao === 'aberto' ? `<button class="sm" data-lc-es="${e.id}">Estornar</button>` : '')],
+    ], c.execucoes)}
+    <h4>Aditivos</h4>${table([['Nº', (a) => a.numero], ['Tipo', (a) => esc(LC_AD[a.tipo])],
+      ['Alteração', (a) => (a.tipo === 'prazo' ? `${lcData(a.fim_anterior)} → ${lcData(a.novo_fim)}` : brl(a.valor))], ['Motivo', (a) => esc(a.motivo)], ['Assinado', (a) => lcData(a.assinado_em)]], c.aditivos)}`;
+  $('#lcFechar').onclick = () => { $('#lcDet').hidden = true; lcAberto = null; };
+  if ($('#lcExec')) $('#lcExec').onclick = run(async () => {
+    const f = await ask('Lançar execução', `<p class="muted small">Saldo ${brl(v.saldo)}. O título vai para Contas a pagar.</p>`, [
+      { name: 'data', label: 'Data da execução', type: 'date', required: true, value: today() }, { name: 'nota_fiscal', label: 'Nota fiscal', required: true },
+      { name: 'descricao', label: 'O que foi entregue ou prestado', required: true }, { name: 'valor', label: 'Valor (R$)', type: 'number', step: '0.01', required: true },
+      { name: 'vencimento', label: 'Vencimento do título', type: 'date', required: true, value: addDays(today(), 30) }]);
+    if (!f) return; await api('POST', `/contracts/${c.id}/executions`, { ...f, valor: reaisCampo(f.valor) }); toast('Execução lançada e título gerado'); lcAtualizar();
+  });
+  if (vig && lcAdm()) {
+    $('#lcAditivo').onclick = run(async () => {
+      const f = await ask('Aditivo', '<p class="muted small">Prazo: informe o novo fim. Acréscimo e supressão: informe o valor (cada um até 25% do valor inicial no acumulado).</p>', [
+        { name: 'tipo', label: 'Tipo', options: Object.entries(LC_AD) }, { name: 'novo_fim', label: 'Novo fim (prazo)', type: 'date' }, { name: 'valor', label: 'Valor (acréscimo/supressão, R$)', type: 'number', step: '0.01' },
+        { name: 'motivo', label: 'Motivo', required: true }, { name: 'assinado_em', label: 'Assinado em', type: 'date', value: today() }]);
+      if (!f) return;
+      const b = { tipo: f.tipo, motivo: f.motivo, assinado_em: f.assinado_em || undefined, ...(f.tipo === 'prazo' ? { novo_fim: f.novo_fim } : { valor: reaisCampo(f.valor) }) };
+      await api('POST', `/contracts/${c.id}/amendments`, b); toast('Aditivo registrado'); lcAtualizar();
+    });
+    $('#lcEncCt').onclick = run(async () => {
+      const f = await ask('Encerrar contrato', '', [{ name: 'situacao', label: 'Situação', options: [['encerrado', 'Encerrado'], ['rescindido', 'Rescindido']] }, { name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/contracts/${c.id}/close`, f); toast('Contrato encerrado'); lcAtualizar();
+    });
+    $('#lcDet').querySelectorAll('[data-lc-es]').forEach((b) => b.onclick = run(async () => {
+      const f = await ask('Estornar execução', '<p class="muted small">O título em aberto no contas a pagar será cancelado.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+      if (!f) return; await api('POST', `/contracts/executions/${b.dataset.lcEs}/reverse`, f); toast('Execução estornada'); lcAtualizar();
+    }));
+  }
+});
+const lcAtualizar = () => { loadProcurement(); if (lcAberto?.tipo === 'processo') lcProcesso(lcAberto.id); else if (lcAberto) lcContrato(lcAberto.id); };
+$('#lcNovo').onclick = run(async () => {
+  const f = await ask('Novo processo de compra', '<p class="muted small">Itens: um por linha, no formato <b>descrição; unidade; quantidade; preço estimado</b> (ex.: Luva M caixa 100; cx; 1000; 20,00).</p>', [
+    { name: 'objeto', label: 'Objeto', required: true }, { name: 'modalidade', label: 'Modalidade', options: Object.entries(LC_MOD) }, { name: 'categoria', label: 'Categoria', options: Object.entries(LC_CAT) },
+    { name: 'justificativa', label: 'Justificativa (obrigatória em dispensa e inexigibilidade)' }, { name: 'propostas_ate', label: 'Propostas até', type: 'date', required: true, value: addDays(today(), 7) },
+    { name: 'itens', label: 'Itens', type: 'textarea', required: true, rows: 6, placeholder: 'Luva M caixa 100; cx; 1000; 20,00' }]);
+  if (!f) return;
+  const itens = f.itens.split('\n').map((l) => l.trim()).filter(Boolean).map((l, n) => {
+    const [descricao, unidade, q, pr] = l.split(';').map((x) => (x ?? '').trim());
+    if (!descricao || !unidade || !q || pr === undefined || pr === '') throw new Error(`Linha ${n + 1}: use descrição; unidade; quantidade; preço estimado`);
+    return { descricao, unidade, quantidade: lcNum(q), preco_estimado: lcNum(pr) };
+  });
+  const b = { objeto: f.objeto, modalidade: f.modalidade, categoria: f.categoria, propostas_ate: f.propostas_ate, itens, ...(f.justificativa ? { justificativa: f.justificativa } : {}) };
+  const p = await api('POST', '/procurement', b); toast(`Processo ${p.codigo} aberto`); loadProcurement(); lcProcesso(p.id);
+});
+$('#lcRefresh').onclick = () => loadProcurement();
+$('#lcSituacao').onchange = () => loadProcurement();
+$('#lcCtSituacao').onchange = () => loadProcurement();
 
 // ------------------------------------------------------------------ BSC (Balanced Scorecard)
 const SC_PERSP = { financeira: 'Financeira', clientes: 'Clientes (pacientes)', processos: 'Processos internos', aprendizado: 'Aprendizado e crescimento' };

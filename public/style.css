@@ -239,3 +239,6 @@ label.inline > input { margin-top: 0; width: auto; }
 .sc-serie .verde { background: var(--ok-bg); color: var(--ok); } .sc-serie .amarelo { background: var(--warn-bg); color: var(--warn); } .sc-serie .vermelho { background: var(--err-bg); color: var(--err); }
 .ld-resumo .warn b { color: var(--warn); }
 .sc-obj h4 .sub { font-weight: 400; margin-left: .3rem; }
+
+/* Licitações */
+textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; width: 100%; background: #fff; margin-top: .2rem; resize: vertical; }
