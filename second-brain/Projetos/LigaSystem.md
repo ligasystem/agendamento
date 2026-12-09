@@ -136,7 +136,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Migration 044 aplicada no Supabase (09/12/2026), antes do merge do PR da Rouparia
 - [ ] Cadastrar peças, setores, cotas e a entrada do enxoval em produção (admin, aba Rouparia)
 - [x] Planejamento estratégico: planos de ação 5W2H com andamento, reprogramação, evidência e painel (migration 045) → [[ADR-045 Planejamento estratégico, planos de ação 5W2H]]
-- [ ] Aplicar a migration 045 no Supabase antes do merge do PR do Planejamento
+- [x] Migration 045 aplicada no Supabase (09/12/2026), antes do merge do PR do Planejamento
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
