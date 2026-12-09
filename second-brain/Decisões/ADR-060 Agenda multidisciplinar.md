@@ -38,7 +38,7 @@ Na oncologia, a primeira consulta costuma envolver várias especialidades: masto
   - `POST /pathways/:codigo/appointments` (recepção)
   - `GET /appointment-groups/:id`
   - `POST /appointment-groups/:id/cancel` (recepção)
-- Tela: em "Novo agendamento", a seção "Jornada multidisciplinar" busca as opções, agenda e cancela a jornada inteira.
+- Tela: em "Novo agendamento", a seção "Jornada multidisciplinar" busca as opções, agenda e cancela a jornada inteira. Para o admin, a mesma seção cadastra jornadas (até 6 etapas em ordem) e as desativa ou reativa.
 
 ## Alternativas
 - **Um agendamento com vários profissionais (participantes):** exigiria levar a regra de "profissional ocupado" para uma segunda tabela. As restrições `EXCLUDE` não cruzam tabelas, então a proteção contra overbooking dependeria só de locks.
@@ -47,5 +47,5 @@ Na oncologia, a primeira consulta costuma envolver várias especialidades: masto
 ## Consequências
 - Aplicada em produção em 09/12/2026 (migration `059_jornadas`): três tabelas vazias com RLS e coluna `group_id` nula nos 14 agendamentos existentes. O pg_cron segue sem erro e o Supabase não apontou avisos de segurança.
 - O agente do WhatsApp não agenda jornadas. As etapas multiprofissionais do seed (nutrição e psico) não são agendáveis pelo bot, e a jornada exige escolher entre opções compostas, o que fica com a recepção.
-- Em produção, as jornadas são cadastradas pelo admin via API (`POST /pathways`). O seed de demonstração traz `MAMA-1A` (sequencial) e `CONJ-SUP` (conjunta), com uma psicóloga, uma agenda de nutrição e uma de psico-oncologia.
+- O admin cadastra, desativa e reativa jornadas na própria tela ("Cadastrar jornadas", na seção de jornada do Novo agendamento) ou pela API (`POST /pathways`). O seed de demonstração traz `MAMA-1A` (sequencial) e `CONJ-SUP` (conjunta), com uma psicóloga, uma agenda de nutrição e uma de psico-oncologia.
 - Reagendar a jornada inteira ainda é cancelar o grupo e agendar de novo. O reagendamento de uma etapa sozinha funciona normalmente.
