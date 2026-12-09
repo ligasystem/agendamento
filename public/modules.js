@@ -16,7 +16,7 @@ export const MODULOS = [
     subs: [
       { nome: 'Enfermagem', desc: 'Central de infusão: sinais vitais, checagem à beira do leito com dupla conferência, reações e extravasamento.', status: 'integrado', ir: { tab: 'enfermagem' } },
       { nome: 'Centro Cirúrgico', desc: 'Mapa cirúrgico do dia por sala: equipe, OPME, RPA e leito pós-operatório.', status: 'integrado', ir: { tab: 'cirurgico' } },
-      { nome: 'Check-up', desc: 'Pacotes de exames e consultas em um só fluxo.', status: 'em_breve' },
+      { nome: 'Check-up', desc: 'Pacotes de exames com consulta de devolutiva, preço fechado rateado entre os itens, validade e acompanhamento por etapa.', status: 'integrado', ir: { tab: 'checkup' } },
       { nome: 'Consultório Médico', desc: 'Agenda de consultas por profissional e especialidade.', status: 'integrado', ir: { tab: 'agenda', agType: 'consulta' } },
       { nome: 'Home Care', desc: 'Atendimento domiciliar: visitas, equipe e insumos.', status: 'em_breve' },
       { nome: 'Prescrição Eletrônica', desc: 'Prescrição de quimioterapia: dose por superfície corporal, peso ou AUC, dose máxima e cumulativa, dupla checagem da farmácia.', status: 'integrado', ir: { tab: 'quimio' } },

@@ -78,6 +78,7 @@
         <button data-tab="bsc">BSC</button>
         <button data-tab="licitacoes">Licitações e contratos</button>
         <button data-tab="investimentos">Investimentos</button>
+        <button data-tab="checkup">Check-up</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -760,6 +761,22 @@
         <div id="pjResp"></div>
         <h3 class="mn-h">Planos</h3>
         <div id="pjPlanos"></div>
+      </section>
+
+      <section id="tab-checkup" class="tab" hidden>
+        <div class="toolbar">
+          <button id="ckNovo" class="primary">Novo pedido</button>
+          <button id="ckNovoPacote">Novo pacote</button>
+          <select id="ckSituacao"><option value="aberto">Pedidos abertos</option><option value="concluido">Concluídos</option><option value="cancelado">Cancelados</option><option value="todos">Todos</option></select>
+          <button id="ckRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Pacote com exames e uma consulta de devolutiva, preço fechado e validade. A recepção abre o pedido do paciente, agenda cada item pela agenda e vincula o agendamento; o preço do pacote é rateado entre os itens. O admin cria e ajusta pacotes, dispensa exames e cancela pedidos.</p>
+        <div id="ckResumo" class="ld-resumo"></div>
+        <div id="ckDet" class="sp-det" hidden></div>
+        <h3 class="mn-h">Pedidos</h3>
+        <div id="ckPedidos"></div>
+        <h3 class="mn-h">Pacotes</h3>
+        <div id="ckPacotesLista"></div>
       </section>
 
       <section id="tab-investimentos" class="tab" hidden>

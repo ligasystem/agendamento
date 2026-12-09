@@ -2461,6 +2461,74 @@ async function main() {
         && (await iv_post(`/${iv_p3.body?.id}/complete`, { nota: 'Tentativa de concluir cancelado' })).body?.erro?.codigo === 'SITUACAO_INVALIDA'
         && (await call('recepcao', 'GET', '/api/v1/investments')).body?.projetos?.length === 3 && (await call('recepcao', 'GET', '/api/v1/investments?situacao=concluido')).body?.projetos?.length === 1);
 
+  section('11zr. Check-up: pacote com devolutiva, pedido com rateio do preço, vínculo com a agenda, falta, dispensa e conclusão');
+  const ck_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'admin') => call(role, 'POST', `/api/v1/checkup${path}`, b);
+  const ck_pac = { codigo: 'ck-mama', nome: 'Check-up da mama', preco: 990, validade_dias: 60,
+    procedimentos: ['40808041-MAMO', '40901122-US', '40304361-LAB', '10101012-MAS1'], devolutiva: '10101012-MAS1' };
+  check('recepção não cria pacote → 403; devolutiva que não é consulta → 422; quimioterapia no pacote → 422', (await ck_post('/packages', ck_pac, 'recepcao')).status === 403
+        && (await ck_post('/packages', { ...ck_pac, devolutiva: '40901122-US' })).body?.erro?.codigo === 'DEVOLUTIVA_NAO_CONSULTA'
+        && (await ck_post('/packages', { ...ck_pac, procedimentos: [...ck_pac.procedimentos, '20104219-QT'] })).body?.erro?.codigo === 'PROCEDIMENTO_INVALIDO');
+  const ck_pk = await ck_post('/packages', ck_pac);
+  check('pacote com preço avulso e desconto', ck_pk.status === 201 && ck_pk.body.codigo === 'CK-MAMA' && ck_pk.body.preco_avulso === 1330 && ck_pk.body.desconto_pct === 25.6
+        && ck_pk.body.itens.filter((i: any) => i.devolutiva).length === 1, ck_pk.body);
+  const ck_E = weekday(20), ck_C0 = weekday(14), ck_C = weekday(30);
+  const ck_book = async (codigo: string, dia: string, n: number, i = 0) => {
+    const r = (await avail('recepcao', { tipo: codigo.startsWith('10101012') ? 'consulta' : 'exame', procedimento_codigo: codigo, data_inicio: dia, data_fim: dia, limite: 20 })).body?.resultados?.[0];
+    return call('recepcao', 'POST', '/api/v1/appointments', { slot_token: r?.slots?.[i]?.slot_token, paciente: newPatient(n), aceita_particular: true });
+  };
+  const ck_mamo = await ck_book('40808041-MAMO', ck_E, 960);
+  const ck_pid = ck_mamo.body?.paciente?.id;
+  const ck_o = await ck_post('/orders', { paciente_id: ck_pid, pacote_id: ck_pk.body?.id, empresa: 'Metalúrgica Exemplo' }, 'recepcao');
+  const ck_it = (o: any, cod: string) => o?.itens?.find((i: any) => i.procedimento.codigo === cod);
+  check('pedido CHK com preço rateado pelo preço particular', ck_o.status === 201 && /^CHK-\d{4}-\d{6}$/.test(ck_o.body.codigo) && ck_it(ck_o.body, '40808041-MAMO')?.parte === 223.31
+        && ck_it(ck_o.body, '10101012-MAS1')?.parte === 372.18 && ck_o.body.itens.reduce((s: number, i: any) => s + i.parte, 0) === 990 && ck_o.body.etapa === 'agendando', ck_o.body?.itens);
+  check('mesmo pacote aberto de novo → 409', (await ck_post('/orders', { paciente_id: ck_pid, pacote_id: ck_pk.body?.id }, 'recepcao')).body?.erro?.codigo === 'PEDIDO_ABERTO');
+  const ck_link = (o: any, cod: string, ag: any, role: Parameters<typeof call>[0] = 'recepcao') => ck_post(`/items/${ck_it(o, cod)?.id}/link`, { agendamento_id: ag?.body?.id ?? ag }, role);
+  check('procedimento diferente → 422; devolutiva antes de agendar os exames → 422', (await ck_link(ck_o.body, '40901122-US', ck_mamo)).body?.erro?.codigo === 'OUTRO_PROCEDIMENTO'
+        && (await ck_link(ck_o.body, '10101012-MAS1', await ck_book('10101012-MAS1', ck_C, 960))).body?.erro?.codigo === 'EXAMES_PENDENTES');
+  const ck_l1 = await ck_link(ck_o.body, '40808041-MAMO', ck_mamo);
+  check('vínculo: o título particular passa a ser a parte do pacote', ck_it(ck_l1.body, '40808041-MAMO')?.etapa === 'agendado'
+        && ck_it(ck_l1.body, '40808041-MAMO')?.agendamento?.financeiro?.valor_previsto === 223.31, ck_it(ck_l1.body, '40808041-MAMO'));
+  check('agendamento já usado → 409', (await ck_link(ck_l1.body, '40808041-MAMO', ck_mamo)).body?.erro?.codigo === 'ITEM_JA_AGENDADO');
+  const ck_us = await ck_book('40901122-US', weekday(21), 960);
+  const ck_cand = (await call('recepcao', 'GET', `/api/v1/checkup/orders/${ck_o.body?.id}`)).body?.itens;
+  check('item pendente lista os agendamentos vinculáveis do paciente', ck_it({ itens: ck_cand }, '40901122-US')?.candidatos?.some((c: any) => c.id === ck_us.body?.id)
+        && !ck_it({ itens: ck_cand }, '40901122-US')?.candidatos?.some((c: any) => c.id === ck_mamo.body?.id) && ck_it({ itens: ck_cand }, '40808041-MAMO')?.candidatos === undefined);
+  const ck_l2 = await ck_link(ck_o.body, '40901122-US', ck_us);
+  check('segundo exame agendado e vinculado', ck_us.status === 201 && ck_it(ck_l2.body, '40901122-US')?.etapa === 'agendado', ck_us.body?.erro ?? ck_l2.body?.erro);
+  check('recepção não dispensa → 403; devolutiva não se dispensa → 422', (await ck_post(`/items/${ck_it(ck_o.body, '40304361-LAB')?.id}/waive`, { motivo: 'Exame feito há 15 dias em outro laboratório' }, 'recepcao')).status === 403
+        && (await ck_post(`/items/${ck_it(ck_o.body, '10101012-MAS1')?.id}/waive`, { motivo: 'Paciente não quer a consulta de devolutiva' })).body?.erro?.codigo === 'DEVOLUTIVA_OBRIGATORIA');
+  const ck_wv = await ck_post(`/items/${ck_it(ck_o.body, '40304361-LAB')?.id}/waive`, { motivo: 'Exame feito há 15 dias em outro laboratório' });
+  check('item dispensado com motivo; etapa em exames', ck_it(ck_wv.body, '40304361-LAB')?.etapa === 'dispensado' && ck_wv.body.etapa === 'em_exames', ck_wv.body?.resumo);
+  check('devolutiva antes do último exame → 422', (await ck_link(ck_o.body, '10101012-MAS1', await ck_book('10101012-MAS1', ck_C0, 960))).body?.erro?.codigo === 'DEVOLUTIVA_ANTES_DOS_EXAMES');
+  const ck_cons = await ck_book('10101012-MAS1', ck_C, 960, 1);
+  const ck_l3 = await ck_link(ck_o.body, '10101012-MAS1', ck_cons);
+  check('devolutiva vinculada depois dos exames', ck_it(ck_l3.body, '10101012-MAS1')?.etapa === 'agendado' && ck_l3.body.etapa === 'em_exames', ck_l3.body?.erro ?? ck_l3.body?.resumo);
+  check('concluir com itens pendentes → 422', (await ck_post(`/orders/${ck_o.body?.id}/complete`, {}, 'recepcao')).body?.erro?.codigo === 'ITENS_PENDENTES');
+  await call('recepcao', 'PATCH', `/api/v1/appointments/${ck_us.body?.id}/status`, { status: 'faltou', motivo: 'Não compareceu' });
+  const ck_f = (await call('recepcao', 'GET', `/api/v1/checkup/orders/${ck_o.body?.id}`)).body;
+  check('falta devolve o item para pendente', ck_it(ck_f, '40901122-US')?.etapa === 'pendente' && ck_it(ck_f, '40901122-US')?.ultimo_agendamento_inativo === 'faltou' && ck_f.etapa === 'agendando', ck_it(ck_f, '40901122-US'));
+  const ck_us2 = await ck_book('40901122-US', weekday(22), 960);
+  await ck_link(ck_o.body, '40901122-US', ck_us2);
+  for (const ag of [ck_mamo, ck_us2, ck_cons]) {
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${ag.body?.id}/status`, { status: 'em_atendimento' });
+    await call('recepcao', 'PATCH', `/api/v1/appointments/${ag.body?.id}/status`, { status: 'realizado' });
+  }
+  const ck_cl = await ck_post(`/orders/${ck_o.body?.id}/complete`, {}, 'recepcao');
+  check('concluído com exames e devolutiva realizados', ck_cl.body?.situacao === 'concluido' && ck_cl.body.resumo.realizados === 3 && ck_cl.body.resumo.dispensados === 1, ck_cl.body?.erro ?? ck_cl.body?.resumo);
+  const ck_lab2 = await ck_book('40304361-LAB', ck_E, 961);
+  const ck_o2 = await ck_post('/orders', { paciente_id: ck_lab2.body?.paciente?.id, pacote_id: ck_pk.body?.id }, 'recepcao');
+  await ov_sql(`UPDATE checkup_orders SET expires_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = $1`, [ck_o2.body?.id]);
+  check('pedido vencido não vincula → 422', (await ck_link(ck_o2.body, '40304361-LAB', ck_lab2)).body?.erro?.codigo === 'PEDIDO_VENCIDO');
+  const ck_pn = (await call('faturamento', 'GET', '/api/v1/checkup/dashboard')).body;
+  check('painel: abertos, vencidos, concluídos no mês e por pacote', ck_pn?.abertos === 1 && ck_pn.vencidos.length === 1 && ck_pn.mes.concluidos === 1
+        && ck_pn.por_pacote[0]?.codigo === 'CK-MAMA' && ck_pn.por_pacote[0].receita_12_meses === 1980, ck_pn);
+  check('recepção não cancela → 403; admin cancela', (await ck_post(`/orders/${ck_o2.body?.id}/cancel`, { motivo: 'Empresa desistiu do convênio de check-up' }, 'recepcao')).status === 403
+        && (await ck_post(`/orders/${ck_o2.body?.id}/cancel`, { motivo: 'Empresa desistiu do convênio de check-up' })).body?.situacao === 'cancelado');
+  const ck_in = await ck_post(`/packages/${ck_pk.body?.id}`, { ativo: false });
+  check('pacote inativo não abre pedido → 409', ck_in.body?.ativo === false
+        && (await ck_post('/orders', { paciente_id: ck_pid, pacote_id: ck_pk.body?.id }, 'recepcao')).body?.erro?.codigo === 'PACOTE_INATIVO');
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

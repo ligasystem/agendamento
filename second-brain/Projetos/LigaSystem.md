@@ -146,6 +146,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Cadastrar os contratos vigentes em produção (abrir o processo de origem na aba Licitações e contratos)
 - [x] Projetos de investimento: VPL, TIR, payback, aprovação com justificativa do VPL negativo, desembolsos, revisão e pós-avaliação (migration 048) → [[ADR-048 Projetos de investimento]]
 - [x] Migration 048 aplicada no Supabase (09/12/2026), antes do merge do PR de Investimentos
+- [x] Check-up: pacotes com devolutiva, preço rateado, pedido com vínculo dos agendamentos, dispensa e etapas (migration 049) → [[ADR-049 Check-up, pacotes com devolutiva]]
+- [x] Migration 049 aplicada no Supabase (09/12/2026), antes do merge do PR do Check-up
+- [ ] Cadastrar os pacotes de check-up em produção (admin, aba Check-up)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)
