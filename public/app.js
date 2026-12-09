@@ -1394,6 +1394,32 @@ const loadReturns = run(async () => {
   }));
 });
 ['#rcConvenio', '#rcSituacao'].forEach((s) => $(s).onchange = loadReturns); $('#rcRefresh').onclick = loadReturns;
+// demonstrativo de análise de conta TISS (ADR-065): prévia por guia, depois confirma
+$('#rcTiss').onclick = () => $('#rcTissFile').click();
+$('#rcTissFile').onchange = run(async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  const bruto = new Uint8Array(await f.arrayBuffer());
+  const xml = new TextDecoder(/encoding=["']utf-8/i.test(new TextDecoder('latin1').decode(bruto.slice(0, 200))) ? 'utf-8' : 'latin1').decode(bruto);
+  const pv = await api('POST', '/tiss/demonstrativos', { xml });
+  const html = pv.demonstrativos.map((d) => `<p><b>${esc(d.convenio.nome)} · demonstrativo ${esc(d.numero)}</b> de ${esc(d.data_emissao)}${d.ja_registrado ? ' <span class="badge b-cancelado">já registrado</span>' : ''}<br>
+    <span class="muted small">Liberado ${brl(d.valor_liberado)} · glosado ${brl(d.valor_glosado)} no demonstrativo; entram ${d.a_registrar.guias} guia(s): ${brl(d.a_registrar.pago)} pago e ${brl(d.a_registrar.glosado)} em glosa</span></p>
+    ${table([
+      ['Guia', (g) => `${esc(g.guia)}<div class="sub">${esc(g.situacao)}</div>`],
+      ['Conta', (g) => (g.conta ? `${esc(g.conta.protocolo)}<div class="sub">${esc(g.conta.paciente)}</div>` : '<span class="muted">—</span>')],
+      ['Liberado', (g) => brl(g.liberado)],
+      ['Glosa', (g) => `${g.glosado ? brl(g.glosado) : '—'}${g.glosas.length ? `<div class="sub">${g.glosas.map((x) => esc(x.codigo)).join(', ')}</div>` : ''}`],
+      ['', (g) => (g.acao === 'registrar' ? '✔' : `<span class="sub">${esc(g.motivo)}</span>`)],
+    ], d.guias)}`).join('') + (pv.avisos.length ? `<p class="muted">⚠ ${pv.avisos.map(esc).join('<br>⚠ ')}</p>` : '');
+  const novas = pv.demonstrativos.filter((d) => !d.ja_registrado && d.a_registrar.guias);
+  const r = await ask('Demonstrativo TISS', html, novas.length && novas.some((d) => d.a_registrar.glosado)
+    ? [{ name: 'categoria', label: 'Categoria das glosas', options: [['administrativa', 'Administrativa'], ['tecnica', 'Técnica'], ['linear', 'Linear']] }] : []);
+  if (!r || !novas.length) return;
+  const x = await api('POST', '/tiss/demonstrativos', { xml, previa: false, categoria: r.categoria || undefined });
+  const feitos = x.demonstrativos.filter((d) => d.retorno);
+  toast(`${feitos.length} demonstrativo(s) registrado(s): ${brl(feitos.reduce((s, d) => s + d.retorno.total_pago, 0))} pago, ${brl(feitos.reduce((s, d) => s + d.retorno.total_glosado, 0))} em glosa${x.avisos.length ? ` · ${x.avisos.join(' · ')}` : ''}`, x.avisos.length > 0);
+  loadReturns();
+});
 
 $('#rcNovo').onclick = run(async () => {
   const convs = rcCache?.convenios ?? (await api('GET', '/receivables')).convenios;

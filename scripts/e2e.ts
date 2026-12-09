@@ -4007,6 +4007,83 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT (SELECT count(*) FROM tiss_batches)::int + (SELECT count(*) FROM tiss_batch_items)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga lotes nem itens', vidaVe === 0, vidaVe);
+
+    section('98j. Demonstrativo de análise de conta TISS: prévia, pago e glosa por guia, reimportação e guias fora da conta');
+    const hojeSP = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    const totRm = l1.body.total, glosaRm = 100, liberadoRm = Math.round((totRm - glosaRm) * 100) / 100;
+    const vC2 = l4.body.total, codGl = '1705';
+    const guiaDem = (o: { guia: string; sit: string; inf: number; lib: number; gl?: number; cod?: string; det?: boolean }) => `
+          <ans:relacaoGuias><ans:numeroGuiaPrestador>${o.guia}</ans:numeroGuiaPrestador><ans:numeroCarteira>0 994 000012345678 0</ans:numeroCarteira>
+            <ans:dataInicioFat>2026-12-01</ans:dataInicioFat>${o.cod ? `<ans:motivoGlosaGuia><ans:codigoGlosa>${o.cod}</ans:codigoGlosa><ans:descricaoGlosa>Valor acima do contratado</ans:descricaoGlosa></ans:motivoGlosaGuia>` : ''}
+            <ans:situacaoGuia>${o.sit}</ans:situacaoGuia>${o.det ? `<ans:detalhesGuia><ans:sequencialItem>1</ans:sequencialItem><ans:dataRealizacao>2026-12-01</ans:dataRealizacao>
+              <ans:procedimento><ans:codigoTabela>22</ans:codigoTabela><ans:codigoProcedimento>41101227</ans:codigoProcedimento><ans:descricaoProcedimento>RM</ans:descricaoProcedimento></ans:procedimento>
+              <ans:valorInformado>${o.inf.toFixed(2)}</ans:valorInformado><ans:qtdExecutada>1.0000</ans:qtdExecutada><ans:valorProcessado>${o.inf.toFixed(2)}</ans:valorProcessado>
+              <ans:valorLiberado>${o.lib.toFixed(2)}</ans:valorLiberado><ans:relacaoGlosa><ans:valorGlosa>${(o.gl ?? 0).toFixed(2)}</ans:valorGlosa><ans:tipoGlosa>${o.cod}</ans:tipoGlosa></ans:relacaoGlosa></ans:detalhesGuia>` : ''}
+            <ans:valorInformadoGuia>${o.inf.toFixed(2)}</ans:valorInformadoGuia><ans:valorProcessadoGuia>${o.inf.toFixed(2)}</ans:valorProcessadoGuia>
+            <ans:valorLiberadoGuia>${o.lib.toFixed(2)}</ans:valorLiberadoGuia>${o.gl ? `<ans:valorGlosaGuia>${o.gl.toFixed(2)}</ans:valorGlosaGuia>` : ''}</ans:relacaoGuias>`;
+    const demonstrativo = (numero: string, corpoDem?: string, hash?: string) => {
+      const protocolo = (lote: string, prot: string, guias: string, inf: number, lib: number) => `<ans:dadosProtocolo><ans:numeroLotePrestador>${lote}</ans:numeroLotePrestador>
+          <ans:numeroProtocolo>${prot}</ans:numeroProtocolo><ans:dataProtocolo>2026-12-09</ans:dataProtocolo><ans:situacaoProtocolo>3</ans:situacaoProtocolo>${guias}
+          <ans:valorInformadoProtocolo>${inf.toFixed(2)}</ans:valorInformadoProtocolo><ans:valorProcessadoProtocolo>${inf.toFixed(2)}</ans:valorProcessadoProtocolo>
+          <ans:valorLiberadoProtocolo>${lib.toFixed(2)}</ans:valorLiberadoProtocolo></ans:dadosProtocolo>`;
+      const corpo = corpoDem ?? `<ans:demonstrativoAnaliseConta>
+        <ans:cabecalhoDemonstrativo><ans:registroANS>343889</ans:registroANS><ans:numeroDemonstrativo>${numero}</ans:numeroDemonstrativo>
+          <ans:nomeOperadora>Unimed</ans:nomeOperadora><ans:numeroCNPJ>11222333000181</ans:numeroCNPJ><ans:dataEmissao>${hojeSP}</ans:dataEmissao></ans:cabecalhoDemonstrativo>
+        <ans:dadosPrestador><ans:dadosContratado><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:dadosContratado><ans:CNES>2077485</ans:CNES></ans:dadosPrestador>
+        <ans:dadosConta>
+          ${protocolo(l1.body.numero, 'PRT-2026-90', guiaDem({ guia: g1.body.numero, sit: '3', inf: totRm, lib: liberadoRm, gl: glosaRm, cod: codGl, det: true })
+                      + guiaDem({ guia: '77777777', sit: '3', inf: 50, lib: 50 }), totRm + 50, liberadoRm + 50)}
+          ${protocolo(l4.body.numero, 'PRT-MANUAL-1', guiaDem({ guia: numC2, sit: '6', inf: vC2, lib: vC2 }) + guiaDem({ guia: '88888888', sit: '2', inf: 10, lib: 0 }), vC2 + 10, vC2)}
+        </ans:dadosConta>
+        <ans:valorInformadoGeral>${(totRm + vC2 + 60).toFixed(2)}</ans:valorInformadoGeral><ans:valorProcessadoGeral>${(totRm + vC2 + 60).toFixed(2)}</ans:valorProcessadoGeral>
+        <ans:valorLiberadoGeral>${(liberadoRm + vC2 + 50).toFixed(2)}</ans:valorLiberadoGeral><ans:valorGlosaGeral>${glosaRm.toFixed(2)}</ans:valorGlosaGeral>
+      </ans:demonstrativoAnaliseConta>`;
+      const xml = `<?xml version="1.0" encoding="ISO-8859-1"?>
+<ans:mensagemTISS xmlns:ans="http://www.ans.gov.br/padroes/tiss/schemas">
+  <ans:cabecalho>
+    <ans:identificacaoTransacao><ans:tipoTransacao>DEMONSTRATIVO_ANALISE_CONTA</ans:tipoTransacao><ans:sequencialTransacao>9201</ans:sequencialTransacao>
+      <ans:dataRegistroTransacao>2026-12-09</ans:dataRegistroTransacao><ans:horaRegistroTransacao>12:00:00</ans:horaRegistroTransacao></ans:identificacaoTransacao>
+    <ans:origem><ans:registroANS>343889</ans:registroANS></ans:origem>
+    <ans:destino><ans:identificacaoPrestador><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:identificacaoPrestador></ans:destino>
+    <ans:Padrao>4.03.00</ans:Padrao>
+  </ans:cabecalho>
+  <ans:operadoraParaPrestador><ans:demonstrativosRetorno>${corpo}</ans:demonstrativosRetorno></ans:operadoraParaPrestador>
+  <ans:epilogo><ans:hash>HASH</ans:hash></ans:epilogo>
+</ans:mensagemTISS>`;
+      return xml.replace('HASH', hash ?? hashDe(xml));
+    };
+    const dm = demonstrativo('DEM-2026-0042');
+    check('demonstrativo de teste válido no XSD (a fixture é realista)', xsdOk(dm) === 'ok', xsdOk(dm));
+    check('recepção não importa demonstrativo → 403', (await call('recepcao', 'POST', '/api/v1/tiss/demonstrativos', { xml: dm })).status === 403);
+    const pv = await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: dm });
+    const d0 = pv.body?.demonstrativos?.[0];
+    const gRm = d0?.guias?.find((g: any) => g.guia === g1.body.numero), gC2 = d0?.guias?.find((g: any) => g.guia === numC2);
+    check('prévia: Unimed pelo registro ANS, 4 guias lidas, 2 a registrar com pago e glosa', pv.status === 200 && pv.body.previa === true && d0.convenio.id === uni.id
+          && d0.guias.length === 4 && d0.a_registrar.guias === 2 && d0.a_registrar.glosado === glosaRm && d0.a_registrar.pago === Math.round((liberadoRm + vC2) * 100) / 100, pv.body);
+    check('prévia: RM com a glosa e o código (da guia e do item), consulta paga inteira',
+          gRm?.acao === 'registrar' && gRm.conta.protocolo === rm.body.protocolo && gRm.glosas.length === 1 && gRm.glosas[0].codigo === codGl
+          && gC2?.acao === 'registrar' && gC2.glosado === 0 && gC2.situacao === 'pagamento efetuado', [gRm, gC2]);
+    check('prévia: guia desconhecida e guia ainda em análise ficam de fora, com o motivo',
+          /Nenhuma conta/.test(d0?.guias?.find((g: any) => g.guia === '77777777')?.motivo ?? '') && /em análise/.test(d0?.guias?.find((g: any) => g.guia === '88888888')?.motivo ?? ''));
+    check('prévia não grava nada', (await q1(`SELECT count(*)::int AS n FROM insurer_payments WHERE statement_number = 'DEM-2026-0042'`))[0].n === 0);
+    const cf = await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: dm, previa: false, categoria: 'tecnica' });
+    const rt = cf.body?.demonstrativos?.[0]?.retorno;
+    check('confirmado: retorno de convênio registrado com o pago e a glosa', cf.status === 200 && rt?.numero === 'DEM-2026-0042' && rt.atendimentos === 2
+          && rt.total_glosado === glosaRm && rt.total_pago === Math.round((liberadoRm + vC2) * 100) / 100 && cf.body.avisos.length === 0, cf.body);
+    const gl = (await q1(`SELECT g.category, g.tiss_code, g.amount, g.reason FROM claim_denials g JOIN financial_records f ON f.id = g.financial_record_id WHERE f.appointment_id = $1`, [rm.body.id]))[0];
+    check('glosa da RM na aba Glosas: código TISS, categoria escolhida, valor e motivo do demonstrativo',
+          gl?.tiss_code === codGl && gl.category === 'tecnica' && Number(gl.amount) === glosaRm && /DEM-2026-0042/.test(gl.reason), gl);
+    const rcb = await call('faturamento', 'GET', `/api/v1/receivables?situacao=todos&convenio_id=${uni.id}`);
+    check('recebíveis: RM e consulta sem saldo a receber', [rm.body.protocolo, c2.body.protocolo].every((p) => rcb.body?.atendimentos?.find((a: any) => a.protocolo === p)?.saldo === 0), rcb.body?.atendimentos?.filter((a: any) => [rm.body.protocolo, c2.body.protocolo].includes(a.protocolo)));
+    const re = await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: dm, previa: false });
+    check('reimportar o mesmo demonstrativo não duplica (aviso)', re.status === 200 && re.body.demonstrativos[0].ja_registrado && re.body.avisos.some((a: string) => /já registrado/.test(a))
+          && (await q1(`SELECT count(*)::int AS n FROM insurer_payments WHERE statement_number = 'DEM-2026-0042'`))[0].n === 1, re.body);
+    const dm2 = await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: demonstrativo('DEM-2026-0043', undefined, '0'.repeat(32)) });
+    check('outro demonstrativo das mesmas guias: contas quitadas ficam de fora; hash errado → aviso',
+          dm2.body?.demonstrativos?.[0]?.a_registrar?.guias === 0 && dm2.body.demonstrativos[0].guias.some((g: any) => /quitada/.test(g.motivo ?? '')) && dm2.body.avisos.some((a: string) => /hash/.test(a)), dm2.body);
+    check('demonstrativo de pagamento (sem guias) → 422', (await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos',
+          { xml: demonstrativo('X', '<ans:demonstrativoPagamento><ans:cabecalhoDemonstrativo/></ans:demonstrativoPagamento>') })).body?.erro?.codigo === 'TISS_DEMONSTRATIVO_NAO_SUPORTADO');
+    check('arquivo que não é demonstrativo → 422', (await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: rc1 })).body?.erro?.codigo === 'TISS_NAO_RECONHECIDO');
   }
 
   section('99. Desempenho: consultas por leitura');
