@@ -3276,6 +3276,14 @@ async function main() {
   check('banco guarda só hashes (scrypt da senha, sha256 do token)',
         dbu.rows[0]?.password_hash.startsWith('scrypt$') && /^[0-9a-f]{64}$/.test(ses.rows[0]?.token_hash ?? ''), dbu.rows[0]);
 
+  section('98. Cabeçalhos de segurança do painel');
+  const painel = await fetch('http://localhost:3999/');
+  const csp = painel.headers.get('content-security-policy') ?? '';
+  check('painel com CSP sem script inline/externo, sem iframe e sem referrer',
+        painel.ok && /script-src 'self'(;|$)/.test(csp) && csp.includes("frame-ancestors 'none'") && csp.includes("object-src 'none'")
+        && painel.headers.get('x-frame-options') === 'DENY' && painel.headers.get('referrer-policy') === 'no-referrer', { csp });
+  check('API também responde com os cabeçalhos', (await fetch('http://localhost:3999/health')).headers.get('x-frame-options') === 'DENY');
+
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));
