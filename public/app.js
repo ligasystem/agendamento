@@ -168,7 +168,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2199,6 +2199,111 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ Rouparia (enxoval, setores e lavanderia)
+const RO_CAT = { cama: 'Cama', banho: 'Banho', vestuario: 'Vestuário', cirurgico: 'Cirúrgico', outros: 'Outros' };
+const RO_BX = { dano: 'Dano', perda: 'Perda', evasao: 'Evasão', condenada: 'Condenada', extravio_lavanderia: 'Extravio na lavanderia', outros: 'Outros' };
+let roCad = null;
+const roQtds = (f, itens) => itens.map((i) => ({ item_id: i.id ?? i.item_id, quantidade: Number(f[`q_${i.id ?? i.item_id}`] || 0) })).filter((l) => l.quantidade > 0);
+const loadLinen = run(async () => {
+  const [p, cad] = await Promise.all([api('GET', '/linen'), api('GET', '/linen/setup')]);
+  roCad = cad;
+  $('#roResumo').innerHTML = `<div><b>${p.totais.enxoval}</b>peças no enxoval</div><div><b>${p.totais.suja}</b>roupa suja a enviar</div>
+    <div><b>${p.totais.na_lavanderia}</b>na lavanderia</div><div class="${p.remessas_atrasadas ? 'err' : ''}"><b>${p.remessas_atrasadas}</b>remessas atrasadas</div>
+    <div><b>${num(p.mes.kg_enviado)} / ${num(p.mes.kg_devolvido)}</b>kg enviado / devolvido no mês</div>
+    <div class="${p.mes.pecas_baixadas ? 'err' : ''}"><b>${p.mes.pecas_baixadas}</b>baixas no mês${p.mes.indice_perda_pct != null ? ` (${p.mes.indice_perda_pct}%)` : ''}</div>`;
+  $('#roItens').innerHTML = table([
+    ['Peça', (i) => `${esc(i.nome)}<div class="sub">${esc(RO_CAT[i.categoria])}</div>`], ['Central', (i) => i.central], ['Setores', (i) => i.setores],
+    ['Suja', (i) => i.suja], ['Lavanderia', (i) => i.lavanderia], ['Enxoval', (i) => `<b>${i.enxoval}</b>`], ['Cota total', (i) => i.cota_total || '—'],
+    ['Giro', (i) => (i.giro == null ? '—' : `<span class="${i.giro < 3 ? 'ps-alerta' : ''}">${i.giro}×</span>`)],
+  ], p.por_item);
+  $('#roAbaixo').innerHTML = p.setores_abaixo_da_cota.length ? table([['Setor', (x) => esc(x.setor)], ['Peça', (x) => esc(x.item)], ['No setor', (x) => x.no_setor], ['Cota', (x) => x.cota]], p.setores_abaixo_da_cota)
+    : '<p class="muted small">Todos os setores dentro da cota.</p>';
+  $('#roRemessas').innerHTML = table([
+    ['Remessa', (r) => `<b>${esc(r.codigo)}</b><div class="sub">${esc(r.lavanderia)}</div>`], ['Envio', (r) => `${dataHora(r.enviada.em)}<div class="sub">${num(r.enviada.kg)} kg</div>`],
+    ['Peças', (r) => `${r.pecas.enviadas} enviadas · <b>${r.pecas.pendentes}</b> a voltar`], ['Devolvido', (r) => `${num(r.kg_devolvido)} kg`],
+    ['Situação', (r) => `${badge(r.situacao)}${r.atrasada ? `<div class="ps-alerta">${r.dias} dias</div>` : ''}`],
+    ['', (r) => `<button class="sm primary" data-ro-ret="${r.id}">Receber</button>${state.me.papel === 'admin' ? ` <button class="sm" data-ro-enc="${r.id}">Encerrar</button>` : ''}`],
+  ], p.remessas_abertas);
+  document.querySelectorAll('#roRemessas [data-ro-ret]').forEach((b) => b.onclick = () => roReceber(p.remessas_abertas.find((r) => r.id === b.dataset.roRet)));
+  document.querySelectorAll('#roRemessas [data-ro-enc]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Encerrar remessa', '<p class="muted small">As peças que não voltaram serão baixadas como extravio na lavanderia.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return; await api('POST', `/linen/batches/${b.dataset.roEnc}/close`, f); toast('Remessa encerrada'); loadLinen();
+  }));
+  $('#roBaixas').innerHTML = p.mes.baixas.length ? table([['Motivo', (x) => esc(RO_BX[x.motivo] ?? x.motivo)], ['Peça', (x) => esc(x.peca)], ['Quantidade', (x) => x.quantidade]], p.mes.baixas) : '<p class="muted small">Nenhuma baixa no mês.</p>';
+});
+const roSetor = async (titulo) => {
+  const setores = roCad.setores.filter((s) => s.ativo);
+  if (!setores.length) { toast('Cadastre um setor (admin)', true); return null; }
+  const f = await ask(titulo, '', [{ name: 'setor_id', label: 'Setor', options: setores.map((s) => [s.id, s.nome]) }]);
+  return f?.setor_id ?? null;
+};
+const roItensAtivos = () => roCad.itens.filter((i) => i.ativo);
+$('#roDistribuir').onclick = run(async () => {
+  const setor = await roSetor('Distribuir para o setor'); if (!setor) return;
+  const sg = await api('GET', `/linen/sectors/${setor}/suggestion`);
+  const itens = roItensAtivos();
+  const f = await ask(`Distribuir para ${sg.setor.nome}`, '<p class="muted small">Sugerido = cota − o que já está no setor, limitado ao que há na central.</p>',
+    itens.map((i) => { const s = sg.itens.find((x) => x.item_id === i.id); return { name: `q_${i.id}`, label: `${i.nome}${s ? ` (cota ${s.cota}, no setor ${s.no_setor}, central ${s.central})` : ''}`, type: 'number', value: s?.sugerido ? String(s.sugerido) : '' }; }));
+  if (!f) return; const l = roQtds(f, itens); if (!l.length) return;
+  await api('POST', '/linen/distribution', { setor_id: setor, itens: l }); toast('Distribuição registrada'); loadLinen();
+});
+$('#roColetar').onclick = run(async () => {
+  const setor = await roSetor('Coleta de roupa suja'); if (!setor) return;
+  const itens = roItensAtivos();
+  const f = await ask('Coleta de roupa suja', '', itens.map((i) => ({ name: `q_${i.id}`, label: i.nome, type: 'number' })));
+  if (!f) return; const l = roQtds(f, itens); if (!l.length) return;
+  await api('POST', '/linen/collection', { setor_id: setor, itens: l }); toast('Coleta registrada'); loadLinen();
+});
+$('#roEnviar').onclick = run(async () => {
+  const f = await ask('Enviar à lavanderia', '<p class="muted small">Envia toda a roupa suja; informe o peso da pesagem na saída.</p>',
+    [{ name: 'lavanderia', label: 'Lavanderia', required: true }, { name: 'kg', label: 'Peso (kg)', type: 'number', step: '0.01', required: true }]);
+  if (!f) return;
+  const r = await api('POST', '/linen/batches', { lavanderia: f.lavanderia, kg: reaisCampo(f.kg) }); toast(`Remessa ${r.codigo}: ${r.pecas.enviadas} peças`); loadLinen();
+});
+const roReceber = run(async (r) => {
+  const pend = r.itens.filter((i) => i.pendentes > 0);
+  const campos = [{ name: 'kg', label: 'Peso devolvido (kg)', type: 'number', step: '0.01' }];
+  for (const i of pend) campos.push({ name: `l_${i.item_id}`, label: `${i.nome}: limpas (faltam ${i.pendentes})`, type: 'number', value: String(i.pendentes) },
+    { name: `r_${i.item_id}`, label: `${i.nome}: relave (manchadas)`, type: 'number' }, { name: `c_${i.item_id}`, label: `${i.nome}: condenadas`, type: 'number' });
+  const f = await ask(`Retorno da remessa ${r.codigo}`, '', campos);
+  if (!f) return;
+  const itens = pend.map((i) => ({ item_id: i.item_id, limpas: Number(f[`l_${i.item_id}`] || 0), relave: Number(f[`r_${i.item_id}`] || 0), condenadas: Number(f[`c_${i.item_id}`] || 0) }))
+    .filter((x) => x.limpas + x.relave + x.condenadas > 0);
+  if (!itens.length) return;
+  const x = await api('POST', `/linen/batches/${r.id}/return`, { itens, ...(f.kg ? { kg: reaisCampo(f.kg) } : {}) });
+  toast(x.situacao === 'concluida' ? 'Remessa concluída' : `Retorno parcial: faltam ${x.pecas.pendentes} peça(s)`); loadLinen();
+});
+$('#roBaixa').onclick = run(async () => {
+  const setores = roCad.setores.filter((s) => s.ativo);
+  const f = await ask('Baixa de peças', '', [{ name: 'item_id', label: 'Peça', options: roItensAtivos().map((i) => [i.id, i.nome]) }, { name: 'quantidade', label: 'Quantidade', type: 'number', required: true },
+    { name: 'onde', label: 'De onde', options: [['central', 'Rouparia central'], ...setores.map((s) => [s.id, `Setor: ${s.nome}`])] },
+    { name: 'motivo', label: 'Motivo', options: Object.entries(RO_BX).filter(([k]) => k !== 'extravio_lavanderia') }, { name: 'nota', label: 'Detalhe', required: true }]);
+  if (!f) return;
+  const b = { item_id: f.item_id, quantidade: Number(f.quantidade), motivo: f.motivo, nota: f.nota, local: f.onde === 'central' ? 'central' : 'setor' };
+  if (f.onde !== 'central') b.setor_id = f.onde;
+  await api('POST', '/linen/write-off', b); toast('Baixa registrada'); loadLinen();
+});
+$('#roNovaPeca').onclick = run(async () => {
+  const f = await ask('Nova peça do enxoval', '', [{ name: 'nome', label: 'Nome', required: true }, { name: 'categoria', label: 'Categoria', options: Object.entries(RO_CAT) },
+    { name: 'peso_kg', label: 'Peso unitário (kg)', type: 'number', step: '0.001', required: true }]);
+  if (!f) return; await api('POST', '/linen/items', { ...f, peso_kg: reaisCampo(f.peso_kg) }); toast('Peça cadastrada'); loadLinen();
+});
+$('#roNovoSetor').onclick = run(async () => {
+  const f = await ask('Novo setor', '', [{ name: 'nome', label: 'Nome', required: true }]);
+  if (!f) return; await api('POST', '/linen/sectors', f); toast('Setor cadastrado'); loadLinen();
+});
+$('#roCota').onclick = run(async () => {
+  const f = await ask('Cota do setor', '<p class="muted small">Quantidade de cada peça que o setor deve ter (par).</p>', [{ name: 'setor_id', label: 'Setor', options: roCad.setores.filter((s) => s.ativo).map((s) => [s.id, s.nome]) },
+    { name: 'item_id', label: 'Peça', options: roItensAtivos().map((i) => [i.id, i.nome]) }, { name: 'cota', label: 'Cota', type: 'number', required: true }]);
+  if (!f) return; await api('POST', '/linen/pars', { ...f, cota: Number(f.cota) }); toast('Cota definida'); loadLinen();
+});
+$('#roEntrada').onclick = run(async () => {
+  const f = await ask('Entrada de peças novas', '', [{ name: 'item_id', label: 'Peça', options: roItensAtivos().map((i) => [i.id, i.nome]) },
+    { name: 'quantidade', label: 'Quantidade', type: 'number', required: true }, { name: 'nota', label: 'Nota fiscal / fornecedor', required: true }]);
+  if (!f) return; await api('POST', '/linen/stock-in', { ...f, quantidade: Number(f.quantidade) }); toast('Entrada registrada'); loadLinen();
+});
+$('#roRefresh').onclick = () => loadLinen();
 
 // ------------------------------------------------------------------ SAME (arquivo de prontuários físicos)
 const SM_FIN = { assistencial: 'Assistencial (1 dia útil)', faturamento: 'Faturamento (3)', auditoria: 'Auditoria (3)', juridico: 'Jurídico (5, admin)', pesquisa: 'Pesquisa (5, admin)', outros: 'Outros (2)' };

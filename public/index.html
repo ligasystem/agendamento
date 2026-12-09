@@ -73,6 +73,7 @@
         <button data-tab="visitas">Visitas</button>
         <button data-tab="sac">SAC / Ouvidoria</button>
         <button data-tab="same">Arquivo (SAME)</button>
+        <button data-tab="rouparia">Rouparia</button>
         <button data-tab="quimio">Prescrição de QT</button>
         <button data-tab="enfermagem">Enfermagem</button>
         <button data-tab="laboratorio">Laboratório</button>
@@ -717,6 +718,27 @@
         <h3 class="mn-h">Separação da agenda</h3>
         <div class="toolbar"><label class="small muted">Dia <input id="smDia" type="date"></label><button id="smLote">Pedir os volumes a separar</button></div>
         <div id="smSeparacao"></div>
+      </section>
+
+      <section id="tab-rouparia" class="tab" hidden>
+        <div class="toolbar">
+          <button id="roDistribuir" class="primary">Distribuir</button>
+          <button id="roColetar">Coletar roupa suja</button>
+          <button id="roEnviar">Enviar à lavanderia</button>
+          <button id="roBaixa">Baixa</button>
+          <button id="roRefresh">Atualizar</button>
+          <span data-admin><button id="roEntrada">Entrada</button><button id="roNovaPeca">Nova peça</button><button id="roNovoSetor">Novo setor</button><button id="roCota">Cota</button></span>
+        </div>
+        <p class="muted small">Central → setor (distribuição pela cota) → roupa suja (coleta) → lavanderia (remessa pesada) → central; manchadas voltam para relave e condenadas são baixadas. Giro recomendado do enxoval: 3 a 5 vezes a cota.</p>
+        <div id="roResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Enxoval por local</h3>
+        <div id="roItens"></div>
+        <h3 class="mn-h">Setores abaixo da cota</h3>
+        <div id="roAbaixo"></div>
+        <h3 class="mn-h">Remessas na lavanderia</h3>
+        <div id="roRemessas"></div>
+        <h3 class="mn-h">Baixas do mês</h3>
+        <div id="roBaixas"></div>
       </section>
 
       <section id="tab-sac" class="tab" hidden>

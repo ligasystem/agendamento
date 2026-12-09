@@ -932,7 +932,7 @@ async function main() {
         && dev.body.historico[0].carga === cg1.body?.codigo, dev.body?.historico);
   const ven = await pool.connect();
   await ven.query('BEGIN'); await ven.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
-  await ven.query(`UPDATE sterilization_load_items SET expires_on = current_date - 1 WHERE load_id = $1 AND kit_id = $2`, [cg1.body?.id, KB1]);
+  await ven.query(`UPDATE sterilization_load_items SET expires_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE load_id = $1 AND kit_id = $2`, [cg1.body?.id, KB1]);
   await ven.query('COMMIT'); ven.release();
   check('kit com validade vencida não é usado → 422', (await call('recepcao', 'POST', `/api/v1/cme/kits/${KB1}/use`, { atendimento: cA.body?.protocolo })).body?.erro?.codigo === 'KIT_VENCIDO');
   const p0 = (await call('recepcao', 'GET', '/api/v1/cme')).body;
@@ -996,7 +996,7 @@ async function main() {
   const apDb = await pool.connect();
   await apDb.query('BEGIN'); await apDb.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
   await apDb.query(`UPDATE pathology_exams SET collected_at = collected_at - interval '85 days', fixation_at = fixation_at - interval '85 days',
-                           result_on = current_date - 50 WHERE id = $1`, [xp1.body?.id]);
+                           result_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 50 WHERE id = $1`, [xp1.body?.id]);
   await apDb.query('COMMIT'); apDb.release();
   const risco = await call('recepcao', 'GET', `/api/v1/pathology/${xp1.body?.id}`);
   check('50 dias sem tratamento: em risco; laudo saiu fora dos 30 dias', risco.body?.prazo_tratamento?.situacao === 'em_risco' && risco.body.prazo_tratamento.restam === 10
@@ -1515,7 +1515,7 @@ async function main() {
   const nu_vence = await pool.connect();
   try {
     await nu_vence.query('BEGIN'); await nu_vence.query(`SELECT set_config('app.tenant_id','10000000-0000-4000-8000-000000000001',true)`);
-    await nu_vence.query(`UPDATE nutrition_assessments SET reassess_on = current_date - 1 WHERE id = $1`, [nu_a2.body?.id]); await nu_vence.query('COMMIT');
+    await nu_vence.query(`UPDATE nutrition_assessments SET reassess_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = $1`, [nu_a2.body?.id]); await nu_vence.query('COMMIT');
   } finally { nu_vence.release(); }
   const nu_pn = (await call('recepcao', 'GET', '/api/v1/nutrition')).body;
   check('painel: 2 avaliações hoje, 1 em risco sem dieta ativa, 1 caquexia, 1 reavaliação vencida, 1 dieta ativa', nu_pn?.resumo?.avaliacoes_hoje === 2
@@ -1990,7 +1990,7 @@ async function main() {
   check('anônima só tem resposta "sem retorno"', (await ov_post(`/${ov_d.id}/answer`, { resposta: 'A equipe foi orientada e o caso apurado.', meio: 'email' })).body?.erro?.codigo === 'ANONIMO_SEM_RETORNO'
         && (await ov_post(`/${ov_d.id}/answer`, { resposta: 'A equipe foi orientada e o caso apurado.', meio: 'sem_retorno' })).body?.situacao === 'respondida');
   const ov_r3 = await ov_post('', { tipo: 'sugestao', canal: 'caixa_sugestoes', nome: 'Carlos Lima', area: 'estrutura', descricao: 'Colocar mais cadeiras na sala de espera' });
-  await ov_sql(`UPDATE ombudsman_cases SET due_on = current_date - 1 WHERE id = $1`, [ov_r3.body?.id]);
+  await ov_sql(`UPDATE ombudsman_cases SET due_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = $1`, [ov_r3.body?.id]);
   const ov_l = (await call('farmacia', 'GET', '/api/v1/ombudsman?vencidas=1')).body;
   check('lista de vencidas', ov_l?.manifestacoes?.length === 1 && ov_l.manifestacoes[0].id === ov_r3.body?.id && ov_l.manifestacoes[0].vencida === true, ov_l);
   check('busca por protocolo em todas', (await call('recepcao', 'GET', `/api/v1/ombudsman?situacao=todas&busca=${ov_c1.protocolo}`)).body?.manifestacoes?.length === 1);
@@ -2115,7 +2115,7 @@ async function main() {
   check('entregue: volume emprestado e pedido aberto no volume', sm_e1.body?.situacao === 'entregue' && sm_e1.body.entrega?.a === 'Ana do faturamento'
         && sm_c1?.volumes?.[0]?.situacao === 'emprestado' && sm_c1.volumes[0].pedido_aberto?.codigo === sm_p1.body.codigo, sm_c1?.volumes?.[0]);
   check('mudar local de volume emprestado → 409', (await sm_post(`/volumes/${sm_v1?.id}/location`, { local: 'Arquivo B' })).body?.erro?.codigo === 'VOLUME_FORA_DO_ARQUIVO');
-  await ov_sql(`UPDATE record_loans SET due_on = current_date - 2 WHERE id = $1`, [sm_p1.body?.id]);
+  await ov_sql(`UPDATE record_loans SET due_on = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 2 WHERE id = $1`, [sm_p1.body?.id]);
   const sm_at = (await call('faturamento', 'GET', '/api/v1/same/loans?situacao=atrasados')).body;
   check('lista de atrasados com dias de atraso', sm_at?.pedidos?.length === 1 && sm_at.pedidos[0].dias_atraso === 2 && sm_at.pedidos[0].atrasado, sm_at);
   const sm_pn = (await call('recepcao', 'GET', '/api/v1/same')).body;
@@ -2152,6 +2152,60 @@ async function main() {
   const { rows: [sm_au] } = await ov_sql(`SELECT count(*) FILTER (WHERE action = 'extravio')::int AS ex, count(*) FILTER (WHERE action = 'localizado')::int AS lz
     FROM audit_logs WHERE entity IN ('record_loan','record_volume')`);
   check('auditoria do extravio e da localização', sm_au?.ex === 1 && sm_au.lz === 1, sm_au);
+
+  section('11zm. Rouparia: enxoval, cota por setor, distribuição, coleta, lavanderia (relave, condenada, extravio) e baixas');
+  const ro_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => call(role, 'POST', `/api/v1/linen${path}`, b);
+  check('recepção não cadastra peça → 403', (await ro_post('/items', { nome: 'Lençol', categoria: 'cama', peso_kg: 0.6 })).status === 403);
+  await ro_post('/items', { nome: 'Lençol', categoria: 'cama', peso_kg: 0.6 }, 'admin');
+  await ro_post('/items', { nome: 'Fronha', categoria: 'cama', peso_kg: 0.15 }, 'admin');
+  await ro_post('/items', { nome: 'Campo cirúrgico', categoria: 'cirurgico', peso_kg: 0.4 }, 'admin');
+  await ro_post('/sectors', { nome: 'Internação' }, 'admin');
+  const ro_cad = (await ro_post('/sectors', { nome: 'Centro cirúrgico' }, 'admin')).body;
+  const ro_i = (n: string) => ro_cad?.itens?.find((i: any) => i.nome === n)?.id;
+  const ro_s = (n: string) => ro_cad?.setores?.find((s: any) => s.nome === n)?.id;
+  const [RO_LEN, RO_FRO, RO_CAM, RO_INT, RO_CC] = [ro_i('Lençol'), ro_i('Fronha'), ro_i('Campo cirúrgico'), ro_s('Internação'), ro_s('Centro cirúrgico')];
+  check('peças e setores cadastrados; nome repetido → 409', !!RO_LEN && !!RO_FRO && !!RO_CAM && !!RO_INT && !!RO_CC
+        && (await ro_post('/items', { nome: 'Lençol', categoria: 'cama', peso_kg: 0.6 }, 'admin')).body?.erro?.codigo === 'PECA_JA_EXISTE');
+  for (const [s, i, c] of [[RO_INT, RO_LEN, 40], [RO_INT, RO_FRO, 20], [RO_CC, RO_CAM, 30]] as const) await ro_post('/pars', { setor_id: s, item_id: i, cota: c }, 'admin');
+  check('recepção não lança entrada → 403', (await ro_post('/stock-in', { item_id: RO_LEN, quantidade: 100, nota: 'NF 123' })).status === 403);
+  for (const [i, q] of [[RO_LEN, 100], [RO_FRO, 50], [RO_CAM, 20]] as const) await ro_post('/stock-in', { item_id: i, quantidade: q, nota: 'NF 4512 — enxoval inicial' }, 'admin');
+  const ro_sg = (await call('recepcao', 'GET', `/api/v1/linen/sectors/${RO_CC}/suggestion`)).body;
+  check('sugestão limitada à central (falta 10 campos)', ro_sg?.itens?.[0]?.sugerido === 20 && ro_sg.itens[0].falta_na_central === 10, ro_sg);
+  const ro_d1 = await ro_post('/distribution', { setor_id: RO_INT, itens: [{ item_id: RO_LEN, quantidade: 40 }, { item_id: RO_FRO, quantidade: 20 }] });
+  check('distribuição para a internação zera a sugestão', ro_d1.body?.itens?.every((x: any) => x.sugerido === 0 && x.no_setor === x.cota), ro_d1.body);
+  check('distribuir mais que a central → 422 e nada é lançado', (await ro_post('/distribution', { setor_id: RO_CC, itens: [{ item_id: RO_CAM, quantidade: 30 }] })).body?.erro?.codigo === 'SALDO_INSUFICIENTE'
+        && (await call('recepcao', 'GET', `/api/v1/linen/sectors/${RO_CC}/suggestion`)).body?.itens?.[0]?.central === 20);
+  await ro_post('/distribution', { setor_id: RO_CC, itens: [{ item_id: RO_CAM, quantidade: 20 }] });
+  check('peça repetida na lista → 400', (await ro_post('/collection', { setor_id: RO_INT, itens: [{ item_id: RO_LEN, quantidade: 1 }, { item_id: RO_LEN, quantidade: 1 }] })).status === 400);
+  check('coletar mais que o setor tem → 422', (await ro_post('/collection', { setor_id: RO_INT, itens: [{ item_id: RO_LEN, quantidade: 41 }] })).body?.erro?.codigo === 'SALDO_INSUFICIENTE');
+  const ro_c1 = await ro_post('/collection', { setor_id: RO_INT, itens: [{ item_id: RO_LEN, quantidade: 25 }, { item_id: RO_FRO, quantidade: 10 }] });
+  const ro_len1 = ro_c1.body?.por_item?.find((i: any) => i.item_id === RO_LEN);
+  check('coleta: saldos por local e setor abaixo da cota', ro_len1?.central === 60 && ro_len1.setores === 15 && ro_len1.suja === 25
+        && ro_c1.body.setores_abaixo_da_cota.some((x: any) => x.setor === 'Internação' && x.item === 'Lençol' && x.no_setor === 15), ro_len1);
+  const ro_r1 = await ro_post('/batches', { lavanderia: 'Lavanderia Industrial Ltda', kg: 18.5 });
+  check('remessa leva toda a roupa suja; sem roupa suja → 422', ro_r1.status === 201 && /^LAV-\d{4}-\d{6}$/.test(ro_r1.body.codigo) && ro_r1.body.pecas.enviadas === 35
+        && (await ro_post('/batches', { lavanderia: 'Lavanderia Industrial Ltda', kg: 1 })).body?.erro?.codigo === 'SEM_ROUPA_SUJA', ro_r1.body);
+  check('retorno maior que o enviado → 422', (await ro_post(`/batches/${ro_r1.body?.id}/return`, { itens: [{ item_id: RO_FRO, limpas: 11 }] })).body?.erro?.codigo === 'RETORNO_MAIOR_QUE_O_ENVIADO');
+  const ro_rt = await ro_post(`/batches/${ro_r1.body?.id}/return`, { kg: 15, itens: [{ item_id: RO_LEN, limpas: 20, relave: 2, condenadas: 1 }, { item_id: RO_FRO, limpas: 10 }] });
+  check('retorno parcial: limpas, relave e condenada; faltam 2 lençóis', ro_rt.body?.situacao === 'parcial' && ro_rt.body.pecas.pendentes === 2 && ro_rt.body.kg_devolvido === 15
+        && ro_rt.body.itens.find((i: any) => i.item_id === RO_LEN)?.relave === 2, ro_rt.body);
+  const ro_r2 = await ro_post('/batches', { lavanderia: 'Lavanderia Industrial Ltda', kg: 1.2, itens: [{ item_id: RO_LEN, quantidade: 2 }] });
+  check('relave reenviado em nova remessa', ro_r2.status === 201 && ro_r2.body.pecas.enviadas === 2);
+  check('recepção não encerra remessa → 403', (await ro_post(`/batches/${ro_r1.body?.id}/close`, { motivo: 'Lavanderia não localizou as peças' })).status === 403);
+  const ro_en = await ro_post(`/batches/${ro_r1.body?.id}/close`, { motivo: 'Lavanderia não localizou as peças' }, 'admin');
+  check('remessa encerrada: pendentes baixadas como extravio; retorno depois → 409', ro_en.body?.situacao === 'encerrada' && ro_en.body.pecas.pendentes === 0
+        && ro_en.body.itens.find((i: any) => i.item_id === RO_LEN)?.extraviadas === 2
+        && (await ro_post(`/batches/${ro_r1.body?.id}/return`, { itens: [{ item_id: RO_LEN, limpas: 1 }] })).body?.erro?.codigo === 'REMESSA_FECHADA', ro_en.body);
+  check('baixa do setor sem setor → 400; baixa maior que a central → 422',
+        (await ro_post('/write-off', { item_id: RO_FRO, quantidade: 1, local: 'setor', motivo: 'evasao', nota: 'Levada na alta' })).status === 400
+        && (await ro_post('/write-off', { item_id: RO_CAM, quantidade: 1, local: 'central', motivo: 'dano', nota: 'Rasgado' })).body?.erro?.codigo === 'SALDO_INSUFICIENTE');
+  await ro_post('/write-off', { item_id: RO_FRO, quantidade: 1, local: 'setor', setor_id: RO_INT, motivo: 'evasao', nota: 'Levada na alta do paciente' });
+  const ro_pn = (await call('farmacia', 'GET', '/api/v1/linen')).body;
+  const ro_len = ro_pn?.por_item?.find((i: any) => i.item_id === RO_LEN);
+  check('painel: enxoval, giro, kg do mês, baixas por motivo e índice de perda', ro_len?.central === 80 && ro_len.lavanderia === 2 && ro_len.enxoval === 97 && ro_len.giro === 2.4
+        && ro_pn.mes.kg_enviado === 19.7 && ro_pn.mes.kg_devolvido === 15 && ro_pn.mes.pecas_baixadas === 4 && ro_pn.remessas_abertas.length === 1
+        && ro_pn.totais.enxoval === 166 && ro_pn.mes.indice_perda_pct === 2.4
+        && ro_pn.mes.baixas.some((b: any) => b.motivo === 'extravio_lavanderia' && b.quantidade === 2), { ro_len, mes: ro_pn?.mes, totais: ro_pn?.totais });
 
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',

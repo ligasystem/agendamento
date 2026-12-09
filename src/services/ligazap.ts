@@ -130,7 +130,7 @@ async function bookableProfessionals(db: Db) {
        FROM professionals pf JOIN specialties s ON s.id = pf.specialty_id
       WHERE pf.active AND pf.kind = 'medico' AND s.code = ANY($1)
         AND EXISTS (SELECT 1 FROM schedule_templates t WHERE t.professional_id = pf.id AND t.active AND t.allow_bot
-                      AND t.appointment_type = 'consulta' AND (t.valid_until IS NULL OR t.valid_until >= current_date))
+                      AND t.appointment_type = 'consulta' AND (t.valid_until IS NULL OR t.valid_until >= (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date))
       ORDER BY pf.name`, [codes]);
   return rows as { id: string; nome: string; especialidade_id: string; registro: string | null }[];
 }
@@ -152,7 +152,7 @@ export async function listSchedule(db: Db) {
             to_char(t.end_time, 'HH24:MI') AS hora_fim, t.procedure_ids
        FROM schedule_templates t
       WHERE t.active AND t.allow_bot AND t.appointment_type = 'consulta' AND t.professional_id = ANY($1)
-        AND t.valid_from <= current_date AND (t.valid_until IS NULL OR t.valid_until >= current_date)
+        AND t.valid_from <= (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date AND (t.valid_until IS NULL OR t.valid_until >= (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date)
       ORDER BY t.professional_id, t.weekday, t.start_time`, [profs.map((p) => p.id)]);
   const specOf = new Map(profs.map((p) => [p.id, p.especialidade_id]));
   return rows.flatMap((r: any) => {
