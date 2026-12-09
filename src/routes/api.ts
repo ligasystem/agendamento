@@ -88,6 +88,7 @@ import * as hc from '../services/homeCare.js';
 import * as hd from '../services/hemodialise.js';
 import * as tpl from '../services/transplantes.js';
 import * as cd from '../services/confortoDietas.js';
+import * as aih from '../services/aih.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -847,6 +848,60 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// SUS AIH: laudo, autorização do gestor, internação, alta, lote por competência e retorno do SIH
+api.get('/aih/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => aih.painel(db, req.ctx))); }));
+api.get('/aih', allow(...STAFF), h(async (req, res) => {
+  const q = aih.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => aih.listar(db, req.ctx, q)));
+}));
+api.post('/aih', allow('recepcao'), h(async (req, res) => {
+  const b = aih.solicitarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => aih.solicitar(db, req.ctx, b)));
+}));
+api.get('/aih/batches', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => aih.listarLotes(db))); }));
+api.post('/aih/batches', allow('faturamento'), h(async (req, res) => {
+  const b = aih.loteSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => aih.fecharLote(db, req.ctx, b)));
+}));
+api.get('/aih/batches/:id/export', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const out = await tx(req, (db) => aih.exportarLote(db, req.ctx, id));
+  res.set('content-type', 'text/csv; charset=utf-8').set('content-disposition', `attachment; filename="${out.nome}"`)
+     .set('cache-control', 'no-store').set('x-total-linhas', String(out.linhas)).send(out.csv);
+}));
+api.get('/aih/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => aih.obter(db, req.ctx, id)));
+}));
+api.post('/aih/:id/authorize', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.autorizarSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.autorizar(db, req.ctx, id, b)));
+}));
+api.post('/aih/:id/deny', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.negar(db, req.ctx, id, b)));
+}));
+api.post('/aih/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.cancelar(db, req.ctx, id, b)));
+}));
+api.post('/aih/:id/admit', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.internarSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.internar(db, req.ctx, id, b)));
+}));
+api.post('/aih/:id/discharge', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.altaSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.darAlta(db, req.ctx, id, b)));
+}));
+api.post('/aih/:id/return', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.retornoSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.registrarRetorno(db, req.ctx, id, b)));
+}));
+api.post('/aih/:id/resubmit', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = aih.reapresentarSchema.parse(req.body);
+  res.json(await tx(req, (db) => aih.reapresentar(db, req.ctx, id, b)));
 }));
 
 // Conforto e Dietas: cardápio, mapa de dietas por refeição, jejum, refeição de acompanhante e pedidos de conforto

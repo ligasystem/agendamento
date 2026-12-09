@@ -162,6 +162,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Conforto e Dietas: cardápio, mapa de dietas pela prescrição e alergias, jejum, refeição de acompanhante, aceitação e pedidos de conforto (migration 053) → [[ADR-053 Conforto e Dietas]]
 - [x] Migration 053 aplicada no Supabase (09/12/2026), antes do merge do PR de Conforto e Dietas
 - [ ] Em produção, publicar o cardápio e gerar o mapa de cada refeição (copa, aba Conforto e Dietas)
+- [x] SUS AIH: laudo, autorização do gestor, internação e alta (motivo de saída, mudança de procedimento, longa permanência), lote por competência, retorno e reapresentação (migration 054) → [[ADR-054 SUS AIH]]
+- [x] Migration 054 aplicada no Supabase (09/12/2026), antes do merge do PR de SUS AIH
+- [ ] Em produção, emitir os laudos das próximas internações SUS (recepção, aba SUS AIH)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

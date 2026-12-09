@@ -171,7 +171,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -2202,6 +2202,130 @@ $('#qtRefresh').onclick = () => loadChemo();
 $('#qtDias').onchange = () => loadChemo();
 $('#qtNova').onclick = run(() => qtPrescrever());
 $('#qtProtocolos').onclick = run(() => qtProtocolos());
+
+// ------------------------------------------------------------------ SUS AIH
+const AI_SAIDA = { 11: 'Alta curado', 12: 'Alta melhorado', 14: 'Alta a pedido', 15: 'Alta com previsão de retorno', 16: 'Alta por evasão', 18: 'Alta por outros motivos',
+  31: 'Transferência para outro estabelecimento', 41: 'Óbito com DO pelo médico assistente', 42: 'Óbito com DO pelo IML', 43: 'Óbito com DO pelo SVO' };
+const AI_SIT = { solicitada: 'laudo solicitado', autorizada: 'autorizada', negada: 'negada', internado: 'internado', alta: 'alta (aguarda lote)', apresentada: 'apresentada',
+  aprovada: 'aprovada', rejeitada: 'rejeitada', cancelada: 'cancelada' };
+const aiData = (d) => (d ? d.split('-').reverse().join('/') : '—');
+const aiRec = () => ['admin', 'recepcao'].includes(state.me.papel);
+const aiAvisos = (r, ok) => toast(r.avisos?.length ? [ok, ...r.avisos].join(' · ') : ok, !!r.avisos?.length);
+const aiMoeda = (v) => Number(v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const loadAih = run(async () => {
+  $('#aiNovo').hidden = !aiRec(); $('#aiLote').hidden = !isFat();
+  const [p, l, lt] = await Promise.all([api('GET', '/aih/dashboard'), api('GET', `/aih?situacao=${$('#aiSituacao').value}`), api('GET', '/aih/batches')]);
+  const d = p.doze_meses, al = p.altas_aguardando_lote;
+  $('#aiResumo').innerHTML = `<div class="${p.urgencias_sem_autorizacao.length ? 'warn' : ''}"><b>${p.urgencias_sem_autorizacao.length}</b>urgências sem autorização</div>
+    <div><b>${p.eletivas_sem_internacao.length}</b>eletivas autorizadas sem internação</div>
+    <div class="${p.internados.some((i) => i.longa) ? 'err' : ''}"><b>${p.internados.length}</b>internados${p.internados.filter((i) => i.acima_da_media).length ? ` · ${p.internados.filter((i) => i.acima_da_media).length} acima da média` : ''}</div>
+    <div class="${al.fora_do_prazo.length ? 'err' : al.vencem_nesta_competencia.length ? 'warn' : ''}"><b>${al.total}</b>altas aguardando lote${al.vencem_nesta_competencia.length ? ` · ${al.vencem_nesta_competencia.length} vencem nesta competência` : ''}${al.fora_do_prazo.length ? ` · ${al.fora_do_prazo.length} fora do prazo` : ''}</div>
+    <div class="${p.rejeitadas_para_corrigir.length ? 'warn' : ''}"><b>${p.rejeitadas_para_corrigir.length}</b>rejeitadas para corrigir</div>
+    <div><b>${aiMoeda(d.valor_aprovado)}</b>aprovado em 12 meses${d.rejeicao_pct != null ? ` · ${num(d.rejeicao_pct)}% de rejeição` : ''}</div>
+    <div><b>${d.permanencia_media == null ? '—' : num(d.permanencia_media)} d</b>permanência média${d.permanencia_esperada != null ? ` (esperada ${num(d.permanencia_esperada)})` : ''}${d.mortalidade_pct != null ? ` · mortalidade ${num(d.mortalidade_pct)}%` : ''}</div>`;
+  if (p.lote_sugerido && isFat()) $('#aiComp').value ||= p.lote_sugerido;
+  $('#aiLista').innerHTML = table([
+    ['Paciente', (x) => `<b>${esc(x.paciente.nome)}</b><div class="sub">${esc(x.codigo)} · CNS ${fmtCns(x.paciente.cns)}</div>`],
+    ['Procedimento', (x) => `${esc(x.procedimento.nome)}<div class="sub">${esc(x.procedimento.codigo)} · CID ${esc(x.cid_principal)}${x.cid_secundario ? ` / ${esc(x.cid_secundario)}` : ''}</div>
+      ${x.realizado?.mudanca ? `<div class="sub ps-alerta">realizado: ${esc(x.realizado.codigo)} ${esc(x.realizado.nome)}</div>` : ''}`],
+    ['Caráter', (x) => (x.carater === 'urgencia' ? '<span class="ps-alerta">urgência</span>' : 'eletivo')],
+    ['AIH', (x) => (x.aih ? `<b>${esc(x.aih)}</b><div class="sub">autorizada ${aiData(x.autorizada_em)}</div>` : '<span class="muted">—</span>')],
+    ['Internação', (x) => (x.internacao ? `${aiData(x.internacao)}${x.alta ? ` a ${aiData(x.alta)}` : ''}<div class="sub ${x.longa_permanencia ? 'ps-alerta' : ''}">${x.permanencia} diária(s) · média ${x.media_permanencia}${x.uti_dias ? ` · UTI ${x.uti_dias}` : ''}</div>` : '—')],
+    ['Situação', (x) => `<span class="badge b-${x.situacao === 'internado' ? 'em_atendimento' : x.situacao}">${esc(AI_SIT[x.situacao])}</span>${x.rejeicoes && x.situacao !== 'rejeitada' ? ` <span class="sub">(${x.rejeicoes} rejeição(ões) antes)</span>` : ''}${x.motivo_saida ? `<div class="sub">${esc(x.motivo_saida)} · ${esc(x.motivo_saida_nome)}</div>` : ''}
+      ${x.competencia ? `<div class="sub">competência ${fmtComp(x.competencia)}${x.lote ? ` · lote ${fmtComp(x.lote)}` : ` · apresentar até ${fmtComp(x.apresentar_ate)}`}</div>` : ''}
+      ${x.negativa ? `<div class="sub">${esc(x.negativa)}</div>` : ''}${x.motivo_rejeicao ? `<div class="sub ps-alerta">${esc(x.motivo_rejeicao)}</div>` : ''}${x.valor_aprovado ? `<div class="sub">${aiMoeda(x.valor_aprovado)}</div>` : ''}`],
+    ['', (x) => (x.situacao === 'solicitada' && isFat() ? `<button class="sm primary" data-ai-aut="${x.id}">Autorizar</button><button class="sm" data-ai-neg="${x.id}">Negar</button>` : '')
+      + (['solicitada', 'autorizada'].includes(x.situacao) && aiRec() ? `<button class="sm" data-ai-can="${x.id}">Cancelar</button>` : '')
+      + (x.situacao === 'autorizada' && aiRec() ? `<button class="sm primary" data-ai-int="${x.id}">Internar</button>` : '')
+      + (x.situacao === 'internado' && aiRec() ? `<button class="sm primary" data-ai-alta="${x.id}" data-sig="${x.procedimento.sigtap}" data-media="${x.media_permanencia}">Alta</button>` : '')
+      + (x.situacao === 'apresentada' && isFat() ? `<button class="sm" data-ai-ret="${x.id}">Retorno do SIH</button>` : '')
+      + (x.situacao === 'rejeitada' && isFat() ? `<button class="sm primary" data-ai-rep="${x.id}">Corrigir e reapresentar</button>` : '')],
+  ], l.aihs);
+  $('#aiLotes').innerHTML = lt.lotes.length ? table([
+    ['Competência', (b) => `<b>${fmtComp(b.competencia)}</b><div class="sub">${dataHora(b.fechado_em)} · ${esc(b.fechado_por)}</div>`], ['AIHs', (b) => b.aihs],
+    ['Retorno', (b) => `${b.aprovadas} aprovada(s) · ${b.rejeitadas} rejeitada(s)${b.aguardando_retorno ? ` · ${b.aguardando_retorno} aguardando` : ''}`], ['Valor aprovado', (b) => aiMoeda(b.valor_aprovado)],
+    ['', (b) => (isFat() ? `<button class="sm" data-ai-csv="${b.id}" data-comp="${b.competencia}">CSV</button>` : '')],
+  ], lt.lotes) : '<p class="muted small">Nenhum lote fechado.</p>';
+  const root = $('#tab-aih');
+  root.querySelectorAll('[data-ai-aut]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Autorizar AIH', '<p class="muted small">Registre o número emitido pelo gestor (órgão autorizador). Urgência vai direto para internado.</p>', [
+      { name: 'numero', label: 'Número da AIH (13 dígitos)', required: true }, { name: 'data', label: 'Data da autorização', type: 'date', required: true, value: today() }]);
+    if (!f) return; const r = await api('POST', `/aih/${b.dataset.aiAut}/authorize`, f); toast(`AIH ${r.aih} autorizada`); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-neg]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Negar laudo', '', [{ name: 'motivo', label: 'Motivo informado pelo gestor', required: true }]); if (!f) return;
+    aiAvisos(await api('POST', `/aih/${b.dataset.aiNeg}/deny`, f), 'Laudo negado'); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-can]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Cancelar laudo', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (!f) return;
+    await api('POST', `/aih/${b.dataset.aiCan}/cancel`, f); toast('Laudo cancelado'); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-int]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Internação', '', [{ name: 'data', label: 'Data da internação', type: 'date', required: true, value: today() }]); if (!f) return;
+    await api('POST', `/aih/${b.dataset.aiInt}/admit`, f); toast('Internação registrada'); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-alta]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Alta', `<p class="muted small">Média de permanência do procedimento: ${b.dataset.media} dia(s). Acima do dobro, justifique. Procedimento diferente do solicitado exige a autorização de mudança.</p>`, [
+      { name: 'data', label: 'Data da alta', type: 'date', required: true, value: today() }, { name: 'motivo_saida', label: 'Motivo de saída (SIH)', options: Object.entries(AI_SAIDA).map(([k, v]) => [k, `${k} · ${v}`]), value: '12' },
+      { name: 'uti_dias', label: 'Diárias de UTI', type: 'number', value: '0' },
+      { name: 'procedimento_realizado', label: `Procedimento realizado (vazio = o solicitado, ${fmtSigtap(b.dataset.sig)})` }, { name: 'procedimento_realizado_nome', label: 'Nome do procedimento realizado' },
+      { name: 'autorizacao_mudanca', label: 'Autorização da mudança de procedimento' }, { name: 'justificativa_permanencia', label: 'Justificativa de longa permanência', type: 'textarea', rows: 2 }]);
+    if (!f) return;
+    const body = { data: f.data, motivo_saida: f.motivo_saida, uti_dias: Number(f.uti_dias || 0) };
+    for (const k of ['procedimento_realizado', 'procedimento_realizado_nome', 'autorizacao_mudanca', 'justificativa_permanencia']) if (f[k]) body[k] = f[k];
+    aiAvisos(await api('POST', `/aih/${b.dataset.aiAlta}/discharge`, body), 'Alta registrada'); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-ret]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Retorno do SIH', '', [{ name: 'resultado', label: 'Resultado', options: [['aprovada', 'Aprovada'], ['rejeitada', 'Rejeitada']] },
+      { name: 'valor', label: 'Valor aprovado (R$)', type: 'number', step: '0.01' }, { name: 'motivo', label: 'Motivo da rejeição' }]);
+    if (!f) return;
+    await api('POST', `/aih/${b.dataset.aiRet}/return`, { resultado: f.resultado, ...(f.valor ? { valor: Number(String(f.valor).replace(',', '.')) } : {}), ...(f.motivo ? { motivo: f.motivo } : {}) });
+    toast('Retorno registrado'); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-rep]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Corrigir e reapresentar', '<p class="muted small">Preencha só o que muda. A AIH volta para o próximo lote, dentro do prazo de 6 competências da alta.</p>', [
+      { name: 'correcao', label: 'O que foi corrigido', required: true }, { name: 'cid_principal', label: 'CID principal' }, { name: 'cid_secundario', label: 'CID secundário' },
+      { name: 'justificativa_permanencia', label: 'Justificativa de longa permanência', type: 'textarea', rows: 2 }]);
+    if (!f) return;
+    const body = {}; for (const k of ['correcao', 'cid_principal', 'cid_secundario', 'justificativa_permanencia']) if (f[k]) body[k] = f[k];
+    await api('POST', `/aih/${b.dataset.aiRep}/resubmit`, body); toast('AIH corrigida: entra no próximo lote'); loadAih();
+  }));
+  root.querySelectorAll('[data-ai-csv]').forEach((b) => b.onclick = run(async () => {
+    const r = await fetch(`/api/v1/aih/batches/${b.dataset.aiCsv}/export`, { headers: { authorization: `Bearer ${state.key}` } });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+    const url = URL.createObjectURL(await r.blob());
+    Object.assign(document.createElement('a'), { href: url, download: `ligasystem-aih-${b.dataset.comp}.csv` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    toast(`Lote ${fmtComp(b.dataset.comp)}: ${r.headers.get('x-total-linhas') ?? '?'} AIH(s)`);
+  }));
+});
+$('#aiNovo').onclick = run(async () => {
+  const medicos = state.catalog.profissionais.filter((p) => p.categoria === 'medico');
+  const f = await ask('Laudo para solicitação de AIH', '<p class="muted small">Procedimento SIGTAP hospitalar (grupos 03, 04 ou 05). Urgência: o paciente já está internado e o laudo sai em até 72 horas.</p>', [
+    { name: 'paciente', label: 'Paciente: CPF ou prontuário', required: true }, { name: 'cns_paciente', label: 'CNS do paciente (se ainda não estiver no cadastro)' },
+    { name: 'carater', label: 'Caráter', options: [['eletivo', 'Eletivo'], ['urgencia', 'Urgência']] }, { name: 'data_internacao', label: 'Data da internação (só urgência)', type: 'date' },
+    { name: 'procedimento_sigtap', label: 'Procedimento SIGTAP (ex.: 04.07.03.002-6)', required: true }, { name: 'procedimento_nome', label: 'Nome do procedimento', required: true },
+    { name: 'media_permanencia', label: 'Média de permanência (dias, SIGTAP)', type: 'number', required: true },
+    { name: 'cid_principal', label: 'CID principal (ex.: K80.2)', required: true }, { name: 'cid_secundario', label: 'CID secundário' },
+    { name: 'justificativa', label: 'Sinais, sintomas e condições que justificam a internação', type: 'textarea', rows: 3, required: true },
+    { name: 'medico_id', label: 'Médico solicitante', options: medicos.map((p) => [p.id, p.nome]) }]);
+  if (!f) return;
+  const doc = f.paciente.replace(/\D/g, '');
+  const x = await api('POST', '/aih', {
+    paciente: doc.length === 11 ? { cpf: doc } : { prontuario: f.paciente }, ...(f.cns_paciente ? { cns_paciente: f.cns_paciente } : {}), carater: f.carater,
+    ...(f.carater === 'urgencia' ? { data_internacao: f.data_internacao } : {}), procedimento_sigtap: f.procedimento_sigtap, procedimento_nome: f.procedimento_nome,
+    media_permanencia: Number(f.media_permanencia), cid_principal: f.cid_principal, ...(f.cid_secundario ? { cid_secundario: f.cid_secundario } : {}),
+    justificativa: f.justificativa, medico_id: f.medico_id });
+  toast(`Laudo ${x.codigo} para ${x.paciente.nome}`); loadAih();
+});
+$('#aiLote').onclick = run(async () => {
+  const comp = $('#aiComp').value;
+  if (!comp) return toast('Escolha a competência', true);
+  const r = await api('POST', '/aih/batches', { competencia: comp });
+  toast(`Lote ${fmtComp(r.competencia)} fechado: ${r.aihs} AIH(s)${r.reapresentadas ? `, ${r.reapresentadas} reapresentada(s)` : ''}${r.fora_do_prazo.length ? ` · ${r.fora_do_prazo.length} fora do prazo ficaram de fora` : ''}`, r.fora_do_prazo.length > 0);
+  loadAih();
+});
+$('#aiSituacao').onchange = loadAih; $('#aiRefresh').onclick = loadAih;
 
 // ------------------------------------------------------------------ Conforto e Dietas
 const CF_REF = { desjejum: 'Desjejum', colacao: 'Colação', almoco: 'Almoço', lanche: 'Lanche', jantar: 'Jantar', ceia: 'Ceia' };

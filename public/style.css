@@ -249,3 +249,7 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; pad
 .chip { display: inline-block; padding: 2px 8px; margin: 2px 2px 2px 0; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; }
 .b-prevista, .b-aberto { background: var(--warn-bg); color: var(--warn); }
 .b-atendido { background: var(--ok-bg); color: var(--ok); }
+/* SUS AIH */
+.b-solicitada, .b-apresentada { background: var(--info-bg); color: var(--info); }
+.b-autorizada { background: var(--ok-bg); color: var(--ok); }
+.b-negada, .b-rejeitada { background: var(--err-bg); color: var(--err); }
