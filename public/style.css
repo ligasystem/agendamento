@@ -66,7 +66,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
 #nvPacSel .sub { font-size: 12px; opacity: .85; }
 .b-ativo { background: var(--ok-bg); color: var(--ok); }
 .b-inativo, .b-bloqueado { background: var(--err-bg); color: var(--err); }
-code.pw { font: 600 16px/1 ui-monospace, Consolas, monospace; background: #fff; padding: .2rem .4rem; border-radius: 4px; user-select: all; }
+code.pw { font: 600 16px/1 ui-monospace, Consolas, monospace; background: #fff; padding: .2rem .4rem; border-radius: 4px; user-select: all; word-break: break-all; line-height: 1.4; display: inline-block; max-width: 100%; }
 #userName { font-size: 13px; }
 #pwForm .link { margin-top: .5rem; }
 /* Abas nunca quebram o texto; em telas menores vão para uma segunda linha da barra */

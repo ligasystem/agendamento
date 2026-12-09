@@ -1682,6 +1682,7 @@ function showTempPassword(u, senha, title) {
 }
 
 const loadUsers = run(async () => {
+  loadKeys();
   const { usuarios } = await api('GET', '/users');
   state.users = usuarios;
   $('#userList').innerHTML = table([
@@ -1717,6 +1718,57 @@ const loadUsers = run(async () => {
     const out = await api('POST', `/users/${u.id}/reset-password`);
     showTempPassword(out.usuario, out.senha_provisoria, 'Senha redefinida'); loadUsers();
   }));
+});
+
+const CHAVE_PAPEIS = [['api_bot_whatsapp', 'Agente IA WhatsApp / LigaZap'], ['recepcao', 'Recepção (estação)'], ['farmacia', 'Farmácia (estação)'],
+  ['faturamento', 'Faturamento (integração)'], ['admin', 'Administrador']];
+const chavePapel = (p) => CHAVE_PAPEIS.find((x) => x[0] === p)?.[1] ?? p;
+const dtHora = (v) => (v ? new Date(v).toLocaleString('pt-BR', { timeZone: state.tz }) : '');
+function showNewKey(titulo, out) {
+  $('#modalBody').innerHTML = `<h2>${esc(titulo)}</h2>
+    <p><b>${esc(out.chave_api.nome)}</b> · ${esc(chavePapel(out.chave_api.papel))}${out.chave_api.expira_em ? ` · vence em ${esc(dtHora(out.chave_api.expira_em))}` : ''}</p>
+    <div class="notice warn">Chave (aparece só agora): <code class="pw">${esc(out.chave)}</code>
+      <button type="button" class="sm" id="copyKey">Copiar</button></div>
+    ${out.antiga ? `<p class="small">A chave anterior (<code>${esc(out.antiga.prefixo)}</code>) continua valendo até <b>${esc(dtHora(out.antiga.vale_ate))}</b>. Atualize a chave no LigaZap ou na integração antes disso.</p>` : ''}
+    <p class="muted small">Guarde num cofre de senhas. O sistema guarda só um resumo (hash) e não consegue mostrar a chave de novo.</p>`;
+  $('#copyKey').onclick = () => navigator.clipboard?.writeText(out.chave).then(() => toast('Chave copiada'));
+  $('#modalOk').hidden = true; $('#modal').onclose = null; $('#modal').showModal();
+}
+
+const loadKeys = run(async () => {
+  const { chaves } = await api('GET', '/api-keys');
+  $('#keyList').innerHTML = chaves.length ? table([
+    ['Nome', (k) => `<b>${esc(k.nome)}</b><div class="sub"><code>${esc(k.prefixo)}</code> · ${esc(chavePapel(k.papel))}</div>`],
+    ['Situação', (k) => `${badge(k.situacao === 'com_validade' ? 'ativa' : k.situacao)}${k.expira_em && k.situacao !== 'revogada' ? `<div class="sub">${k.situacao === 'vencida' ? 'venceu' : 'vale até'} ${esc(dtHora(k.expira_em))}</div>` : ''}`],
+    ['Último uso', (k) => (k.ultimo_uso ? esc(dtHora(k.ultimo_uso)) : '<span class="muted">nunca</span>')],
+    ['', (k) => k.em_uso_agora ? '<span class="muted small">esta sessão</span>' : ['revogada', 'vencida'].includes(k.situacao) ? '' : `<div class="actions">
+      <button class="sm" data-k-rot="${esc(k.id)}">Trocar</button><button class="sm" data-k-rev="${esc(k.id)}">Revogar</button></div>`],
+  ], chaves) : '<p class="muted">Nenhuma chave de API.</p>';
+  const find = (id) => chaves.find((k) => k.id === id);
+  document.querySelectorAll('[data-k-rot]').forEach((b) => b.onclick = run(async () => {
+    const k = find(b.dataset.kRot);
+    const r = await ask(`Trocar a chave ${k.nome}`, '<p class="muted small">Gera uma chave nova na hora. A atual continua valendo pelo prazo abaixo, para dar tempo de atualizar quem a usa.</p>', [
+      { name: 'transicao_horas', label: 'A chave atual continua valendo por (horas, 0 a 168)', type: 'number', value: '24', required: true }]);
+    if (!r) return;
+    showNewKey('Chave trocada', await api('POST', `/api-keys/${k.id}/rotate`, { transicao_horas: Number(r.transicao_horas) }));
+    loadKeys();
+  }));
+  document.querySelectorAll('[data-k-rev]').forEach((b) => b.onclick = run(async () => {
+    const k = find(b.dataset.kRev);
+    if (!confirm(`Revogar ${k.nome} (${k.prefixo})? Quem usa esta chave perde o acesso na hora.`)) return;
+    await api('POST', `/api-keys/${k.id}/revoke`);
+    toast('Chave revogada'); loadKeys();
+  }));
+});
+
+$('#keyNew').onclick = run(async () => {
+  const r = await ask('Nova chave de API', '<p class="muted small">Uma chave por integração ou estação: assim dá para trocar ou revogar uma sem afetar as outras.</p>', [
+    { name: 'nome', label: 'Nome (onde vai ser usada)', required: true },
+    { name: 'papel', label: 'Papel', options: CHAVE_PAPEIS },
+    { name: 'validade_dias', label: 'Validade em dias (vazio = sem vencimento)', type: 'number' }]);
+  if (!r) return;
+  showNewKey('Chave criada', await api('POST', '/api-keys', { nome: r.nome, papel: r.papel, ...(r.validade_dias ? { validade_dias: Number(r.validade_dias) } : {}) }));
+  loadKeys();
 });
 
 $('#userNew').onclick = run(async () => {

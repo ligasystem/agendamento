@@ -3299,6 +3299,40 @@ async function main() {
     check('balde não passa da capacidade depois de ocioso', Array.from({ length: 61 }, () => lim('k').ok).filter(Boolean).length === 60);
   }
 
+  section('98c. Chaves de API: criar, trocar sem interrupção e revogar');
+  {
+    const comChave = (k: string, path = '/api/v1/me') => fetch(BASE + path, { headers: { authorization: `Bearer ${k}` } });
+    check('recepção não gerencia chaves → 403', (await call('recepcao', 'GET', '/api/v1/api-keys')).status === 403);
+    const nova = await call('admin', 'POST', '/api/v1/api-keys', { nome: 'Integração laboratório', papel: 'faturamento', validade_dias: 90 });
+    const k1: string = nova.body?.chave;
+    check('admin cria chave: aparece uma vez, no formato ls_<prefixo>_<segredo>, com validade',
+          nova.status === 201 && /^ls_[a-z0-9]+_[a-f0-9]{48}$/.test(k1 ?? '') && !!nova.body.chave_api.expira_em && nova.body.chave_api.papel === 'faturamento', nova.body);
+    check('chave nova autentica', (await comChave(k1)).status === 200);
+    const lista = await call('admin', 'GET', '/api/v1/api-keys');
+    const item = lista.body?.chaves?.find((c: any) => c.id === nova.body?.chave_api?.id);
+    check('lista não expõe a chave nem o hash; marca a chave desta sessão',
+          !!item && !JSON.stringify(lista.body).includes(k1.split('_')[2]) && !JSON.stringify(lista.body).includes('key_hash')
+          && lista.body.chaves.some((c: any) => c.em_uso_agora), item);
+    const troca = await call('admin', 'POST', `/api/v1/api-keys/${item.id}/rotate`, { transicao_horas: 2 });
+    const k2: string = troca.body?.chave;
+    const valeAte = new Date(troca.body?.antiga?.vale_ate).getTime() - Date.now();
+    check('troca: chave nova diferente, antiga com 2 h de transição, mesma validade total',
+          troca.status === 201 && !!k2 && k2 !== k1 && valeAte > 1.9 * 3_600_000 && valeAte <= 2 * 3_600_000
+          && Math.abs(new Date(troca.body.chave_api.expira_em).getTime() - Date.now() - 90 * 86_400_000) < 120_000, troca.body);
+    check('durante a transição as duas autenticam', (await comChave(k1)).status === 200 && (await comChave(k2)).status === 200);
+    const sem = await call('admin', 'POST', `/api/v1/api-keys/${troca.body.chave_api.id}/rotate`, { transicao_horas: 0 });
+    check('troca sem transição: a anterior para na hora', sem.status === 201 && (await comChave(k2)).status === 401 && (await comChave(sem.body.chave)).status === 200);
+    const rev = await call('admin', 'POST', `/api/v1/api-keys/${sem.body.chave_api.id}/revoke`);
+    check('revogar corta o acesso na hora', rev.body?.situacao === 'revogada' && (await comChave(sem.body.chave)).status === 401);
+    const propria = lista.body.chaves.find((c: any) => c.em_uso_agora);
+    check('não revoga a chave da própria sessão → 422', (await call('admin', 'POST', `/api/v1/api-keys/${propria.id}/revoke`)).body?.erro?.codigo === 'CHAVE_EM_USO');
+    const kc = await pool.connect();
+    await kc.query('BEGIN'); await kc.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
+    const aud = await kc.query(`SELECT action FROM audit_logs WHERE entity = 'api_key' AND entity_id = $1 ORDER BY id`, [item.id]);
+    await kc.query('COMMIT'); kc.release();
+    check('auditoria registra criação e troca', aud.rows.map((r) => r.action).join(',') === 'chave_criada,chave_trocada', aud.rows);
+  }
+
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));

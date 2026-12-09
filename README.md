@@ -94,7 +94,7 @@ scripts/                          db-reset, mock do WhatsApp, e2e
 - **Integração TISS** com as operadoras: solicitação eletrônica de guia e retorno da autorização.
 - **Integração HL7/FHIR** com o prontuário: prescrição oncológica eletrônica e resultados de exames.
 - **Usuários nominais** (SSO/OIDC) na UI. Hoje a UI usa API keys por estação.
-- **Gestão de segredos:** rotação das chaves de API e da chave de cifra de CPF/telefone (hoje cifrados com `pgcrypto` e chave no Supabase Vault, ADR-058).
+- **Gestão de segredos:** rotação da chave de cifra de CPF/telefone (hoje cifrados com `pgcrypto` e chave no Supabase Vault, ADR-058). A troca das chaves de API já é feita pelo painel.
 - **Particionamento** de `audit_logs` e `webhook_outbox` por mês.
 - **Agenda de equipe multidisciplinar** (nutrição, psicologia) como um recurso composto.
 
@@ -335,6 +335,15 @@ npm run key:create -- api_bot_whatsapp "Bot"    # chave do agente de IA
 ```
 
 A chave aparece uma única vez; o banco guarda só o SHA-256. Use chaves para **integrações** (agente do WhatsApp); para pessoas, use usuários.
+
+Depois da primeira chave de admin, o admin gerencia as chaves pelo painel (**Usuários → Chaves de API**) ou pela API:
+
+- `POST /api/v1/api-keys` cria (`nome`, `papel`, `validade_dias` opcional).
+- `POST /api/v1/api-keys/:id/rotate` troca sem interrupção: a nova vale na hora e a antiga continua valendo por `transicao_horas` (padrão 24, até 168). Dá tempo de atualizar a chave no LigaZap.
+- `POST /api/v1/api-keys/:id/revoke` corta o acesso na hora.
+- `GET /api/v1/api-keys` lista as chaves, sem a chave e sem o hash.
+
+Tudo fica na auditoria.
 
 ## Deploy gratuito (GitHub + Supabase + Render)
 
