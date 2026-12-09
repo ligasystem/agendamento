@@ -321,10 +321,10 @@ try {
       continue;
     }
     if (i.saldo_inicial > 0) {
-      await db.query(`UPDATE inventory_items SET quantity_on_hand = $2, lot = coalesce($3, lot), expires_at = coalesce($4::date, expires_at) WHERE id = $1`,
-        [id, i.saldo_inicial, i.lote ?? null, i.validade ?? null]);
-      await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'entrada',$3,'importador',$4)`,
-        [tenantId, id, i.saldo_inicial, `Saldo inicial (cadastro)${i.lote ? ` · lote ${i.lote}` : ''}`]);
+      await db.query(
+        `INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note, lot_id)
+         SELECT $1, $2, 'entrada', $3, 'importador', $4, inventory_entrada($2, $3, $5, $6::date)`,
+        [tenantId, id, i.saldo_inicial, `Saldo inicial (cadastro)${i.lote ? ` · lote ${i.lote}` : ''}`, i.lote ?? null, i.validade ?? null]);
       conta('saldos iniciais', true);
     }
   }

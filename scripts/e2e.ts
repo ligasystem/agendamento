@@ -249,7 +249,7 @@ async function main() {
   const localD = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
   // sexta 08:00 já ocupada no acelerador por outro paciente; segunda bloqueada (manutenção)
   const ocup = await call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: RT, sala_id: BUNKER, equipamento_id: LINAC,
-    inicio: new Date(`${sex}T11:00:00Z`).toISOString(), paciente: newPatient(901) });
+    inicio: new Date(`${sex}T11:00:00Z`).toISOString(), paciente: newPatient(1901) });
   const blk = await pool.connect();
   await blk.query('BEGIN'); await blk.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000001', true)`);
   await blk.query(`INSERT INTO schedule_blocks (tenant_id, equipment_id, period, reason) VALUES ('10000000-0000-4000-8000-000000000001', $1,
@@ -325,13 +325,13 @@ async function main() {
   check('data que não é feriado → 422', (await call('recepcao', 'POST', '/api/v1/holidays/apply', { ano: anoQV, datas: [`${anoQV}-03-03`] })).status === 422);
   const lbF = await call('recepcao', 'GET', `/api/v1/blocks?de=${alvo.data}&ate=${alvo.data}`);
   check('lista mostra o feriado como hospital inteiro', lbF.body?.bloqueios?.some((x: any) => x.motivo === `Feriado: ${alvo.nome}` && x.hospital_inteiro));
-  const rtF = await call('recepcao', 'POST', '/api/v1/radiotherapy/courses', { ...plano, paciente: newPatient(902), data_inicio: addD(alvo.data, -1), fracoes: 2, dose_total_gy: 4 });
+  const rtF = await call('recepcao', 'POST', '/api/v1/radiotherapy/courses', { ...plano, paciente: newPatient(1902), data_inicio: addD(alvo.data, -1), fracoes: 2, dose_total_gy: 4 });
   check('radioterapia pula o feriado e diz o motivo', rtF.status === 201
         && rtF.body.sessoes.map((x: any) => localD(x.start_at)).join() === [addD(alvo.data, -1), addD(alvo.data, 1)].join()
         && rtF.body.dias_deslocados?.some((x: any) => x.data === alvo.data && x.motivo === `Feriado: ${alvo.nome}`), rtF.body);
 
   section('11e. SUS APAC (oncologia): solicitação, autorização, produção por competência e exportação');
-  const pac902 = { cpf: newPatient(902).cpf };
+  const pac902 = { cpf: newPatient(1902).cpf };
   const apacBase = { paciente: pac902, modalidade: 'radioterapia', procedimento_sigtap: '03.04.01.999-9', procedimento_nome: 'Radioterapia (teste e2e)',
     cid: 'c509', data_diagnostico: '2026-10-01', estadiamento: 'T2N1M0', finalidade: 'adjuvante',
     profissional_id: '30000000-0000-4000-8000-000000000009', plano_radioterapia_id: rtF.body.id };
@@ -582,8 +582,8 @@ async function main() {
   check('cadastro SUS: consulta com SIGTAP e BPA-I; médica com CBO', setup?.procedimentos?.find((p: any) => p.codigo === '10101012-ONC1')?.sigtap_formatado === '03.01.01.007-2'
         && setup.procedimentos.find((p: any) => p.codigo === '10101012-ONC1').instrumento === 'bpa_i' && setup.profissionais.find((p: any) => p.id === DRA_ANA)?.cbo === '225121', setup?.procedimentos?.[0]);
   check('SIGTAP sem instrumento → 400', (await call('faturamento', 'PATCH', '/api/v1/bpa/setup/procedures/70000000-0000-4000-8000-000000000012', { sigtap: '0207030014', instrumento: null })).status === 400);
-  check('paciente com CNS inválido → 400', (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(901), convenio_id: SUS, cns: '123456789012345' })).status === 400);
-  const pSus = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(901), cpf: '31415926590', nome: 'Rosa SUS Teste', data_nascimento: '1960-05-10', convenio_id: SUS });
+  check('paciente com CNS inválido → 400', (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(1901), convenio_id: SUS, cns: '123456789012345' })).status === 400);
+  const pSus = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(1901), cpf: '31415926590', nome: 'Rosa SUS Teste', data_nascimento: '1960-05-10', convenio_id: SUS });
   check('paciente SUS cadastrado sem CNS', pSus.status === 201 && pSus.body.convenio === 'SUS' && pSus.body.cns === null, pSus.body);
   const DS = weekday(7);
   const bk = (proc: string, hora: string, sala: string, prof?: string) => call('recepcao', 'POST', '/api/v1/appointments',
@@ -640,7 +640,7 @@ async function main() {
 
   section('11l. Retorno de convênio: demonstrativo de pagamento, diferença como glosa, saldo a receber e estorno');
   const BRAD = '50000000-0000-4000-8000-000000000003';
-  const pBrad = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(902), cpf: '27182818205', nome: 'Caio Bradesco Teste', convenio_id: BRAD });
+  const pBrad = await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(1902), cpf: '27182818205', nome: 'Caio Bradesco Teste', convenio_id: BRAD });
   const DB8 = weekday(8);
   const cons: any[] = [];
   for (const h of ['09:00', '10:00']) {
@@ -3331,6 +3331,106 @@ async function main() {
     const aud = await kc.query(`SELECT action FROM audit_logs WHERE entity = 'api_key' AND entity_id = $1 ORDER BY id`, [item.id]);
     await kc.query('COMMIT'); kc.release();
     check('auditoria registra criação e troca', aud.rows.map((r) => r.action).join(',') === 'chave_criada,chave_trocada', aud.rows);
+  }
+
+  section('98d. Estoque por lote: FEFO, validade no dia do atendimento, cota diária e descarte');
+  {
+    const tenantEsp = '10000000-0000-4000-8000-000000000001';
+    const comTenant = async <T>(f: (c: any) => Promise<T>) => {
+      const c = await pool.connect();
+      try { await c.query('BEGIN'); await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantEsp]); return await f(c); }
+      finally { await c.query('ROLLBACK').catch(() => {}); c.release(); }
+    };
+    const soma = (ls: any[]) => ls.reduce((s, l) => s + Number(l.quantidade), 0);
+    const dataMais = (d: string, n: number) => new Date(Date.parse(d) + n * 86_400_000).toISOString().slice(0, 10);
+    const diaDe = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    const gado = (await call('farmacia', 'GET', '/api/v1/inventory')).body.itens.find((i: any) => i.codigo === 'CTR-GADO15');
+    const l0 = await call('farmacia', 'GET', `/api/v1/inventory/${gado.id}/lots`);
+    check('saldo do item = soma dos lotes', l0.status === 200 && Math.abs(soma(l0.body.lotes) - Number(gado.saldo)) < 1e-9, l0.body);
+    check('recepção consulta lotes, mas não descarta nem define cota',
+          (await call('recepcao', 'GET', `/api/v1/inventory/${gado.id}/lots`)).status === 200
+          && (await call('recepcao', 'PATCH', `/api/v1/inventory/${gado.id}`, { cota_diaria: 1 })).status === 403);
+
+    const guarda = await comTenant(async (c) => {
+      try { await c.query(`UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + 1 WHERE id = $1`, [gado.id]); return 'aceitou'; }
+      catch (e: any) { return e.constraint ?? e.code; }
+    });
+    check('escrita direta no saldo do item é recusada (o saldo muda pelos lotes)', guarda === 'inventory_items_saldo_por_lote', guarda);
+
+    // Dia com ao menos 3 vagas de RM, longe o bastante para caber lotes que vencem antes e depois dele.
+    const rm = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: weekday(30), data_fim: weekday(44), limite: 100, max_por_dia: 10 })).body.resultados[0];
+    const porDia = new Map<string, any[]>();
+    for (const s of rm.slots) (porDia.get(diaDe(s.inicio)) ?? porDia.set(diaDe(s.inicio), []).get(diaDe(s.inicio))!).push(s);
+    const [diaQ, vagasQ] = [...porDia].find(([, v]) => v.length >= 3)!;
+
+    // Entradas em dois lotes: um vence antes do dia escolhido, outro depois.
+    const curto = dataMais(diaQ, -3), longo = dataMais(diaQ, 200);
+    const e1 = await call('farmacia', 'POST', `/api/v1/inventory/${gado.id}/entries`, { quantidade: 4, lote: 'GD-CURTO', validade: curto, nota: 'NF 1' });
+    const e2 = await call('farmacia', 'POST', `/api/v1/inventory/${gado.id}/entries`, { quantidade: 2, lote: 'GD-LONGO', validade: longo });
+    const e3 = await call('farmacia', 'POST', `/api/v1/inventory/${gado.id}/entries`, { quantidade: 1, lote: 'GD-CURTO', validade: curto });
+    const l1 = (await call('farmacia', 'GET', `/api/v1/inventory/${gado.id}/lots`)).body;
+    const lc = l1.lotes.find((l: any) => l.lote === 'GD-CURTO'), ll = l1.lotes.find((l: any) => l.lote === 'GD-LONGO');
+    check('entrada soma no mesmo lote+validade; outro lote vira outra linha', e1.status === 201 && e2.status === 201 && e3.body?.lote_id === e1.body?.lote_id
+          && Number(lc?.quantidade) === 5 && Number(ll?.quantidade) === 2, l1);
+    check('saldo do item acompanha os lotes', Number(l1.saldo) === Number(gado.saldo) + 7 && Math.abs(soma(l1.lotes) - Number(l1.saldo)) < 1e-9);
+
+    const fefo = await comTenant(async (c) => {
+      const { rows } = await c.query(`SELECT l.lot, x.quantidade::float AS q FROM inventory_consumir($1, $2, $3::date) x LEFT JOIN inventory_lots l ON l.id = x.lot_id`,
+                                     [gado.id, Number(l1.saldo) + 1, today()]);
+      return rows;
+    });
+    const lotesComValidade = l1.lotes.filter((l: any) => Number(l.quantidade) > 0 && l.validade).map((l: any) => l.validade.slice(0, 10)).sort();
+    check('baixa FEFO: começa pelo lote que vence primeiro, sem validade depois, e o que faltar sai sem lote',
+          fefo.length >= 3 && fefo[fefo.length - 1].lot === null && fefo[fefo.length - 1].q === 1
+          && fefo.findIndex((r: any) => r.lot === 'GD-CURTO') < fefo.findIndex((r: any) => r.lot === 'GD-LONGO')
+          && lotesComValidade[0] <= curto, fefo);
+
+    // Validade no dia: deixa só os dois lotes novos (descarta os demais) e pede 6 unidades a mais do que vale no dia.
+    for (const l of l1.lotes.filter((x: any) => Number(x.quantidade) > 0 && !x.lote?.startsWith('GD-'))) {
+      const d = await call('farmacia', 'POST', `/api/v1/inventory/lots/${l.id}/discard`, { motivo: 'teste de validade' });
+      if (d.status !== 200) check('descarte de lote', false, d.body);
+    }
+    const reservado = Number((await call('farmacia', 'GET', '/api/v1/inventory')).body.itens.find((i: any) => i.codigo === 'CTR-GADO15').reservado);
+    const l2 = (await call('farmacia', 'GET', `/api/v1/inventory/${gado.id}/lots`)).body;
+    check('descarte zera o lote, mantém o histórico e o saldo vira os 7 dos lotes novos',
+          Number(l2.saldo) === 7 && l2.lotes.some((l: any) => l.descartado_em && Number(l.quantidade) === 0), l2);
+    const mov = await comTenant(async (c) => (await c.query(
+      `SELECT count(*)::int AS n FROM inventory_movements WHERE inventory_item_id = $1 AND type = 'descarte' AND lot_id IS NOT NULL`, [gado.id])).rows[0].n);
+    check('descarte gera movimento por lote', mov >= 1, mov);
+    check('descartar lote sem saldo → 409', (await call('farmacia', 'POST', `/api/v1/inventory/lots/${l2.lotes.find((l: any) => l.descartado_em).id}/discard`, { motivo: 'de novo' })).body?.erro?.codigo === 'LOTE_SEM_SALDO');
+    const venc = (await call('farmacia', 'GET', `/api/v1/inventory/expiring?dias=${Math.round((Date.parse(curto) - Date.parse(today())) / 86_400_000) + 1}`)).body;
+    check('lista de lotes a vencer traz o GD-CURTO e não o GD-LONGO',
+          venc.lotes.some((l: any) => l.lote === 'GD-CURTO' && l.dias_para_vencer >= 0) && !venc.lotes.some((l: any) => l.lote === 'GD-LONGO'), venc);
+
+    // No dia escolhido só valem os 2 do GD-LONGO (menos o reservado): com reservado >= 2, o dia some da disponibilidade.
+    const validosNoDia = 2 - reservado;
+    const aDia = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: diaQ, data_fim: diaQ, limite: 20, max_por_dia: 10 })).body.resultados[0];
+    const aAntes = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: dataMais(curto, -14) < weekday(1) ? weekday(1) : dataMais(curto, -14), data_fim: curto, limite: 5 })).body.resultados[0];
+    check(`dia depois do vencimento do lote curto: ${validosNoDia >= 1 ? 'vagas mantidas pelo lote longo' : 'sem vagas (estoque válido esgotado)'}`,
+          validosNoDia >= 1 ? aDia.slots.length > 0 : aDia.slots.length === 0, { reservado, aDia: aDia.estoque });
+    check('antes do vencimento o lote curto ainda vale', aAntes.slots.length > 0 && aAntes.agendavel, aAntes.bloqueios);
+
+    // Cota diária: 1 por dia. Agenda uma RM no dia; a segunda no mesmo dia é recusada e o dia some da disponibilidade.
+    const cota = await call('farmacia', 'PATCH', `/api/v1/inventory/${gado.id}`, { cota_diaria: 1 });
+    check('farmácia define a cota diária', cota.status === 200 && Number(cota.body.cota_diaria) === 1, cota.body);
+    const diaAntes = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: aAntes.slots[0].inicio.slice(0, 10), data_fim: curto, limite: 100, max_por_dia: 10 })).body.resultados[0];
+    const vagas = new Map<string, any[]>();
+    for (const s of diaAntes.slots) (vagas.get(diaDe(s.inicio)) ?? vagas.set(diaDe(s.inicio), []).get(diaDe(s.inicio))!).push(s);
+    const [diaC, vagasC] = [...vagas].find(([, v]) => v.length >= 2) ?? [];
+    const r1 = await call('bot', 'POST', '/api/v1/appointments', { slot_token: vagasC?.[0].slot_token, paciente: newPatient(4801), aceita_particular: true }, { 'idempotency-key': 'lote-cota-1' });
+    const r2 = await call('bot', 'POST', '/api/v1/appointments', { slot_token: vagasC?.[1].slot_token, paciente: newPatient(4802), aceita_particular: true }, { 'idempotency-key': 'lote-cota-2' });
+    check('1ª RM do dia reserva; a 2ª no mesmo dia → 409 cota diária esgotada',
+          r1.status === 201 && r2.status === 409 && r2.body?.erro?.codigo === 'ESTOQUE_INSUFICIENTE'
+          && r2.body.erro.detalhes?.itens?.some((i: any) => i.codigo === 'CTR-GADO15' && i.situacao === 'cota_diaria_esgotada'), [r1.body?.erro ?? r1.status, r2.body]);
+    const aCota = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: diaC!, data_fim: dataMais(diaC!, 7), limite: 100, max_por_dia: 10 })).body.resultados[0];
+    check('disponibilidade pula o dia da cota esgotada e avisa', !aCota.slots.some((s: any) => diaDe(s.inicio) === diaC)
+          && aCota.estoque.alertas.some((a: string) => a.includes(diaC!)), aCota.estoque);
+    const canc = await call('recepcao', 'PATCH', `/api/v1/appointments/${r1.body?.id}/cancel`, { motivo: 'teste da cota' });
+    const aVolta = (await avail('bot', { tipo: 'exame', procedimento_codigo: '41101227-RM', data_inicio: diaC!, data_fim: diaC!, limite: 20 })).body.resultados[0];
+    check('cancelar devolve a cota do dia', canc.status === 200 && aVolta.slots.length > 0, [canc.body, aVolta.estoque]);
+    check('cota nula tira o limite', (await call('farmacia', 'PATCH', `/api/v1/inventory/${gado.id}`, { cota_diaria: null })).body?.cota_diaria === null);
+    check('auditoria de descarte e cota', await comTenant(async (c) => (await c.query(
+      `SELECT array_agg(DISTINCT action) AS a FROM audit_logs WHERE entity = 'inventory_item' AND entity_id = $1`, [gado.id])).rows[0].a.includes('cota_diaria')));
   }
 
   section('99. Desempenho: consultas por leitura');

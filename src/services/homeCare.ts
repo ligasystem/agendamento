@@ -17,6 +17,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { entrada, saida } from './inventory.js';
 
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
 const hojeDe = (ctx: Ctx) => new Date().toLocaleDateString('sv-SE', { timeZone: ctx.timezone });
@@ -282,9 +283,7 @@ export async function enviarInsumo(db: Db, ctx: Ctx, admId: string, b: z.infer<t
   const disponivel = Number(i.quantity_on_hand) - Number(i.quantity_reserved);
   if (b.quantidade > disponivel)
     throw new AppError(409, 'ESTOQUE_INSUFICIENTE', `${i.name}: disponível ${num3(Math.max(0, disponivel))} ${i.unit} (o restante está reservado para agendamentos)`);
-  await db.query(`UPDATE inventory_items SET quantity_on_hand = quantity_on_hand - $2 WHERE id = $1`, [i.id, b.quantidade]);
-  await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'baixa',$3,$4,$5)`,
-                 [ctx.tenantId, i.id, b.quantidade, ctx.actorName, `Home care ${a.code}: envio ao domicílio${b.nota ? ` (${b.nota})` : ''}`]);
+  await saida(db, ctx, i.id, b.quantidade, `Home care ${a.code}: envio ao domicílio${b.nota ? ` (${b.nota})` : ''}`);
   await db.query(`INSERT INTO homecare_supplies (tenant_id, admission_id, inventory_item_id, kind, quantity, note, created_by) VALUES ($1,$2,$3,'envio',$4,$5,$6)`,
                  [ctx.tenantId, admId, i.id, b.quantidade, b.nota ?? null, ator(ctx)]);
   await audit(db, ctx, { entity: 'homecare_admission', entityId: admId, action: 'insumo_envio', diff: { item: i.code, quantidade: b.quantidade } });
@@ -297,9 +296,8 @@ export async function devolverInsumo(db: Db, ctx: Ctx, admId: string, b: z.infer
   const i = await itemPorCodigo(db, b.item_codigo);
   const saldo = await saldoNoDomicilio(db, admId, i.id);
   if (b.quantidade > saldo + 1e-9) throw new AppError(422, 'DEVOLUCAO_ACIMA_DO_ENVIADO', `No domicílio há ${num3(saldo)} ${i.unit} de ${i.name}`);
-  await db.query(`UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + $2 WHERE id = $1`, [i.id, b.quantidade]);
-  await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'entrada',$3,$4,$5)`,
-                 [ctx.tenantId, i.id, b.quantidade, ctx.actorName, `Home care ${a.code}: devolução do domicílio${b.nota ? ` (${b.nota})` : ''}`]);
+  // Devolução volta como lote sem identificação: o domicílio não informa de qual lote veio.
+  await entrada(db, ctx, i.id, b.quantidade, { nota: `Home care ${a.code}: devolução do domicílio${b.nota ? ` (${b.nota})` : ''}` });
   await db.query(`INSERT INTO homecare_supplies (tenant_id, admission_id, inventory_item_id, kind, quantity, note, created_by) VALUES ($1,$2,$3,'devolucao',$4,$5,$6)`,
                  [ctx.tenantId, admId, i.id, b.quantidade, b.nota ?? null, ator(ctx)]);
   await audit(db, ctx, { entity: 'homecare_admission', entityId: admId, action: 'insumo_devolucao', diff: { item: i.code, quantidade: b.quantidade } });

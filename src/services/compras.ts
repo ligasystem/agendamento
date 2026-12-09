@@ -10,6 +10,7 @@ import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { fmtLocal } from '../lib/format.js';
 import { audit } from './audit.js';
+import { entrada } from './inventory.js';
 
 export function cnpjValido(raw: string) {
   const c = raw.replace(/\D/g, '');
@@ -228,10 +229,8 @@ export async function receberPedido(db: Db, ctx: Ctx, id: string, b: z.infer<typ
     }
     await db.query(`UPDATE purchase_order_items SET received_quantity = received_quantity + $3 WHERE order_id = $1 AND inventory_item_id = $2`,
                    [id, r.item_id, r.quantidade]);
-    await db.query(`UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + $2, lot = coalesce($3, lot), expires_at = coalesce($4::date, expires_at) WHERE id = $1`,
-                   [r.item_id, r.quantidade, r.lote ?? null, r.validade ?? null]);
-    await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'entrada',$3,$4,$5)`,
-                   [ctx.tenantId, r.item_id, r.quantidade, ctx.actorName, `${o.code} · NF ${b.nota_fiscal}${r.lote ? ` · lote ${r.lote}` : ''}`]);
+    await entrada(db, ctx, r.item_id, r.quantidade, { lote: r.lote, validade: r.validade,
+                                                       nota: `${o.code} · NF ${b.nota_fiscal}${r.lote ? ` · lote ${r.lote}` : ''}` });
   }
   const { rows: [p] } = await db.query(`SELECT bool_and(received_quantity >= quantity) AS completo FROM purchase_order_items WHERE order_id = $1`, [id]);
   const novo = p.completo ? 'recebido' : 'recebido_parcial';

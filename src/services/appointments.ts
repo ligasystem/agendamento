@@ -8,7 +8,7 @@ import { audit, auditMany } from './audit.js';
 import { abrirTerminalDoLeito } from './higienizacao.js';
 import { getPreparo, getProcedure, getProtocol, occupancyMinutes, type Procedure, type TherapyProtocol } from './catalog.js';
 import { evaluateCoverage, financialPendency, type FinancialStatus } from './financial.js';
-import { requirements, reserve, settle, settlePorAgendamento } from './inventory.js';
+import { diaLocal, requirements, reserve, settle, settlePorAgendamento } from './inventory.js';
 import { enqueue } from './outbox.js';
 import { resolvePatient, findPatients } from './patients.js';
 import { notifyWaitlist } from './waitlist.js';
@@ -224,7 +224,7 @@ async function criarAgendamento(db: Db, ctx: Ctx, b: CreateAppointmentInput,
      opts.rescheduledFrom ?? null]);
 
   // 7. Estoque: lock dos itens + reserva (rollback total se item crítico faltar)
-  const reqs = await requirements(db, p.id, slot.protocol?.id ?? null, true);
+  const reqs = await requirements(db, p.id, slot.protocol?.id ?? null, true, { data: diaLocal(slot.start, ctx.timezone), tz: ctx.timezone, agendamento: ap.id });
   const stock = await reserve(db, ctx, ap.id, reqs, slot.start);
   if (stock.alertas.length)
     await db.query(`UPDATE appointments SET inventory_alerts = $2 WHERE id = $1`, [ap.id, JSON.stringify(stock.alertas)]);

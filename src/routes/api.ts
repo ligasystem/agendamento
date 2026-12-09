@@ -13,6 +13,7 @@ import {
   rescheduleSchema, statusSchema, updateAuthorization, cancelAppointment,
 } from '../services/appointments.js';
 import { audit } from '../services/audit.js';
+import { definirCota, descartarLote, entrada, lotesDoItem, lotesVencendo } from '../services/inventory.js';
 import { ligazap } from './ligazap.js';
 import {
   abrirOs, ativarPlano, cancelarOs, cancelarSchema, concluirOs, concluirSchema, criarPlano, iniciarOs, iniciarSchema,
@@ -360,7 +361,7 @@ api.get('/inventory', allow(...STAFF), h(async (req, res) => {
   res.json(await tx(req, async (db) => ({ itens: (await db.query(
     `SELECT id, code AS codigo, name AS nome, category AS categoria, unit AS unidade, quantity_on_hand AS saldo,
             quantity_reserved AS reservado, quantity_on_hand - quantity_reserved AS disponivel, min_stock AS minimo,
-            lot AS lote, expires_at AS validade,
+            lot AS lote, expires_at AS validade, daily_quota AS cota_diaria,
             CASE WHEN quantity_on_hand - quantity_reserved <= 0 THEN 'sem_saldo'
                  WHEN quantity_on_hand - quantity_reserved < min_stock THEN 'abaixo_minimo' ELSE 'ok' END AS situacao
        FROM inventory_items WHERE active ORDER BY category, name`)).rows })));
@@ -371,15 +372,35 @@ api.post('/inventory/:id/entries', allow('farmacia'), h(async (req, res) => {
   const b = z.object({ quantidade: z.number().positive(), lote: z.string().optional(), validade: z.string().optional(),
                        nota: z.string().optional() }).parse(req.body);
   res.status(201).json(await tx(req, async (db) => {
-    const { rows: [it] } = await db.query(
-      `UPDATE inventory_items SET quantity_on_hand = quantity_on_hand + $2, lot = coalesce($3, lot), expires_at = coalesce($4::date, expires_at)
-        WHERE id = $1 RETURNING id, code, quantity_on_hand, quantity_reserved`, [id, b.quantidade, b.lote ?? null, b.validade ?? null]);
-    if (!it) throw new AppError(404, 'NAO_ENCONTRADO', 'Item não encontrado');
-    await db.query(`INSERT INTO inventory_movements (tenant_id, inventory_item_id, type, quantity, actor, note) VALUES ($1,$2,'entrada',$3,$4,$5)`,
-                   [req.ctx.tenantId, id, b.quantidade, req.ctx.actorName, b.nota ?? null]);
+    const { rowCount } = await db.query(`SELECT 1 FROM inventory_items WHERE id = $1 FOR UPDATE`, [id]);
+    if (!rowCount) throw new AppError(404, 'NAO_ENCONTRADO', 'Item não encontrado');
+    const loteId = await entrada(db, req.ctx, id, b.quantidade, { lote: b.lote, validade: b.validade, nota: b.nota });
     await audit(db, req.ctx, { entity: 'inventory_item', entityId: id, action: 'entrada', reason: b.nota, diff: b });
-    return it;
+    const { rows: [it] } = await db.query(`SELECT id, code, quantity_on_hand, quantity_reserved FROM inventory_items WHERE id = $1`, [id]);
+    return { ...it, lote_id: loteId };
   }));
+}));
+
+api.get('/inventory/expiring', allow(...STAFF), h(async (req, res) => {
+  const q = z.object({ dias: z.coerce.number().int().min(0).max(365).default(30) }).parse(req.query);
+  res.json(await tx(req, async (db) => ({ dias: q.dias, lotes: await lotesVencendo(db, q.dias, req.ctx.timezone) })));
+}));
+
+api.get('/inventory/:id/lots', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lotesDoItem(db, id)));
+}));
+
+api.post('/inventory/lots/:id/discard', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({ motivo: z.string().trim().min(3) }).parse(req.body);
+  res.json(await tx(req, (db) => descartarLote(db, req.ctx, id, b.motivo)));
+}));
+
+api.patch('/inventory/:id', allow('farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = z.object({ cota_diaria: z.number().positive().nullable() }).strict().parse(req.body);
+  res.json(await tx(req, (db) => definirCota(db, req.ctx, id, b.cota_diaria)));
 }));
 
 api.get('/financial', allow(...STAFF), h(async (req, res) => {

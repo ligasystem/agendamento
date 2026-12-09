@@ -496,22 +496,67 @@ $('#nvPacBusca').onkeydown = run(async (ev) => {
 const table = (cols, rows) => `<table><thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${
   rows.map((r) => `<tr>${cols.map((c) => `<td>${c[1](r)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">Nada aqui.</td></tr>`}</tbody></table>`;
 
+const dataBr = (d) => (d ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('pt-BR') : '—');
+const podeEstoque = () => ['farmacia', 'admin'].includes(state.me.papel);
+
 const loadStock = run(async () => {
   const cat = $('#stockCat').value;
-  const itens = (await api('GET', '/inventory')).itens.filter((i) => !cat || i.categoria === cat);
+  const [{ itens: todos }, venc] = await Promise.all([api('GET', '/inventory'), api('GET', '/inventory/expiring?dias=30')]);
+  const itens = todos.filter((i) => !cat || i.categoria === cat);
+  $('#stockExpiring').innerHTML = venc.lotes.length ? `<div class="card"><h3>Lotes vencidos ou a vencer em 30 dias</h3>${table([
+    ['Item', (l) => `${esc(l.nome)}<div class="sub">${esc(l.codigo)}</div>`], ['Lote', (l) => esc(l.lote ?? 'sem lote')],
+    ['Validade', (l) => `${dataBr(l.validade)} ${l.vencido ? badge('vencido') : `<span class="sub">em ${l.dias_para_vencer} dia(s)</span>`}`],
+    ['Saldo', (l) => `${num(l.quantidade)} ${esc(l.unidade)}`],
+    ['', (l) => podeEstoque() ? `<button class="sm" data-discard="${l.id}" data-item="${l.item_id}">Descartar</button>` : ''],
+  ], venc.lotes)}</div>` : '';
   $('#stockList').innerHTML = table([
-    ['Item', (i) => `${esc(i.nome)}<div class="sub">${esc(i.codigo)} · lote ${esc(i.lote ?? '—')}${i.validade ? ' · val. ' + esc(i.validade) : ''}</div>`],
+    ['Item', (i) => `${esc(i.nome)}<div class="sub">${esc(i.codigo)} · próximo lote ${esc(i.lote ?? '—')}${i.validade ? ' · val. ' + dataBr(i.validade) : ''}${
+      i.cota_diaria != null ? ` · cota ${num(i.cota_diaria)}/dia` : ''}</div>`],
     ['Categoria', (i) => esc(i.categoria)], ['Saldo', (i) => `${i.saldo} ${esc(i.unidade)}`], ['Reservado', (i) => i.reservado],
     ['Disponível', (i) => `<b>${i.disponivel}</b>`], ['Mínimo', (i) => i.minimo], ['Situação', (i) => badge(i.situacao)],
-    ['', (i) => ['farmacia', 'admin'].includes(state.me.papel) ? `<button class="sm" data-entry="${i.id}">Entrada</button>` : ''],
+    ['', (i) => `<button class="sm" data-lots="${i.id}">Lotes</button>${podeEstoque() ? ` <button class="sm" data-entry="${i.id}">Entrada</button>` : ''}`],
   ], itens);
   document.querySelectorAll('[data-entry]').forEach((b) => b.onclick = run(async () => {
-    const r = await ask('Entrada de estoque', '', [{ name: 'quantidade', label: 'Quantidade', type: 'number', required: true }, { name: 'lote', label: 'Lote' }, { name: 'nota', label: 'Nota fiscal / observação' }]);
+    const r = await ask('Entrada de estoque', '', [{ name: 'quantidade', label: 'Quantidade', type: 'number', required: true }, { name: 'lote', label: 'Lote' },
+      { name: 'validade', label: 'Validade', type: 'date' }, { name: 'nota', label: 'Nota fiscal / observação' }]);
     if (!r?.quantidade) return;
-    await api('POST', `/inventory/${b.dataset.entry}/entries`, { quantidade: Number(r.quantidade), lote: r.lote || undefined, nota: r.nota || undefined });
+    await api('POST', `/inventory/${b.dataset.entry}/entries`, { quantidade: Number(r.quantidade), lote: r.lote || undefined, validade: r.validade || undefined, nota: r.nota || undefined });
     toast('Entrada registrada'); loadStock();
   }));
+  document.querySelectorAll('[data-lots]').forEach((b) => b.onclick = run(() => lotesDoItem(b.dataset.lots)));
+  document.querySelectorAll('[data-discard]').forEach((b) => b.onclick = run(() => descartarLote(b.dataset.discard)));
 });
+
+async function descartarLote(loteId, itemId) {
+  const r = await ask('Descartar lote', '<p class="muted">O saldo do lote sai do estoque e o descarte fica registrado com o motivo.</p>',
+                      [{ name: 'motivo', label: 'Motivo (ex.: vencido, avariado)', required: true }]);
+  if (!r?.motivo) return itemId ? lotesDoItem(itemId) : undefined;
+  await api('POST', `/inventory/lots/${loteId}/discard`, { motivo: r.motivo });
+  toast('Lote descartado'); loadStock();
+  if (itemId) lotesDoItem(itemId);
+}
+
+async function lotesDoItem(itemId) {
+  const it = await api('GET', `/inventory/${itemId}/lots`);
+  const html = `<p class="muted">${esc(it.codigo)} · saldo ${num(it.saldo)} ${esc(it.unidade)} · cota diária ${it.cota_diaria != null ? `${num(it.cota_diaria)} ${esc(it.unidade)}` : 'sem limite'}
+    ${podeEstoque() ? ' <button class="sm" type="button" id="lotCota">Alterar cota</button>' : ''}</p>
+    <p class="sub">As baixas saem do lote que vence primeiro (FEFO). Lote que vence antes do dia do atendimento não conta para aquele dia.</p>` + table([
+    ['Lote', (l) => esc(l.lote ?? 'sem lote')], ['Validade', (l) => `${dataBr(l.validade)} ${l.vencido && Number(l.quantidade) > 0 ? badge('vencido') : ''}`],
+    ['Saldo', (l) => num(l.quantidade)], ['Recebido', (l) => dataBr(l.recebido_em)],
+    ['', (l) => l.descartado_em ? `<span class="sub">descartado ${dataBr(l.descartado_em)}</span>`
+              : podeEstoque() && Number(l.quantidade) > 0 ? `<button class="sm" type="button" data-lotdiscard="${l.id}">Descartar</button>` : ''],
+  ], it.lotes);
+  const fechado = ask(`Lotes · ${it.nome}`, html);
+  $('#modalOk').hidden = true;
+  const trocar = (f) => run(async () => { $('#modal').close(); await fechado; await f(); });
+  $('#modalBody').querySelectorAll('[data-lotdiscard]').forEach((b) => b.onclick = trocar(() => descartarLote(b.dataset.lotdiscard, itemId)));
+  if ($('#lotCota')) $('#lotCota').onclick = trocar(async () => {
+    const r = await ask(`Cota diária · ${it.nome}`, '<p class="muted">Quanto pode ser reservado por dia de atendimento (ex.: doses que o cíclotron entrega). Deixe vazio para tirar o limite.</p>',
+                        [{ name: 'cota', label: `Cota por dia (${it.unidade})`, type: 'number', value: it.cota_diaria ?? '' }]);
+    if (r) { await api('PATCH', `/inventory/${itemId}`, { cota_diaria: r.cota ? Number(r.cota) : null }); toast('Cota atualizada'); loadStock(); }
+    lotesDoItem(itemId);
+  });
+}
 $('#stockCat').onchange = loadStock; $('#stockRefresh').onclick = loadStock;
 
 const loadFin = run(async () => {
