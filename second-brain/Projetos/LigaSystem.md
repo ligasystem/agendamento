@@ -156,6 +156,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Tela: campo de múltipla escolha (caixas de seleção) nos formulários
 - [x] Migration 051 aplicada no Supabase (09/12/2026), antes do merge do PR da Hemodiálise
 - [ ] Em produção, cadastrar as máquinas de diálise (admin) e incluir os pacientes do programa (recepção, aba Hemodiálise)
+- [x] Transplantes: lista de espera com soro de 90 dias, ofertas com ABO e prova cruzada, transplante com isquemia fria e seguimento (migration 052) → [[ADR-052 Transplantes]]
+- [x] Migration 052 aplicada no Supabase (09/12/2026), antes do merge do PR de Transplantes
+- [ ] Em produção, inscrever os pacientes já listados na central com o RGCT (recepção, aba Transplantes)
 - [ ] Em produção, carregar e revisar o catálogo de vacinas e receber os lotes
 - [ ] Em produção, registrar as bolsas recebidas do hemocentro (aba Agência transfusional → Receber bolsa)
 - [ ] Em produção, cadastrar os kits e caixas reais da CME (aba CME → Novo kit)

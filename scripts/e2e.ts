@@ -2699,6 +2699,88 @@ async function main() {
         && hd_pn.adequacao.com_exame === 1 && hd_pn.adequacao.ktv_ok_pct === 100 && hd_pn.maquinas.por_estado.manutencao === 1 && hd_pn.maquinas.por_estado.aguardando_desinfeccao === 1
         && hd_pn.ultimos_30_dias.sessoes === 3 && hd_pn.ultimos_30_dias.faltas === 2 && hd_pn.ultimos_30_dias.intercorrencias.length === 3, hd_pn);
 
+  section('11zu. Transplantes: lista com soro e prioridade, oferta com ABO e prova cruzada, transplante e seguimento');
+  const tp_post = (path: string, b: Record<string, unknown>, role: Parameters<typeof call>[0] = 'recepcao') => call(role, 'POST', `/api/v1/transplants${path}`, b);
+  const tp_pac = async (n: number, nome: string) => (await call('recepcao', 'POST', '/api/v1/patients', { ...newPatient(n), nome })).body?.id;
+  const tp_base = { orgao: 'rim', abo: 'A', pra: 20, inscrito_em: addD(today(), -400), dialise_desde: addD(today(), -900), soro_coletado_em: addD(today(), -30), medico: 'Dr. Paulo Nefro' };
+  const tp_pa1 = await tp_pac(990, 'Célia Rim Teste');
+  check('rim sem início da diálise → 422; farmácia não inscreve → 403',
+        (await tp_post('/candidates', { ...tp_base, paciente_id: tp_pa1, rgct: 'RG-0001', dialise_desde: undefined })).body?.erro?.codigo === 'DIALISE_OBRIGATORIA'
+        && (await tp_post('/candidates', { ...tp_base, paciente_id: tp_pa1, rgct: 'RG-0001' }, 'farmacia')).status === 403);
+  const tp_c1 = await tp_post('/candidates', { ...tp_base, paciente_id: tp_pa1, rgct: 'RG-0001' });
+  const tp_c2 = await tp_post('/candidates', { ...tp_base, paciente_id: await tp_pac(991, 'Davi Rim O Teste'), abo: 'O', rgct: 'RG-0002', soro_coletado_em: addD(today(), -120) });
+  const tp_c3 = await tp_post('/candidates', { ...tp_base, paciente_id: await tp_pac(992, 'Elza Rim B Teste'), abo: 'B', pra: 80, rgct: 'RG-0003', prioridade: 'Falência de acesso vascular para diálise' });
+  const tp_c4 = await tp_post('/candidates', { ...tp_base, paciente_id: await tp_pac(993, 'Fábio Fígado Teste'), orgao: 'figado', rgct: 'RG-0004', dialise_desde: undefined, soro_coletado_em: undefined });
+  const tp_c5 = await tp_post('/candidates', { ...tp_base, paciente_id: await tp_pac(994, 'Glória Rim AB Teste'), abo: 'AB', rgct: 'RG-0005', soro_coletado_em: addD(today(), -10), dialise_desde: addD(today(), -500) });
+  check('inscrições com soro e prioridade; repetida → 409; RGCT repetido → 409', tp_c1.status === 201 && /^TX-\d{4}-\d{6}$/.test(tp_c1.body.codigo) && tp_c1.body.soro.valido
+        && tp_c2.body?.soro?.valido === false && tp_c3.body?.prioridade?.startsWith('Falência') && tp_c4.body?.soro === null && tp_c1.body.meses_em_dialise === 29
+        && (await tp_post('/candidates', { ...tp_base, paciente_id: tp_pa1, rgct: 'RG-0099' })).body?.erro?.codigo === 'JA_INSCRITO'
+        && (await tp_post('/candidates', { ...tp_base, paciente_id: await tp_pac(995, 'Hugo Duplicado Teste'), rgct: 'RG-0001' })).body?.erro?.codigo === 'RGCT_EM_USO', [tp_c1.body, tp_c2.body?.soro]);
+  check('fígado com 2 órgãos → 400', (await tp_post('/offers', { doador_ref: 'RGCT-D-77', orgao: 'figado', quantidade: 2, doador_abo: 'O', doador_idade: 40 })).status === 400);
+  const tp_o1 = await tp_post('/offers', { doador_ref: 'RGCT-D-77', orgao: 'rim', quantidade: 2, doador_abo: 'O', doador_idade: 38, causa_obito: 'AVC hemorrágico', clampeamento: new Date(Date.now() - 2 * 36e5).toISOString() });
+  check('oferta OF de 2 rins com compatíveis ordenados (prioridade, ABO idêntico, PRA)', tp_o1.status === 201 && /^OF-\d{4}-\d{6}$/.test(tp_o1.body.codigo)
+        && JSON.stringify(tp_o1.body.compativeis.map((c: any) => c.id)) === JSON.stringify([tp_c3.body?.id, tp_c2.body?.id, tp_c1.body?.id, tp_c5.body?.id])
+        && tp_o1.body.horas_desde_clampeamento === 2 && (await tp_post('/offers', { doador_ref: 'RGCT-D-77', orgao: 'rim', doador_abo: 'O', doador_idade: 38 })).body?.erro?.codigo === 'OFERTA_JA_REGISTRADA',
+        tp_o1.body?.compativeis?.map((c: any) => c.codigo));
+  const tp_o2 = await tp_post('/offers', { doador_ref: 'RGCT-D-78', orgao: 'rim', doador_abo: 'A', doador_idade: 55 });
+  const tp_av = (o: any, c: any) => tp_post(`/offers/${o.body?.id}/evaluations`, { candidato_id: c.body?.id });
+  check('soro vencido → 422; outro órgão → 422; doador A para receptor B → 422', (await tp_av(tp_o1, tp_c2)).body?.erro?.codigo === 'SORO_VENCIDO'
+        && (await tp_av(tp_o1, tp_c4)).body?.erro?.codigo === 'OUTRO_ORGAO' && (await tp_av(tp_o2, tp_c3)).body?.erro?.codigo === 'ABO_INCOMPATIVEL');
+  await tp_av(tp_o1, tp_c3); const tp_ev1 = await tp_av(tp_o1, tp_c1);
+  const tp_eid = (o: any, c: any) => o.body?.avaliacoes?.find((e: any) => e.candidato.id === c.body?.id)?.id;
+  const tp_e3 = tp_eid(tp_ev1, tp_c3), tp_e1 = tp_eid(tp_ev1, tp_c1);
+  check('avaliação com prova cruzada pendente; aceite antes da prova → 422; recepção não decide → 403', tp_ev1.body?.avaliacoes?.every((e: any) => e.prova_cruzada === 'pendente')
+        && (await tp_post(`/evaluations/${tp_e1}/decision`, { decisao: 'aceito' }, 'admin')).body?.erro?.codigo === 'PROVA_CRUZADA_PENDENTE'
+        && (await tp_post(`/evaluations/${tp_e1}/decision`, { decisao: 'aceito' })).status === 403);
+  const tp_x3 = await tp_post(`/evaluations/${tp_e3}/crossmatch`, { resultado: 'positivo' }, 'farmacia');
+  await tp_post(`/evaluations/${tp_e1}/crossmatch`, { resultado: 'negativo' }, 'farmacia');
+  const tp_a1 = await tp_post(`/evaluations/${tp_e1}/decision`, { decisao: 'aceito', nota: 'Equipe de plantão confirmou' }, 'admin');
+  check('prova cruzada positiva recusa sozinha; negativa permite o aceite', tp_x3.body?.avaliacoes?.find((e: any) => e.id === tp_e3)?.motivo === 'prova_cruzada_positiva'
+        && tp_a1.body?.aceitos === 1, tp_a1.body?.avaliacoes);
+  await tp_post(`/candidates/${tp_c2.body?.id}/data`, { soro_coletado_em: today() }, 'farmacia');
+  const tp_ev2 = await tp_av(tp_o1, tp_c2); const tp_e2 = tp_eid(tp_ev2, tp_c2);
+  await tp_post(`/evaluations/${tp_e2}/crossmatch`, { resultado: 'negativo' }, 'farmacia');
+  const tp_a2 = await tp_post(`/evaluations/${tp_e2}/decision`, { decisao: 'aceito' }, 'admin');
+  const tp_ev5 = await tp_av(tp_o1, tp_c5); const tp_e5 = tp_eid(tp_ev5, tp_c5);
+  await tp_post(`/evaluations/${tp_e5}/crossmatch`, { resultado: 'negativo' }, 'farmacia');
+  check('soro atualizado permite avaliar; terceiro aceite em oferta de 2 → 409', tp_a2.body?.aceitos === 2
+        && (await tp_post(`/evaluations/${tp_e5}/decision`, { decisao: 'aceito' }, 'admin')).body?.erro?.codigo === 'OFERTA_COMPLETA');
+  check('em oferta aberta não vai para semiativo → 409; encerrar com avaliação pendente → 409',
+        (await tp_post(`/candidates/${tp_c1.body?.id}/status`, { situacao: 'semiativo', motivo: 'Infecção urinária em tratamento' })).body?.erro?.codigo === 'EM_OFERTA'
+        && (await tp_post(`/offers/${tp_o1.body?.id}/close`, { nota: 'Tentativa de encerrar' })).body?.erro?.codigo === 'AVALIACOES_PENDENTES');
+  await tp_post(`/evaluations/${tp_e5}/decision`, { decisao: 'recusado', motivo: 'logistica', nota: 'Oferta já completa' }, 'admin');
+  check('transplante antes da oferta → 422; avaliação e doador vivo juntos → 400',
+        (await tp_post('/procedures', { candidato_id: tp_c1.body?.id, avaliacao_id: tp_e1, data: addD(today(), -3), cirurgiao: 'Dr. Marcos Uro' })).body?.erro?.codigo === 'ANTES_DA_OFERTA'
+        && (await tp_post('/procedures', { candidato_id: tp_c1.body?.id, avaliacao_id: tp_e1, doador_vivo: 'Irmã', data: today(), cirurgiao: 'Dr. Marcos Uro' })).status === 400);
+  const tp_t1 = await tp_post('/procedures', { candidato_id: tp_c1.body?.id, avaliacao_id: tp_e1, data: addD(today(), -1), isquemia_fria_horas: 30, cirurgiao: 'Dr. Marcos Uro' });
+  check('transplante com aviso de isquemia; inscrição transplantada; repetido → 409', tp_t1.status === 201 && tp_t1.body.avisos.some((a: string) => a.includes('acima do limite de 24 h'))
+        && tp_t1.body.doador.tipo === 'falecido' && tp_t1.body.proximo_seguimento === addD(today(), 6)
+        && (await call('recepcao', 'GET', `/api/v1/transplants/candidates/${tp_c1.body?.id}`)).body?.situacao === 'transplantado'
+        && (await tp_post('/procedures', { candidato_id: tp_c1.body?.id, avaliacao_id: tp_e1, data: today(), cirurgiao: 'Dr. Marcos Uro' })).body?.erro?.codigo === 'JA_TRANSPLANTADO', tp_t1.body);
+  const tp_t2 = await tp_post('/procedures', { candidato_id: tp_c2.body?.id, avaliacao_id: tp_e2, data: today(), isquemia_fria_horas: 14, cirurgiao: 'Dr. Marcos Uro' });
+  check('a oferta encerra quando os 2 aceitos foram transplantados', (await call('recepcao', 'GET', `/api/v1/transplants/offers/${tp_o1.body?.id}`)).body?.situacao === 'encerrada' && tp_t2.status === 201);
+  const tp_t4 = await tp_post('/procedures', { candidato_id: tp_c4.body?.id, doador_vivo: 'Irmão', data: today(), isquemia_fria_horas: 1.5, cirurgiao: 'Dra. Lia Hepato' });
+  check('transplante intervivos de fígado', tp_t4.body?.doador?.tipo === 'vivo' && tp_t4.body.doador.parentesco === 'Irmão' && tp_t4.body.avisos.length === 0, tp_t4.body);
+  const tp_sg = (t: any, b: Record<string, unknown>) => tp_post(`/procedures/${t.body?.id}/followups`, { profissional: 'Dr. Paulo Nefro', notas: 'Consulta de seguimento ambulatorial', ...b }, 'farmacia');
+  const tp_s1 = await tp_sg(tp_t1, { data: today(), creatinina: 6.2, tacrolimo: 8.5, dialise: true });
+  check('diálise na 1ª semana marca função tardia; seguimento antes do transplante ou futuro → 422', tp_s1.body?.funcao_tardia === true && tp_s1.body.avisos.some((a: string) => a.includes('função tardia'))
+        && tp_s1.body.proximo_seguimento === addD(today(), 7) && (await tp_sg(tp_t1, { data: addD(today(), -2) })).body?.erro?.codigo === 'ANTES_DO_TRANSPLANTE'
+        && (await tp_sg(tp_t1, { data: addD(today(), 1) })).body?.erro?.codigo === 'DATA_FUTURA', tp_s1.body);
+  const tp_s2 = await tp_sg(tp_t2, { data: today(), creatinina: 9.1, rejeicao: 'confirmada', enxerto: 'perda' });
+  check('perda do enxerto encerra o seguimento e orienta voltar à diálise', tp_s2.body?.enxerto === 'perda' && tp_s2.body.avisos.some((a: string) => a.includes('retorno à diálise'))
+        && tp_s2.body.proximo_seguimento === null && (await tp_sg(tp_t2, { data: today() })).body?.erro?.codigo === 'ENXERTO_ENCERRADO', tp_s2.body);
+  check('semiativo exige motivo; semiativo → ativo → removido; removido não muda → 409',
+        (await tp_post(`/candidates/${tp_c3.body?.id}/status`, { situacao: 'semiativo' })).status === 400
+        && (await tp_post(`/candidates/${tp_c3.body?.id}/status`, { situacao: 'semiativo', motivo: 'Cirurgia cardíaca programada' })).body?.situacao === 'semiativo'
+        && (await tp_post(`/candidates/${tp_c3.body?.id}/status`, { situacao: 'ativo' })).body?.situacao === 'ativo'
+        && (await tp_post(`/candidates/${tp_c3.body?.id}/status`, { situacao: 'removido', motivo: 'Mudou para outro estado' })).body?.situacao === 'removido'
+        && (await tp_post(`/candidates/${tp_c3.body?.id}/status`, { situacao: 'ativo' })).body?.erro?.codigo === 'INSCRICAO_ENCERRADA');
+  const tp_pn = (await call('faturamento', 'GET', '/api/v1/transplants/dashboard')).body;
+  check('painel: lista, ofertas e recusas, transplantes, função tardia e perdas', tp_pn?.lista?.ativos === 1 && tp_pn.lista.por_orgao.rim.ativos === 1
+        && tp_pn.ofertas_90_dias.ofertas === 2 && tp_pn.ofertas_90_dias.recusas_por_motivo.length === 2 && tp_pn.ofertas_abertas.length === 1
+        && tp_pn.transplantes_12_meses.total === 3 && tp_pn.transplantes_12_meses.funcao_tardia_pct === 33.3
+        && tp_pn.transplantes_12_meses.por_orgao.find((x: any) => x.orgao === 'rim')?.perdas_1_ano === 1 && tp_pn.seguimento.em_acompanhamento === 2, tp_pn);
+
   section('12. Encaixe (recepção) com justificativa obrigatória');
   const enc = { procedimento_id: '10101012-ONCR', inicio: `${weekday(4)}T11:00:00-03:00`, sala_id: '40000000-0000-4000-8000-000000000001',
                 profissional_id: '30000000-0000-4000-8000-000000000001', subtipo: 'encaixe', paciente: { telefone: JOAO } };

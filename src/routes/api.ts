@@ -86,6 +86,7 @@ import * as inv from '../services/investimentos.js';
 import * as chk from '../services/checkup.js';
 import * as hc from '../services/homeCare.js';
 import * as hd from '../services/hemodialise.js';
+import * as tpl from '../services/transplantes.js';
 import { auditarConta, auditarSchema, corrigirGuia, guiaSchema, listaAuditoriaSchema, listarContas, obterConta } from '../services/auditoriaContas.js';
 import { addToWaitlist, waitlistSchema } from '../services/waitlist.js';
 import {
@@ -845,6 +846,70 @@ api.post('/chemo/prescriptions/:id/return', allow('farmacia'), h(async (req, res
 api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req); const b = suspensaoSchema.parse(req.body);
   res.json(await tx(req, (db) => suspenderPrescricao(db, req.ctx, id, b)));
+}));
+
+// Transplantes: lista de espera, ofertas da central (ABO e prova cruzada), transplante e seguimento
+api.get('/transplants/dashboard', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => tpl.painel(db, req.ctx))); }));
+api.get('/transplants/candidates', allow(...STAFF), h(async (req, res) => {
+  const q = tpl.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => tpl.listarCandidatos(db, req.ctx, q)));
+}));
+api.post('/transplants/candidates', allow('recepcao'), h(async (req, res) => {
+  const b = tpl.inscricaoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tpl.inscrever(db, req.ctx, b)));
+}));
+api.get('/transplants/candidates/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tpl.obterCandidato(db, req.ctx, id)));
+}));
+api.post('/transplants/candidates/:id/data', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.dadosSchema.parse(req.body);
+  res.json(await tx(req, (db) => tpl.atualizarDados(db, req.ctx, id, b)));
+}));
+api.post('/transplants/candidates/:id/status', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.situacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => tpl.mudarSituacao(db, req.ctx, id, b)));
+}));
+api.get('/transplants/offers', allow(...STAFF), h(async (req, res) => {
+  const q = tpl.ofertasSchema.parse(req.query);
+  res.json(await tx(req, (db) => tpl.listarOfertas(db, req.ctx, q)));
+}));
+api.post('/transplants/offers', allow('recepcao'), h(async (req, res) => {
+  const b = tpl.ofertaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tpl.criarOferta(db, req.ctx, b)));
+}));
+api.get('/transplants/offers/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tpl.obterOferta(db, req.ctx, id)));
+}));
+api.post('/transplants/offers/:id/evaluations', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.avaliarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tpl.avaliar(db, req.ctx, id, b)));
+}));
+api.post('/transplants/offers/:id/close', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.encerrarOfertaSchema.parse(req.body);
+  res.json(await tx(req, (db) => tpl.encerrarOferta(db, req.ctx, id, b)));
+}));
+api.post('/transplants/evaluations/:id/crossmatch', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.provaSchema.parse(req.body);
+  res.json(await tx(req, (db) => tpl.provaCruzada(db, req.ctx, id, b)));
+}));
+api.post('/transplants/evaluations/:id/decision', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.decisaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => tpl.decidir(db, req.ctx, id, b)));
+}));
+api.get('/transplants/procedures', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => tpl.listarTransplantes(db, req.ctx))); }));
+api.post('/transplants/procedures', allow('recepcao'), h(async (req, res) => {
+  const b = tpl.transplanteSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tpl.transplantar(db, req.ctx, b)));
+}));
+api.get('/transplants/procedures/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tpl.obterTransplante(db, req.ctx, id)));
+}));
+api.post('/transplants/procedures/:id/followups', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req); const b = tpl.seguimentoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tpl.seguimento(db, req.ctx, id, b)));
 }));
 
 // Hemodiálise: máquinas (dedicação HBV e desinfecção), programa com sorologia e prescrição, sessões, faltas e exames mensais (Kt/V)
