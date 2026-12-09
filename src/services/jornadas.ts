@@ -174,11 +174,11 @@ export async function disponibilidadeJornada(db: Db, ctx: Ctx, codigo: string, q
 }
 
 // ------------------------------------------------------------------ agendamento
-export async function agendarJornada(db: Db, ctx: Ctx, codigo: string, b: z.infer<typeof agendarJornadaSchema>) {
-  const j = await carregar(db, codigo);
-  if (b.slot_tokens.length !== j.etapas.length)
-    throw new AppError(422, 'JORNADA_INCOMPLETA', `A jornada ${j.codigo} tem ${j.etapas.length} etapas; vieram ${b.slot_tokens.length} horários`);
-  const slots = b.slot_tokens.map((t) => decodeSlot(t, ctx.tenantId));
+/** Confere os horários escolhidos contra a jornada: uma etapa por token, na ordem, e a regra de horário do modo. */
+function validarHorarios(j: Jornada, tokens: string[], ctx: Ctx) {
+  if (tokens.length !== j.etapas.length)
+    throw new AppError(422, 'JORNADA_INCOMPLETA', `A jornada ${j.codigo} tem ${j.etapas.length} etapas; vieram ${tokens.length} horários`);
+  const slots = tokens.map((t) => decodeSlot(t, ctx.tenantId));
   slots.forEach((s, i) => {
     if (s.pc !== j.etapas[i].id)
       throw new AppError(422, 'JORNADA_FORA_DE_ORDEM', `A etapa ${i + 1} da jornada é ${j.etapas[i].name}`);
@@ -196,7 +196,28 @@ export async function agendarJornada(db: Db, ctx: Ctx, codigo: string, b: z.infe
           `A etapa ${k + 1} deve começar até ${j.intervalo_max_min} min depois do fim da etapa ${k} (espera de ${Math.round(espera)} min)`);
     }
   }
+}
 
+/** Cria as etapas do grupo, uma por token; se uma falhar, a transação inteira é desfeita e o erro diz qual etapa. */
+async function criarEtapas(db: Db, ctx: Ctx, j: Jornada, grupoId: string, tokens: string[], memo: Memo,
+                           porEtapa: (i: number) => { body: Record<string, unknown>; rescheduledFrom?: string }) {
+  const criados: any[] = [];
+  for (const [i, t] of tokens.entries()) {
+    const { body, rescheduledFrom } = porEtapa(i);
+    try {
+      criados.push(await createAppointment(db, ctx, { slot_token: t, ...body } as any,
+                                           { memo, rescheduledFrom, grupo: { id: grupoId, irmaos: criados.map((c) => c.id) } }));
+    } catch (e) {
+      if (e instanceof AppError) throw new AppError(e.status, e.code, `Etapa ${i + 1} (${j.etapas[i].name}): ${e.message}`, e.details);
+      throw e;
+    }
+  }
+  return criados;
+}
+
+export async function agendarJornada(db: Db, ctx: Ctx, codigo: string, b: z.infer<typeof agendarJornadaSchema>) {
+  const j = await carregar(db, codigo);
+  validarHorarios(j, b.slot_tokens, ctx);
   // Paciente uma vez só (e já travado); as etapas reaproveitam pela memória da transação.
   const memo: Memo = new Map();
   const patient = await resolvePatient(db, ctx, b.paciente);
@@ -204,22 +225,64 @@ export async function agendarJornada(db: Db, ctx: Ctx, codigo: string, b: z.infe
   const { rows: [g] } = await db.query(
     `INSERT INTO appointment_groups (tenant_id, pathway_id, patient_id, created_by) VALUES ($1,$2,$3,$4) RETURNING id`,
     [ctx.tenantId, j.id, patient.id, `${ctx.actorName} (${ctx.role})`]);
-  const criados: any[] = [];
-  for (const t of b.slot_tokens) {
-    try {
-      criados.push(await createAppointment(db, ctx, {
-        slot_token: t, paciente: b.paciente, convenio_id: b.convenio_id, plano_id: b.plano_id,
-        aceita_particular: b.aceita_particular, observacoes: b.observacoes ?? `Jornada ${j.codigo}`,
-      } as any, { memo, grupo: { id: g.id, irmaos: criados.map((c) => c.id) } }));
-    } catch (e) {
-      // Diz qual etapa falhou; a transação inteira é desfeita.
-      if (e instanceof AppError) throw new AppError(e.status, e.code, `Etapa ${criados.length + 1} (${j.etapas[criados.length].name}): ${e.message}`, e.details);
-      throw e;
-    }
-  }
+  const criados = await criarEtapas(db, ctx, j, g.id, b.slot_tokens, memo, () => ({ body: {
+    paciente: b.paciente, convenio_id: b.convenio_id, plano_id: b.plano_id,
+    aceita_particular: b.aceita_particular, observacoes: b.observacoes ?? `Jornada ${j.codigo}`,
+  } }));
   await audit(db, ctx, { entity: 'appointment_group', entityId: g.id, action: 'criacao',
                          diff: { jornada: j.codigo, agendamentos: criados.map((c) => c.protocolo) } });
   return obterGrupo(db, ctx, g.id);
+}
+
+export const reagendarGrupoSchema = z.object({ slot_tokens: z.array(z.string()).min(2).max(6), motivo: z.string().trim().min(3).max(300) });
+
+/**
+ * Move a jornada inteira para outros horários numa transação: as etapas atuais ficam 'reagendado' e apontam para as novas
+ * (mesmo grupo), como no reagendamento de um agendamento só. Convênio, guia e autorização de cada etapa são mantidos.
+ */
+export async function reagendarGrupo(db: Db, ctx: Ctx, id: string, b: z.infer<typeof reagendarGrupoSchema>) {
+  const { rows: [g] } = await db.query(`SELECT id, pathway_id, patient_id FROM appointment_groups WHERE id = $1`, [id]);
+  if (!g) throw notFound('Grupo de agendamentos');
+  const j = await carregar(db, g.pathway_id, false);
+  const { rows: atuais } = await db.query(
+    `SELECT a.id, a.procedure_id, a.subtype, a.status::text AS status, a.protocol, a.start_at,
+            f.insurer_id, f.plan_id, f.status::text AS fin_status, f.guide_number, f.authorization_number
+       FROM appointments a LEFT JOIN financial_records f ON f.appointment_id = a.id
+      WHERE a.group_id = $1 AND a.status IN ('agendado','confirmado','em_atendimento','realizado','faltou')
+      ORDER BY a.start_at, a.id FOR UPDATE OF a`, [id]);
+  if (atuais.length !== j.etapas.length || atuais.some((a: any) => !['agendado', 'confirmado'].includes(a.status)))
+    throw new AppError(409, 'GRUPO_NAO_REAGENDAVEL', 'Só se reagenda a jornada inteira com todas as etapas agendadas ou confirmadas; reagende as etapas restantes uma a uma');
+  // Etapa i da jornada ↔ agendamento atual do mesmo procedimento (na consulta conjunta o horário não diz a ordem).
+  const livres = [...atuais];
+  const antigos = j.etapas.map((p) => {
+    const k = livres.findIndex((a: any) => a.procedure_id === p.id);
+    if (k < 0) throw new AppError(409, 'GRUPO_NAO_REAGENDAVEL', `A etapa ${p.name} não está entre os agendamentos do grupo`);
+    return livres.splice(k, 1)[0];
+  });
+  validarHorarios(j, b.slot_tokens, ctx);
+
+  // Libera os horários antigos antes (mesma transação): se uma etapa nova falhar, tudo volta.
+  await releaseAppointments(db, ctx, antigos.map((a: any) => a.id), 'reagendado', b.motivo);
+  const memo: Memo = new Map();
+  const paciente = { id: g.patient_id as string };
+  const criados = await criarEtapas(db, ctx, j, id, b.slot_tokens, memo, (i) => {
+    const a = antigos[i];
+    return { rescheduledFrom: a.id, body: {
+      paciente, subtipo: ['primeira_consulta', 'retorno', 'parecer'].includes(a.subtype) ? a.subtype : undefined,
+      convenio_id: a.insurer_id ?? undefined, plano_id: a.plan_id ?? undefined,
+      aceita_particular: a.fin_status?.startsWith('particular') ?? false,
+      guia: a.guide_number ? { numero: a.guide_number, senha: a.authorization_number ?? undefined } : undefined,
+      observacoes: `Reagendado de ${a.protocol}: ${b.motivo}`,
+    } };
+  });
+  // Autorização obtida para a etapa original é aproveitada
+  for (const [i, a] of antigos.entries())
+    if (a.fin_status === 'autorizado')
+      await db.query(`UPDATE financial_records SET status = 'autorizado', authorization_number = $2 WHERE appointment_id = $1`,
+                     [criados[i].id, a.authorization_number]);
+  await audit(db, ctx, { entity: 'appointment_group', entityId: id, action: 'reagendamento', reason: b.motivo,
+                         diff: { de: antigos.map((a: any) => a.protocol), para: criados.map((c) => c.protocolo) } });
+  return obterGrupo(db, ctx, id);
 }
 
 export async function obterGrupo(db: Db, ctx: Ctx, id: string) {

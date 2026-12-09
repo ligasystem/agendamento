@@ -257,6 +257,11 @@ api.get('/appointment-groups/:id', allow(...STAFF), h(async (req, res) => {
   const id = uuidParam(req);
   res.json(await tx(req, (db) => jornadas.obterGrupo(db, req.ctx, id)));
 }));
+api.post('/appointment-groups/:id/reschedule', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = jornadas.reagendarGrupoSchema.parse(req.body);
+  res.json(await tx(req, (db) => jornadas.reagendarGrupo(db, req.ctx, id, b)));
+}));
 api.post('/appointment-groups/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = z.object({ motivo: z.string().trim().min(3).max(300) }).parse(req.body);

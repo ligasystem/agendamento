@@ -48,4 +48,7 @@ Na oncologia, a primeira consulta costuma envolver várias especialidades: masto
 - Aplicada em produção em 09/12/2026 (migration `059_jornadas`): três tabelas vazias com RLS e coluna `group_id` nula nos 14 agendamentos existentes. O pg_cron segue sem erro e o Supabase não apontou avisos de segurança.
 - O agente do WhatsApp não agenda jornadas. As etapas multiprofissionais do seed (nutrição e psico) não são agendáveis pelo bot, e a jornada exige escolher entre opções compostas, o que fica com a recepção.
 - O admin cadastra, desativa e reativa jornadas na própria tela ("Cadastrar jornadas", na seção de jornada do Novo agendamento) ou pela API (`POST /pathways`). O seed de demonstração traz `MAMA-1A` (sequencial) e `CONJ-SUP` (conjunta), com uma psicóloga, uma agenda de nutrição e uma de psico-oncologia.
-- Reagendar a jornada inteira ainda é cancelar o grupo e agendar de novo. O reagendamento de uma etapa sozinha funciona normalmente.
+- Reagendar a jornada inteira (`POST /appointment-groups/:id/reschedule`, botão na tela) segue o reagendamento de um agendamento só:
+  - numa transação, as etapas atuais ficam `reagendado` e as novas entram no mesmo grupo, com `rescheduled_from` apontando para a etapa antiga do mesmo procedimento;
+  - convênio, guia e autorização são mantidos, e o LigaZap recebe `appointment.rescheduled` por etapa;
+  - só vale com todas as etapas agendadas ou confirmadas. Se alguma já aconteceu, as restantes se reagendam uma a uma.

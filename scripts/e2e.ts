@@ -3502,10 +3502,34 @@ async function main() {
     const cjD = opD && await call('recepcao', 'POST', '/api/v1/pathways/CONJ-SUP/appointments', { slot_tokens: opD.etapas.map((e: any) => e.slot_token), paciente: pD, aceita_particular: true });
     check('paciente com outra consulta no horário → 409 PACIENTE_COM_CONFLITO', !!opD && m1.status === 201 && cjD.body?.erro?.codigo === 'PACIENTE_COM_CONFLITO', [opD?.inicio, m1?.body?.erro, cjD?.body]);
 
+    // Reagendar a jornada inteira: as etapas antigas ficam 'reagendado' e apontam para as novas, no mesmo grupo.
+    const livres = (await dispJ('MAMA-1A', { data_inicio: di, data_fim: df, limite: 20 })).body.opcoes;
+    const opE = livres.find((o: any) => diaDe(o.inicio) !== diaDe(opA.inicio)) ?? livres[0];
+    const reBad = await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/reschedule`,
+      { slot_tokens: [opE.etapas[0].slot_token, opE.etapas[2].slot_token, opE.etapas[1].slot_token], motivo: 'paciente pediu outro dia' });
+    const grpAntes = (await call('recepcao', 'GET', `/api/v1/appointment-groups/${ag.body.id}`)).body;
+    check('reagendar com etapas trocadas → 422 e a jornada fica como estava', reBad.body?.erro?.codigo === 'JORNADA_FORA_DE_ORDEM'
+          && grpAntes.agendamentos.filter((a: any) => a.status === 'agendado').length === 3, reBad.body);
+    const re = await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/reschedule`,
+      { slot_tokens: opE.etapas.map((e: any) => e.slot_token), motivo: 'paciente pediu outro dia' });
+    const novos = re.body?.agendamentos?.filter((a: any) => a.status === 'agendado') ?? [];
+    check('jornada reagendada: 3 etapas antigas reagendadas e 3 novas nos novos horários, mesmo grupo',
+          re.status === 200 && re.body.agendamentos.filter((a: any) => a.status === 'reagendado').length === 3 && novos.length === 3
+          && novos.map((a: any) => a.inicio).sort().join() === opE.etapas.map((e: any) => e.inicio).sort().join()
+          && novos.every((a: any) => a.grupo_id === ag.body.id), re.body);
+    const ligados = await comTenant(async (c) => (await c.query(
+      `SELECT count(*)::int AS n FROM appointments n JOIN appointments o ON o.id = n.rescheduled_from
+        WHERE n.group_id = $1 AND o.group_id = $1 AND o.status = 'reagendado' AND n.procedure_id = o.procedure_id`, [ag.body.id])).rows[0].n);
+    check('cada etapa nova aponta para a antiga do mesmo procedimento', ligados === 3, ligados);
+    const dLib = (await dispJ('MAMA-1A', { data_inicio: diaDe(opA.inicio), data_fim: diaDe(opA.inicio), limite: 50 })).body;
+    check('os horários antigos voltam para a disponibilidade', dLib.opcoes.some((o: any) => o.etapas[0].inicio === opA.etapas[0].inicio));
+
     // Cancelar o grupo cancela todas as etapas ativas.
     const canc = await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/cancel`, { motivo: 'paciente remarcou' });
-    check('cancelar o grupo cancela as 3 etapas', canc.status === 200 && canc.body.etapas_canceladas === 3
-          && canc.body.agendamentos.every((a: any) => a.status === 'cancelado'), canc.body);
+    check('cancelar o grupo cancela as 3 etapas ativas', canc.status === 200 && canc.body.etapas_canceladas === 3
+          && canc.body.agendamentos.every((a: any) => ['cancelado', 'reagendado'].includes(a.status)), canc.body);
+    check('jornada cancelada não se reagenda → 409', (await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/reschedule`,
+      { slot_tokens: opE.etapas.map((e: any) => e.slot_token), motivo: 'de novo' })).body?.erro?.codigo === 'GRUPO_NAO_REAGENDAVEL');
     check('cancelar de novo → 409', (await call('recepcao', 'POST', `/api/v1/appointment-groups/${ag.body.id}/cancel`, { motivo: 'de novo' })).body?.erro?.codigo === 'GRUPO_SEM_ETAPA_ATIVA');
 
     // Cadastro pelo admin.
