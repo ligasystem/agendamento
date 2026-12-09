@@ -344,6 +344,10 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
   - CNES e UF: admin, em **Convênios → Dados TISS do hospital**;
   - código do hospital em cada operadora: no convênio (sem ele vai o CNPJ).
 - Os XSD oficiais da ANS ficam em `docs/tiss/`, e o e2e valida cada guia contra eles. Decisão: ADR-063.
+- **Lote de faturamento:** em **Financeiro → Lote de faturamento TISS**, as contas de convênio realizadas e faturadas viram um lote `ENVIO_LOTE_GUIAS` (guias SP/SADT ou de consulta, até 100 por lote).
+  - Antes de gerar, a tela mostra o que bloqueia cada conta.
+  - Depois, importe o recibo da operadora ou registre o protocolo. Lote recusado ou cancelado devolve as contas, com o mesmo número de guia.
+  - Decisão: ADR-064.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):

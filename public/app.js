@@ -700,16 +700,18 @@ const loadFin = run(async () => {
   }));
   document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = async () => { await doAction('auth', b.dataset.auth); loadFin(); });
   if (['recepcao', 'faturamento', 'admin'].includes(state.me.papel)) loadTiss();
+  $('#loteBox').hidden = !['faturamento', 'admin'].includes(state.me.papel);
+  if (!$('#loteBox').hidden) loadLotes();
 });
 
 // ------------------------------------------------------------------ TISS: guia SP/SADT e resposta da operadora
 const TISS_STATUS = { gerada: 'gerada (enviar à operadora)', em_analise: 'em análise', autorizada: 'autorizada', autorizada_parcial: 'autorizada parcialmente',
   negada: 'negada', aguardando_justificativa: 'aguardando justificativa', aguardando_documentacao: 'aguardando documentação', cancelada: 'cancelada' };
-async function baixarGuia(url, numero) {
+async function baixarGuia(url, numero, nome = `guia-spsadt-${numero}.xml`) {
   const r = await fetch(url, { headers: { authorization: `Bearer ${state.key}` } });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
   const href = URL.createObjectURL(await r.blob());
-  Object.assign(document.createElement('a'), { href, download: `guia-spsadt-${numero}.xml` }).click();
+  Object.assign(document.createElement('a'), { href, download: nome }).click();
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
 }
 const loadTiss = run(async () => {
@@ -766,6 +768,83 @@ $('#tissFile').onchange = run(async (ev) => {
   const r = await api('POST', '/tiss/respostas', { xml });
   toast(`Guia ${r.guia.numero}: ${TISS_STATUS[r.guia.status] ?? r.guia.status}${r.avisos.length ? ` · ${r.avisos.join(' · ')}` : ''}`, r.avisos.length > 0);
   loadFin();
+});
+
+// ------------------------------------------------------------------ TISS: lote de faturamento (ENVIO_LOTE_GUIAS)
+const TIPO_GUIA = { sp_sadt: 'SP/SADT', consulta: 'Consulta' };
+const LOTE_STATUS = { gerado: 'gerado (enviar à operadora)', protocolado: 'protocolado', recusado: 'recusado', cancelado: 'cancelado' };
+let loteContas = [];
+const loadLotes = run(async () => {
+  const [{ contas }, { lotes }] = await Promise.all([api('GET', '/tiss/faturamento'), api('GET', '/tiss/lotes')]);
+  loteContas = contas;
+  const convs = [...new Map(contas.map((c) => [c.convenio_id, c.convenio])).entries()];
+  const atual = $('#loteConv').value;
+  $('#loteConv').innerHTML = convs.length ? convs.map(([id, n]) => `<option value="${id}"${id === atual ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">sem contas prontas</option>';
+  $('#loteGerar').disabled = !convs.length;
+  const falta = (c) => c.pendencias.length
+    ? c.pendencias.map((p) => `<div class="sub">${p.nivel === 'erro' ? '⛔' : '⚠'} ${esc(p.mensagem)}</div>`).join('') : '<span class="muted small">pronta</span>';
+  $('#loteContas').innerHTML = contas.length ? table([
+    ['Atendimento', (c) => `${esc(c.protocolo)}<div class="sub">${esc(c.data)}</div>`],
+    ['Paciente', (c) => `${esc(c.paciente)}<div class="sub">${esc(c.procedimento)}</div>`],
+    ['Convênio', (c) => `${esc(c.convenio)}<div class="sub">${TIPO_GUIA[c.tipo_guia]}</div>`],
+    ['Valor', (c) => brl(c.valor)], ['Conferência', falta],
+  ], contas) : '<p class="muted">Nenhuma conta faturada fora de lote.</p>';
+  $('#loteLista').innerHTML = lotes.length ? table([
+    ['Lote', (l) => `<b>${esc(l.numero)}</b><div class="sub">${esc(l.convenio)} · ${TIPO_GUIA[l.tipo_guia]}</div>`],
+    ['Guias', (l) => `${l.guias} · ${brl(l.total)}`],
+    ['Situação', (l) => `${badge(l.status)}${l.protocolo ? `<div class="sub">protocolo ${esc(l.protocolo)} em ${esc(l.data_protocolo)}</div>` : ''}${
+      l.motivo_recusa ? `<div class="sub">${esc(l.motivo_recusa)}</div>` : ''}${l.motivo_cancelamento ? `<div class="sub">${esc(l.motivo_cancelamento)}</div>` : ''}`],
+    ['', (l) => `<button class="sm" data-lote-xml="${l.id}" data-num="${esc(l.numero)}">Baixar XML</button>${l.status === 'gerado'
+      ? ` <button class="sm" data-lote-prot="${l.id}">Protocolo</button> <button class="sm" data-lote-rec="${l.id}">Recusado</button> <button class="sm" data-lote-can="${l.id}">Cancelar</button>` : ''}`],
+  ], lotes) : '<p class="muted">Nenhum lote gerado ainda.</p>';
+  const porId = (id) => lotes.find((l) => l.id === id);
+  document.querySelectorAll('[data-lote-xml]').forEach((b) => b.onclick = run(() => baixarGuia(`/api/v1/tiss/lotes/${b.dataset.loteXml}/xml`, b.dataset.num, `lote-tiss-${b.dataset.num}.xml`)));
+  document.querySelectorAll('[data-lote-prot]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask(`Protocolo do lote ${porId(b.dataset.loteProt).numero}`, '<p class="muted">Número que a operadora deu ao receber o lote.</p>',
+      [{ name: 'numero', label: 'Número do protocolo', required: true }, { name: 'data', label: 'Data do envio', type: 'date', value: new Date().toLocaleDateString('sv-SE', { timeZone: state.tz }) }]);
+    if (!r) return; await api('POST', `/tiss/lotes/${b.dataset.loteProt}/protocolo`, { numero: r.numero, data: r.data || undefined }); toast('Protocolo registrado'); loadLotes();
+  }));
+  document.querySelectorAll('[data-lote-rec]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask(`Recusa do lote ${porId(b.dataset.loteRec).numero}`, '<p class="muted">A operadora rejeitou o arquivo inteiro: as contas voltam para um novo lote.</p>',
+      [{ name: 'codigo_glosa', label: 'Código da glosa (4 dígitos, opcional)' }, { name: 'motivo', label: 'Motivo', type: 'textarea', rows: 3, required: true }]);
+    if (!r) return; await api('POST', `/tiss/lotes/${b.dataset.loteRec}/recusa`, { codigo_glosa: r.codigo_glosa || undefined, motivo: r.motivo }); toast('Recusa registrada'); loadLotes();
+  }));
+  document.querySelectorAll('[data-lote-can]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask(`Cancelar o lote ${porId(b.dataset.loteCan).numero}`, '<p class="muted">Só antes de enviar à operadora. As contas voltam para um novo lote.</p>',
+      [{ name: 'motivo', label: 'Motivo', type: 'textarea', rows: 3, required: true }]);
+    if (!r) return; await api('POST', `/tiss/lotes/${b.dataset.loteCan}/cancelar`, { motivo: r.motivo }); toast('Lote cancelado'); loadLotes();
+  }));
+});
+$('#loteGerar').onclick = run(async () => {
+  const convenio_id = $('#loteConv').value, tipo_guia = $('#loteTipo').value;
+  const doLote = loteContas.filter((c) => c.convenio_id === convenio_id && c.tipo_guia === tipo_guia);
+  if (!doLote.length) return toast(`Nenhuma conta de ${TIPO_GUIA[tipo_guia]} pronta neste convênio`, true);
+  const l = await api('POST', '/tiss/lotes', { convenio_id, tipo_guia });
+  await baixarGuia(l.xml_url, l.numero, `lote-tiss-${l.numero}.xml`);
+  toast(`Lote ${l.numero}: ${l.guias} guia(s), ${brl(l.total)}${l.fora_do_lote.length ? ` · ${l.fora_do_lote.length} conta(s) com pendência ficaram fora` : ''}${l.restantes ? ` · ${l.restantes} para o próximo lote` : ''}`,
+        l.fora_do_lote.length > 0);
+  loadLotes();
+});
+$('#loteRecibo').onclick = () => $('#loteFile').click();
+$('#loteFile').onchange = run(async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f) return;
+  const bruto = new Uint8Array(await f.arrayBuffer());
+  const xml = new TextDecoder(/encoding=["']utf-8/i.test(new TextDecoder('latin1').decode(bruto.slice(0, 200))) ? 'utf-8' : 'latin1').decode(bruto);
+  let r;
+  try { r = await api('POST', '/tiss/recibos', { xml }); }
+  catch (e) {
+    if (e.code !== 'TISS_INFORME_O_LOTE') throw e;
+    // recusa do arquivo: o recibo não diz qual lote
+    const { lotes } = await api('GET', '/tiss/lotes?status=gerado');
+    if (!lotes.length) throw e;
+    const esc1 = await ask('Qual lote a operadora recusou?', `<p class="muted">${esc(e.message)}</p>`,
+      [{ name: 'lote_id', label: 'Lote', options: lotes.map((l) => [l.id, `${l.numero} · ${l.convenio} · ${TIPO_GUIA[l.tipo_guia]}`]) }]);
+    if (!esc1) return;
+    r = await api('POST', '/tiss/recibos', { xml, lote_id: esc1.lote_id });
+  }
+  toast(`Lote ${r.lote.numero}: ${LOTE_STATUS[r.lote.status]}${r.avisos.length ? ` · ${r.avisos.join(' · ')}` : ''}`, r.avisos.length > 0);
+  loadLotes();
 });
 $('#finStatus').onchange = loadFin; $('#finRefresh').onclick = loadFin;
 

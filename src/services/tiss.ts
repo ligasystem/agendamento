@@ -18,12 +18,12 @@ import { audit } from './audit.js';
 import { updateAuthorization } from './appointments.js';
 
 // ------------------------------------------------------------------ XML: montagem, hash e leitura
-type No = { nome: string; filhos?: No[]; texto?: string };
-const el = (nome: string, conteudo: string | number | (No | null | undefined | false)[]): No =>
+export type No = { nome: string; filhos?: No[]; texto?: string };
+export const el = (nome: string, conteudo: string | number | (No | null | undefined | false)[]): No =>
   Array.isArray(conteudo) ? { nome, filhos: conteudo.filter(Boolean) as No[] } : { nome, texto: String(conteudo) };
 
 /** Só caracteres de ISO-8859-1 (o resto vira "?"), sem quebras, no tamanho do campo. */
-const latin1 = (s: string, max: number) => s.replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7e\xa0-\xff]/g, '?').trim().slice(0, max);
+export const latin1 = (s: string, max: number) => s.replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7e\xa0-\xff]/g, '?').trim().slice(0, max);
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function serializar(n: No, nivel = 0): string {
@@ -35,7 +35,7 @@ const textos = (n: No): string => (n.texto !== undefined ? n.texto : n.filhos!.m
 /** Hash do epílogo: MD5 do conteúdo de todos os elementos (sem as tags), em ordem, menos o epílogo, em ISO-8859-1. */
 export const hashTiss = (partes: No[]) => crypto.createHash('md5').update(Buffer.from(partes.map(textos).join(''), 'latin1')).digest('hex');
 
-function mensagem(cabecalho: No, corpo: No) {
+export function mensagem(cabecalho: No, corpo: No) {
   const hash = hashTiss([cabecalho, corpo]);
   const xml = `<?xml version="1.0" encoding="ISO-8859-1"?>\n<ans:mensagemTISS xmlns:ans="http://www.ans.gov.br/padroes/tiss/schemas">\n`
     + serializar(cabecalho, 1) + serializar(corpo, 1) + serializar(el('epilogo', [el('hash', hash)]), 1) + '</ans:mensagemTISS>\n';
@@ -43,7 +43,7 @@ function mensagem(cabecalho: No, corpo: No) {
 }
 
 /** Leitor mínimo de XML (elementos, texto, CDATA, entidades); ignora atributos, prefixos, comentários e declarações. */
-type Lido = { nome: string; filhos: Lido[]; texto: string };
+export type Lido = { nome: string; filhos: Lido[]; texto: string };
 export function lerXml(xml: string): Lido {
   const raiz: Lido = { nome: '#', filhos: [], texto: '' };
   const pilha = [raiz];
@@ -64,12 +64,12 @@ export function lerXml(xml: string): Lido {
   if (pilha.length !== 1) throw new AppError(422, 'XML_INVALIDO', 'XML incompleto (elemento sem fechamento)');
   return raiz;
 }
-const achar = (n: Lido, nome: string): Lido | undefined => {
+export const achar = (n: Lido, nome: string): Lido | undefined => {
   for (const f of n.filhos) { if (f.nome === nome) return f; const r = achar(f, nome); if (r) return r; }
 };
-const todos = (n: Lido, nome: string, out: Lido[] = []): Lido[] => { for (const f of n.filhos) { if (f.nome === nome) out.push(f); todos(f, nome, out); } return out; };
-const txt = (n: Lido | undefined) => n?.texto.trim() || undefined;
-const textosLidos = (n: Lido): string => (n.filhos.length ? n.filhos.map(textosLidos).join('') : n.texto.trim());
+export const todos = (n: Lido, nome: string, out: Lido[] = []): Lido[] => { for (const f of n.filhos) { if (f.nome === nome) out.push(f); todos(f, nome, out); } return out; };
+export const txt = (n: Lido | undefined) => n?.texto.trim() || undefined;
+export const textosLidos = (n: Lido): string => (n.filhos.length ? n.filhos.map(textosLidos).join('') : n.texto.trim());
 
 // ------------------------------------------------------------------ dados do hospital para o TISS
 export const configSchema = z.object({
@@ -158,8 +158,13 @@ function conferir(r: any, b: Pick<z.infer<typeof gerarSchema>, 'solicitante'>, h
   return p;
 }
 
-const hojeEm = (tz: string) => new Date().toLocaleDateString('sv-SE', { timeZone: tz });
-const horaEm = (tz: string) => new Date().toLocaleTimeString('sv-SE', { timeZone: tz, hour12: false });
+/** Próximo número de guia do prestador: um só sequencial para solicitações (tiss_guides) e cobranças (lotes). */
+export async function proximaGuia(db: Db, tenantId: string) {
+  await db.query(`SELECT pg_advisory_xact_lock(hashtext('tiss:' || $1))`, [tenantId]);
+  return (await db.query(`SELECT greatest((SELECT max(seq) FROM tiss_guides), (SELECT max(guide_seq) FROM tiss_batch_items), 0) + 1 AS n`)).rows[0].n as number;
+}
+export const hojeEm = (tz: string) => new Date().toLocaleDateString('sv-SE', { timeZone: tz });
+export const horaEm = (tz: string) => new Date().toLocaleTimeString('sv-SE', { timeZone: tz, hour12: false });
 
 /** Atendimentos de convênio esperando autorização, com a guia (se já gerada) e o que falta para gerar. */
 export async function pendentes(db: Db, insurerId?: string) {
@@ -188,10 +193,7 @@ export async function gerarGuia(db: Db, ctx: Ctx, b: z.infer<typeof gerarSchema>
 
   // número da guia do prestador: sequencial por hospital; gerar de novo (dados corrigidos) mantém o número
   let seq = r.seq as number | null;
-  if (!seq) {
-    await db.query(`SELECT pg_advisory_xact_lock(hashtext('tiss:' || $1))`, [ctx.tenantId]);
-    seq = (await db.query(`SELECT coalesce(max(seq), 0) + 1 AS n FROM tiss_guides`)).rows[0].n as number;
-  }
+  if (!seq) seq = await proximaGuia(db, ctx.tenantId);
   const numero = String(seq).padStart(8, '0');
   const prestador = r.tiss_provider_code ? el('codigoPrestadorNaOperadora', latin1(r.tiss_provider_code, 14)) : el('cnpjContratado', r.cnpj);
   const c = b.solicitante

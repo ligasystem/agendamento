@@ -239,6 +239,20 @@
           <div id="tissPend"></div>
           <h4>Guias geradas</h4>
           <div id="tissGuias"></div>
+          <div id="loteBox" hidden>
+            <h3>Lote de faturamento TISS (cobrança)</h3>
+            <div class="toolbar">
+              <select id="loteConv" aria-label="Convênio do lote"></select>
+              <select id="loteTipo" aria-label="Tipo de guia"><option value="sp_sadt">Guias SP/SADT (exames e terapias)</option><option value="consulta">Guias de consulta</option></select>
+              <button id="loteGerar">Gerar lote</button>
+              <button id="loteRecibo">Importar recibo da operadora (XML)</button>
+              <input type="file" id="loteFile" accept=".xml,application/xml,text/xml" hidden>
+            </div>
+            <p class="muted small">Contas de convênio realizadas e faturadas viram guias de cobrança (até 100 por lote, um convênio e um tipo de guia por vez). Envie o XML pelo portal da operadora e importe o recibo, ou registre o protocolo à mão. Lote recusado ou cancelado devolve as contas para um novo lote, com o mesmo número de guia.</p>
+            <div id="loteContas"></div>
+            <h4>Lotes</h4>
+            <div id="loteLista"></div>
+          </div>
         </div>
       </section>
       <!-- SUS APAC (oncologia) -->

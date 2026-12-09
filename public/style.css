@@ -264,3 +264,7 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; pad
 .ct-dre .ct-g td { font-weight: 600; background: #f7f8fa; }
 .ct-dre .ct-t td { font-weight: 700; border-top: 2px solid #ccd; }
 .ct-bp { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1em; }
+/* lote TISS */
+.b-gerado { background: var(--warn-bg); color: var(--warn); }
+.b-protocolado { background: var(--ok-bg); color: var(--ok); }
+.b-recusado { background: var(--err-bg); color: var(--err); }
