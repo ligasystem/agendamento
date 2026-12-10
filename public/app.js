@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1295,6 +1295,41 @@ const loadBillingPanel = run(async () => {
   ], r.por_convenio);
 });
 ['#fpConvenio', '#fpDe', '#fpAte'].forEach((s) => $(s).onchange = loadBillingPanel); $('#fpRefresh').onclick = loadBillingPanel;
+
+// ------------------------------------------------------------------ análise de glosas (ADR-068)
+const SUGESTAO_GL = { recorrer: '↩ Recorrer', nao_insistir: '✋ Não insistir', corrigir_na_origem: '🔧 Corrigir na origem' };
+const loadDenialAnalysis = run(async () => {
+  const qs = new URLSearchParams();
+  for (const [k, id] of [['de', '#gaDe'], ['ate', '#gaAte'], ['convenio_id', '#gaConvenio']]) if ($(id).value) qs.set(k, $(id).value);
+  const r = await api('GET', `/faturamento/glosas/analise?${qs}`);
+  if (!$('#gaDe').value) { $('#gaDe').value = r.periodo.de; $('#gaAte').value = r.periodo.ate; }
+  if ($('#gaConvenio').options.length === 1) $('#gaConvenio').insertAdjacentHTML('beforeend', r.convenios.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''));
+  const t = r.total, pct = (v) => (v === null ? '—' : `${v.toLocaleString('pt-BR')}%`);
+  $('#gaResumo').innerHTML = `<div><b>${brl(t.faturado)}</b>faturado (${t.contas_faturadas} contas)</div><div><b>${brl(t.glosado)}</b>glosado (${pct(t.taxa_glosa)}) em ${t.glosas} glosa(s)</div>
+    <div><b>${brl(t.recuperado)}</b>recuperado (${pct(t.taxa_reversao)} das decididas)</div><div><b>${brl(t.perdido)}</b>perdido</div>
+    <div><b>${brl(t.em_disputa)}</b>em disputa</div><div><b>${brl(t.aceitas_sem_recurso.valor)}</b>aceito sem recurso (${t.aceitas_sem_recurso.glosas})</div>`;
+  // motivos: uma barra por motivo, comprimento = valor glosado (uma série; valor e participação escritos ao lado)
+  const max = Math.max(...r.motivos.map((m) => m.glosado), 1);
+  $('#gaMotivos').innerHTML = r.motivos.length ? `<div class="fp-funil" role="table" aria-label="Motivos de glosa por valor glosado">${r.motivos.map((m) => `
+    <div class="ga-motivo" role="row">
+      <div class="fp-linha"><span class="fp-rot" role="cell" title="${esc(m.motivos_digitados.map((x) => `${x.texto} (${x.glosas})`).join(' · '))}">${m.pareto ? '★ ' : ''}${m.codigo ? `<b>${esc(m.codigo)}</b> ` : ''}${esc(m.descricao)}</span>
+        <span class="fp-trilho" role="cell"><span class="fp-barra" style="width:${Math.max(0.6, (m.glosado / max) * 100)}%"></span></span>
+        <span class="fp-val" role="cell"><b>${brl(m.glosado)}</b> · ${pct(m.participacao)} · ${m.glosas} glosa(s)</span></div>
+      <div class="sub">${esc(({ administrativa: 'Administrativa', tecnica: 'Técnica', linear: 'Linear' })[m.categoria] ?? '')} · ${m.recorridas} recorrida(s), ${m.decididas} decidida(s), reversão ${pct(m.taxa_reversao)} · perdido ${brl(m.perdido)} · em disputa ${brl(m.em_disputa)}
+        · ${m.convenios.slice(0, 3).map((c) => `${esc(c.nome)} ${brl(c.glosado)}`).join(', ')}</div>
+      ${m.sugestoes.map((x) => `<div class="ga-sug ga-${x.tipo}"><b>${SUGESTAO_GL[x.tipo] ?? x.tipo}:</b> ${esc(x.texto)}</div>`).join('')}
+    </div>`).join('')}</div>` : '<p class="muted">Nenhuma glosa nas contas faturadas no período.</p>';
+  const principal = (x) => (x.motivo_principal ? `${x.motivo_principal.codigo ? `<b>${esc(x.motivo_principal.codigo)}</b> ` : ''}${esc(x.motivo_principal.descricao)}` : '—');
+  const cols = (rotulo, nome) => [[rotulo, nome], ['Faturado', (x) => `${brl(x.faturado)}<div class="sub">${x.contas_faturadas} conta(s)</div>`],
+    ['Glosado', (x) => `${brl(x.glosado)}<div class="sub">${x.glosas} glosa(s) em ${x.contas} conta(s)</div>`], ['Taxa de glosa', (x) => `<b>${pct(x.taxa_glosa)}</b>`],
+    ['Reversão', (x) => pct(x.taxa_reversao)], ['Perdido', (x) => brl(x.perdido)], ['Motivo principal', principal]];
+  const comGlosa = (xs) => xs.filter((x) => x.glosas > 0);
+  $('#gaConv').innerHTML = table(cols('Convênio', (x) => esc(x.nome)), r.por_convenio);
+  $('#gaProc').innerHTML = comGlosa(r.por_procedimento).length ? table(cols('Procedimento', (x) => `${esc(x.nome)}<div class="sub">${esc(x.codigo)}</div>`), comGlosa(r.por_procedimento)) : '<p class="muted">Nenhum procedimento com glosa.</p>';
+  $('#gaProf').innerHTML = comGlosa(r.por_profissional).length ? table(cols('Profissional', (x) => esc(x.nome)), comGlosa(r.por_profissional)) : '<p class="muted">Nenhum profissional com glosa.</p>';
+  $('#gaMes').innerHTML = table(cols('Mês', (x) => esc(x.mes.split('-').reverse().join('/'))), r.por_mes);
+});
+['#gaConvenio', '#gaDe', '#gaAte'].forEach((s) => $(s).onchange = loadDenialAnalysis); $('#gaRefresh').onclick = loadDenialAnalysis;
 
 // ------------------------------------------------------------------ recurso de glosa TISS (ADR-066)
 const loadTissAppeals = run(async () => {

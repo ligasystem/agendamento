@@ -358,6 +358,11 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
   - Valores: faturado, pago, glosado, recuperado e a receber, e o prazo médio de recebimento.
   - Também lista o que está parado: autorização pendente, prazo de recurso, lote ou recurso sem protocolo, conta sem demonstrativo.
   - Decisão: ADR-067.
+- **Análise de glosas:** a aba **Análise de glosas** mostra de onde vêm as glosas das contas faturadas no período.
+  - Por motivo: código e descrição oficial da Tabela 38 da TUSS. Os motivos que somam 80% do valor glosado vêm marcados.
+  - Também por convênio, procedimento, profissional e mês, com taxa de glosa sobre o faturado e taxa de reversão nos recursos.
+  - Para cada motivo, uma sugestão: recorrer (os recursos costumam ser revertidos), não insistir (quase nunca revertem) ou corrigir na origem (glosa administrativa que se repete).
+  - Decisão: ADR-068.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):
