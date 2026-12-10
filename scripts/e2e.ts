@@ -4374,6 +4374,36 @@ async function main() {
     const xAud = await q1(`SELECT entity_id, diff->>'linhas' AS linhas FROM audit_logs WHERE entity = 'exportacao' ORDER BY created_at`);
     check('cada exportação fica na auditoria (qual, filtros e linhas)', ['painel_faturamento', 'analise_glosas_motivo', 'analise_glosas_procedimento', 'extrato_bancario', 'retencoes_convenio', 'retencoes_creditos']
           .every((k) => xAud.some((a: any) => a.entity_id === k)) && xAud.find((a: any) => a.entity_id === 'painel_faturamento')?.linhas === '2', xAud);
+
+    section('98q. Planilhas da contabilidade: diário, balancete, razão, DRE e balanço');
+    check('recepção não baixa os livros contábeis → 403', (await baixar(`/accounting/reports/trial-balance.csv?de=${rtComp}&ate=${rtComp}`, 'recepcao')).status === 403);
+    const xDi = await baixar(`/accounting/entries.csv?competencia=${rtComp}&origem=retencao_convenio`);
+    const xDiRet = xDi.linhas.filter((l) => l[4] === '1.1.04.001');
+    check('diário em CSV: uma linha por partida, filtro de origem, débito da retenção e situação do estornado', xDi.status === 200 && xDi.bom && xDi.linhas[0][0] === 'Data'
+          && xDi.nome === `ligasystem-diario-${rtComp}-retencao_convenio.csv` && xDi.total === xDi.linhas.length - 1 && xDi.linhas.slice(1).every((l) => l[2] === 'Retenções na fonte (convênio)' || l[2] === 'Estorno' || l[2].length > 0)
+          && xDiRet.some((l) => l[6] === '52,28' && l[9] === 'lançado') && xDiRet.some((l) => /^estornado por /.test(l[9])), [xDi.nome, xDi.total, xDiRet]);
+    const xBl = await baixar(`/accounting/reports/trial-balance.csv?de=${rtComp}&ate=${rtComp}`);
+    const xBlTot = xBl.linhas.at(-1)!, xBlRet = xBl.linhas.find((l) => l[0] === '1.1.04.001');
+    check('balancete em CSV: contas com movimento, código "1.1" como texto, saldo da retenção e linha de total que fecha', xBl.status === 200 && xBl.nome === `ligasystem-balancete-${rtComp}.csv`
+          && xBlRet?.[8] === '52,28' && xBl.linhas.some((l) => l[0] === '1.1') && xBlTot[0] === 'TOTAL' && xBlTot[1] === 'Débitos = créditos' && xBlTot[6] === xBlTot[7] && xBl.total === rtBl.contas.length, [xBlRet, xBlTot]);
+    const rtConta = rtBl.contas.find((c: any) => c.codigo === '1.1.04.001');
+    const xRz = await baixar(`/accounting/reports/ledger.csv?conta_id=${rtConta.id}&de=${rtComp}&ate=${rtComp}`);
+    check('razão em CSV: saldo anterior, movimentos e saldo final da conta', xRz.status === 200 && xRz.nome === `ligasystem-razao-1.1.04.001-${rtComp}.csv`
+          && xRz.linhas[1][2] === 'Saldo anterior' && xRz.linhas.at(-1)![2] === 'Saldo final' && xRz.linhas.at(-1)![7] === '52,28' && xRz.total === xRz.linhas.length - 3, xRz.linhas);
+    check('razão de conta sintética → 422', (await baixar(`/accounting/reports/ledger.csv?conta_id=${rtBl.contas.find((c: any) => c.codigo === '1.1.04').id}&de=${rtComp}&ate=${rtComp}`)).status === 422);
+    const rtDre = (await ct_get(`/reports/income?de=${rtComp}&ate=${rtComp}`)).body;
+    const xDr = await baixar(`/accounting/reports/income.csv?de=${rtComp}&ate=${rtComp}`);
+    const xDrRes = xDr.linhas.find((l) => l[2] === 'Resultado do período');
+    check('DRE em CSV: grupos, contas e subtotais com o mesmo resultado da tela', xDr.status === 200 && xDr.linhas[0].join() === 'Linha,Conta,Descrição,Valor'
+          && xDr.linhas.some((l) => l[0] === 'grupo' && l[1] === '4.1') && Number(xDrRes?.[3]?.replace(',', '.')) === rtDre.resultado, [xDrRes, rtDre?.resultado, xDr.linhas.slice(0, 3)]);
+    const rtBp = (await ct_get(`/reports/balance-sheet?competencia=${rtComp}`)).body;
+    const xBp = await baixar(`/accounting/reports/balance-sheet.csv?competencia=${rtComp}`);
+    check('balanço em CSV: ativo, passivo, PL com o resultado do exercício e passivo + PL', xBp.status === 200 && xBp.nome === `ligasystem-balanco-${rtComp}.csv`
+          && Number(xBp.linhas.find((l) => l[2] === 'Total do ativo')?.[4]?.replace(',', '.')) === rtBp.ativo.total
+          && xBp.linhas.some((l) => l[2].startsWith('Resultado do exercício')) && /fecha com o ativo/.test(xBp.linhas.at(-1)![2]) === rtBp.fechado, xBp.linhas.slice(-4));
+    check('competência inválida → 400', (await baixar('/accounting/reports/balance-sheet.csv?competencia=2026-13')).status === 400);
+    const xAc = await q1(`SELECT entity_id FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%'`);
+    check('livros contábeis exportados ficam na auditoria', ['contabil_diario', 'contabil_balancete', 'contabil_razao', 'contabil_dre', 'contabil_balanco'].every((k) => xAc.some((a: any) => a.entity_id === k)), xAc);
   }
 
   section('99. Desempenho: consultas por leitura');

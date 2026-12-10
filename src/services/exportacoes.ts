@@ -2,6 +2,7 @@
  * Exportação em planilha (CSV) das telas financeiras (ADR-071): painel do faturamento, análise de glosas, extrato bancário
  * conciliado e retenções na fonte. Cada uma reaproveita o relatório da tela (os mesmos números) e fica na auditoria
  * (quem, quando, qual e com que filtros), porque o extrato e a análise podem citar pacientes e profissionais.
+ * Também os livros e demonstrações da contabilidade para o contador (ADR-072): diário, balancete, razão, DRE e balanço.
  */
 import { z } from 'zod';
 import type { Db } from '../db.js';
@@ -11,7 +12,7 @@ import { audit } from './audit.js';
 import { painel, painelSchema } from './painelFaturamento.js';
 import { analiseGlosas, analiseSchema } from './analiseGlosas.js';
 import { extrato, extratoSchema } from './banco.js';
-import { retencoes, periodoSchema } from './contabilidade.js';
+import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema } from './contabilidade.js';
 
 export type Arquivo = { nome: string; csv: string; linhas: number };
 const ETAPAS = ['sem_lote', 'em_lote', 'protocolado', 'com_retorno', 'quitada'] as const;
@@ -96,4 +97,82 @@ export async function retencoesCsv(db: Db, ctx: Ctx, q: z.infer<typeof retencoes
     : [r.creditos, [['Data', (c) => c.data], ['Conta bancária', (c) => c.conta], ['Convênio', (c) => c.convenio], ['Demonstrativos', (c) => c.demonstrativos], ...valores]];
   await registrar(db, ctx, `retencoes_${q.nivel}`, { de: q.de, ate: q.ate }, linhas.length);
   return { nome: `ligasystem-retencoes-${q.nivel}-${q.de}-a-${q.ate}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
+}
+
+// ---------------------------------------------------------------- contabilidade (ADR-072): o que o contador pede todo mês
+const situacaoLanc = (e: any) => (e.situacao === 'estornado' ? `estornado por ${e.estornado_por ?? ''}`.trim() : e.estorno_de ? `estorno de ${e.estorno_de}` : 'lançado');
+
+/** Livro diário da competência: uma linha por partida, para conferir débito = crédito em cada lançamento. */
+export const diarioCsvSchema = listaSchema;
+export async function diarioCsv(db: Db, ctx: Ctx, q: z.infer<typeof diarioCsvSchema>): Promise<Arquivo> {
+  const r = await listarLancamentos(db, ctx, q);
+  const linhas = r.lancamentos.flatMap((e) => e.partidas.map((p) => ({ e, p })));
+  const cols: Coluna<{ e: any; p: any }>[] = [
+    ['Data', (x) => x.e.data], ['Lançamento', (x) => x.e.codigo], ['Origem', (x) => x.e.origem_nome], ['Histórico', (x) => x.e.historico],
+    ['Conta', (x) => x.p.conta.codigo, 'texto'], ['Nome da conta', (x) => x.p.conta.nome], ['Débito', (x) => x.p.debito], ['Crédito', (x) => x.p.credito],
+    ['Complemento', (x) => x.p.memo], ['Situação', (x) => situacaoLanc(x.e)], ['Motivo do estorno', (x) => x.e.motivo_estorno],
+  ];
+  await registrar(db, ctx, 'contabil_diario', { competencia: r.competencia, origem: q.origem ?? null }, linhas.length);
+  return { nome: `ligasystem-diario-${r.competencia}${q.origem ? `-${q.origem}` : ''}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
+}
+
+const periodoNome = (de: string, ate: string) => (de === ate ? de : `${de}-a-${ate}`);
+
+export const balanceteCsvSchema = periodoSchema;
+export async function balanceteCsv(db: Db, ctx: Ctx, q: z.infer<typeof balanceteCsvSchema>): Promise<Arquivo> {
+  const r = await balancete(db, ctx, q);
+  const linhas: any[] = [...r.contas, { codigo: 'TOTAL', nome: r.totais.fechado ? 'Débitos = créditos' : 'NÃO FECHA', debitos: r.totais.debitos, creditos: r.totais.creditos, saldo_anterior: null, saldo_atual: null }];
+  const cols: Coluna<any>[] = [
+    ['Conta', (c) => c.codigo, 'texto'], ['Nome', (c) => c.nome], ['Tipo', (c) => c.tipo], ['Natureza', (c) => c.natureza], ['Nível', (c) => c.nivel],
+    ['Saldo anterior', (c) => c.saldo_anterior], ['Débitos', (c) => c.debitos], ['Créditos', (c) => c.creditos], ['Saldo atual', (c) => c.saldo_atual],
+  ];
+  await registrar(db, ctx, 'contabil_balancete', q, r.contas.length);
+  return { nome: `ligasystem-balancete-${periodoNome(q.de, q.ate)}.csv`, csv: paraCsv(cols, linhas), linhas: r.contas.length };
+}
+
+export const razaoCsvSchema = razaoSchema;
+export async function razaoCsv(db: Db, ctx: Ctx, q: z.infer<typeof razaoCsvSchema>): Promise<Arquivo> {
+  const r = await razao(db, ctx, q);
+  const linhas: any[] = [{ data: null, codigo: null, historico: 'Saldo anterior', saldo: r.saldo_anterior }, ...r.movimentos,
+    { data: null, codigo: null, historico: 'Saldo final', saldo: r.saldo_final }];
+  const cols: Coluna<any>[] = [
+    ['Data', (m) => m.data], ['Lançamento', (m) => m.codigo], ['Histórico', (m) => m.historico], ['Origem', (m) => m.origem], ['Complemento', (m) => m.memo],
+    ['Débito', (m) => m.debito], ['Crédito', (m) => m.credito], ['Saldo', (m) => m.saldo],
+  ];
+  await registrar(db, ctx, 'contabil_razao', { ...q, conta: r.conta.codigo }, r.movimentos.length);
+  return { nome: `ligasystem-razao-${r.conta.codigo}-${periodoNome(q.de, q.ate)}.csv`, csv: paraCsv(cols, linhas), linhas: r.movimentos.length };
+}
+
+/** DRE em linhas: grupo, contas do grupo e os subtotais na ordem da tela. */
+export const dreCsvSchema = periodoSchema;
+export async function dreCsv(db: Db, ctx: Ctx, q: z.infer<typeof dreCsvSchema>): Promise<Arquivo> {
+  const r = await dre(db, ctx, q);
+  type L = { linha: string; codigo: string | null; nome: string; valor: number | null };
+  const bloco = (g: any): L[] => [{ linha: 'grupo', codigo: g.codigo, nome: g.nome, valor: g.valor }, ...g.contas.map((c: any) => ({ linha: 'conta', codigo: c.codigo, nome: c.nome, valor: c.valor }))];
+  const sub = (nome: string, valor: number | null): L => ({ linha: 'subtotal', codigo: null, nome, valor });
+  const linhas: L[] = [
+    ...r.receitas.flatMap(bloco), sub('Receita total', r.total_receitas), sub('Resultado bruto (receitas − custos dos serviços)', r.resultado_bruto),
+    ...r.despesas.flatMap(bloco), sub('Custos e despesas', r.total_custos_despesas), sub('Resultado do período', r.resultado), sub('Margem (%)', r.margem_pct),
+  ];
+  const cols: Coluna<L>[] = [['Linha', (l) => l.linha], ['Conta', (l) => l.codigo, 'texto'], ['Descrição', (l) => l.nome], ['Valor', (l) => l.valor]];
+  await registrar(db, ctx, 'contabil_dre', q, linhas.length);
+  return { nome: `ligasystem-dre-${periodoNome(q.de, q.ate)}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
+}
+
+export const balancoCsvSchema = balancoSchema;
+export async function balancoCsv(db: Db, ctx: Ctx, q: z.infer<typeof balancoCsvSchema>): Promise<Arquivo> {
+  const r = await balanco(db, ctx, q);
+  type L = { grupo: string; codigo: string | null; nome: string; nivel: number | null; saldo: number };
+  const de = (grupo: string, g: { contas: any[] }): L[] => g.contas.map((c) => ({ grupo, codigo: c.codigo, nome: c.nome, nivel: c.nivel, saldo: c.saldo }));
+  const linhas: L[] = [
+    ...de('Ativo', r.ativo), { grupo: 'Ativo', codigo: null, nome: 'Total do ativo', nivel: null, saldo: r.ativo.total },
+    ...de('Passivo', r.passivo), { grupo: 'Passivo', codigo: null, nome: 'Total do passivo', nivel: null, saldo: r.passivo.total },
+    ...de('Patrimônio líquido', r.patrimonio_liquido),
+    { grupo: 'Patrimônio líquido', codigo: null, nome: 'Resultado do exercício (receitas − despesas)', nivel: null, saldo: r.patrimonio_liquido.resultado_do_exercicio },
+    { grupo: 'Patrimônio líquido', codigo: null, nome: 'Total do patrimônio líquido', nivel: null, saldo: r.patrimonio_liquido.total },
+    { grupo: 'Passivo + PL', codigo: null, nome: r.fechado ? 'Passivo + patrimônio líquido (fecha com o ativo)' : 'Passivo + patrimônio líquido (NÃO FECHA)', nivel: null, saldo: r.passivo_mais_pl },
+  ];
+  const cols: Coluna<L>[] = [['Grupo', (l) => l.grupo], ['Conta', (l) => l.codigo, 'texto'], ['Nome', (l) => l.nome], ['Nível', (l) => l.nivel], ['Saldo', (l) => l.saldo]];
+  await registrar(db, ctx, 'contabil_balanco', { competencia: q.competencia, ate: r.ate }, linhas.length);
+  return { nome: `ligasystem-balanco-${q.competencia}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
 }

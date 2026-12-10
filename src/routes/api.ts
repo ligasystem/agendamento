@@ -932,6 +932,26 @@ api.get('/accounting/reports/withholdings.csv', allow('faturamento'), h(async (r
   const q = exp.retencoesCsvSchema.parse(req.query);
   enviarCsv(res, await tx(req, (db) => exp.retencoesCsv(db, req.ctx, q)));
 }));
+api.get('/accounting/entries.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.diarioCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.diarioCsv(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/trial-balance.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.balanceteCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.balanceteCsv(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/ledger.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.razaoCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.razaoCsv(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/income.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.dreCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.dreCsv(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/balance-sheet.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.balancoCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.balancoCsv(db, req.ctx, q)));
+}));
 // análise de glosas por motivo, convênio, procedimento e profissional (ADR-068)
 api.get('/faturamento/glosas/analise', allow('faturamento'), h(async (req, res) => {
   const q = analiseGlosasSchema.parse(req.query);

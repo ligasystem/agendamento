@@ -2807,7 +2807,7 @@ const loadAccounting = run(async () => {
   ctState.contas = pl.contas;
   $('#ctPlano').hidden = !(ctAdm() && p.plano_vazio);
   $('#ctCompletar').hidden = !(ctAdm() && !p.plano_vazio && p.integracao_sem_conta.length);
-  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar']) $(id).hidden = p.plano_vazio;
+  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar', '#ctCsv']) $(id).hidden = p.plano_vazio;
   $('#ctReabrir').hidden = !ctAdm() || p.plano_vazio; $('#ctNovaConta').hidden = !ctAdm() || p.plano_vazio;
   if (p.plano_vazio) {
     $('#ctResumo').innerHTML = '<div class="warn"><b>Plano vazio</b>carregue o plano de contas padrão (admin)</div>';
@@ -2824,6 +2824,7 @@ const loadAccounting = run(async () => {
     <div class="${p.balancete_fechado ? '' : 'err'}"><b>${p.balancete_fechado ? 'fechado' : 'NÃO fecha'}</b>balancete (débitos × créditos)</div>
     <div class="${per?.situacao === 'fechado' ? '' : 'warn'}"><b>${per?.situacao ?? 'aberto'}</b>competência ${fmtComp(comp)}</div>`;
   const vis = $('#ctVisao').value, alvo = $('#ctConteudo');
+  $('#ctCsv').hidden = !CT_CSV[vis];
   if (vis === 'lancamentos') {
     const l = await api('GET', `/accounting/entries?competencia=${comp}${$('#ctOrigem').value ? `&origem=${$('#ctOrigem').value}` : ''}`);
     alvo.innerHTML = l.lancamentos.length ? table([
@@ -2919,6 +2920,19 @@ const loadAccounting = run(async () => {
   }
 });
 $('#ctRefresh').onclick = loadAccounting;
+// planilha da visão atual (ADR-072): o diário respeita o filtro de origem; o razão, a conta escolhida
+const CT_CSV = {
+  lancamentos: (c) => `/accounting/entries.csv?competencia=${c}${$('#ctOrigem').value ? `&origem=${$('#ctOrigem').value}` : ''}`,
+  balancete: (c) => `/accounting/reports/trial-balance.csv?de=${c}&ate=${c}`,
+  razao: (c) => (ctState.razao ? `/accounting/reports/ledger.csv?conta_id=${ctState.razao}&de=${c}&ate=${c}` : null),
+  dre: (c) => `/accounting/reports/income.csv?de=${c}&ate=${c}`,
+  balanco: (c) => `/accounting/reports/balance-sheet.csv?competencia=${c}`,
+};
+$('#ctCsv').onclick = run(async () => {
+  const url = CT_CSV[$('#ctVisao').value]?.($('#ctComp').value);
+  if (!url) return toast('Escolha a conta do razão');
+  await baixarCsv(url);
+});
 $('#ctComp').onchange = loadAccounting; $('#ctVisao').onchange = () => { $('#ctOrigem').hidden = $('#ctVisao').value !== 'lancamentos'; loadAccounting(); }; $('#ctOrigem').onchange = loadAccounting;
 $('#ctCompletar').onclick = run(async () => {
   const r = await api('POST', '/accounting/accounts/default/complete', {});
