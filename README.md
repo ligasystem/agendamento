@@ -164,6 +164,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Eliminação mostra a guarda obrigatória do prontuário (20 anos desde o último registro, Lei 13.787/2018); o sistema não apaga dados clínicos.
   - Consentimentos por finalidade não essencial; a oposição ao WhatsApp não essencial tira o paciente dos lembretes de cobrança.
   - Relatório do titular (JSON) com cadastro, atendimentos, compartilhamentos e histórico de acesso e alteração. Ver ADR-086.
+- **NFS-e:** controle das notas fiscais de serviço emitidas no Emissor Nacional (gratuito, sem certificado digital aqui).
+  - DPS com série e número próprios: particular (uma por conta paga, em nome do responsável financeiro ou do paciente) e convênio (uma por operadora no período, com as guias).
+  - ISS pela alíquota configurada, ISS retido, IRRF e CSRF do convênio; a tela "Emitir" mostra os campos prontos para copiar, e o faturamento registra o número e a chave da nota.
+  - Cancelamento (nota emitida só pelo admin), estorno de recebimento bloqueado com nota emitida, painel do mês e livro em CSV para o contador. Ver ADR-087.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

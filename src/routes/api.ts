@@ -55,6 +55,7 @@ import * as hon from '../services/honorarios.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as dmed from '../services/dmed.js';
+import * as nfse from '../services/nfse.js';
 import * as cob from '../services/cobranca.js';
 import * as lgpd from '../services/lgpd.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
@@ -886,6 +887,41 @@ api.post('/dmed/file', allow('faturamento'), h(async (req, res) => {
   const out = await tx(req, (db) => dmed.arquivo(db, req.ctx, b));
   res.set('content-type', 'text/plain; charset=iso-8859-1').set('content-disposition', `attachment; filename="${out.nome}"`)
      .set('x-total-responsaveis', String(out.responsaveis)).set('x-sha256', out.sha256).send(out.conteudo);
+}));
+// NFS-e (ADR-087): DPS montada aqui, emitida no Emissor Nacional; número e chave voltam para cá
+api.get('/nfse/config', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => nfse.verConfig(db, req.ctx))); }));
+api.put('/nfse/config', allow('admin'), h(async (req, res) => {
+  const b = nfse.configSchema.parse(req.body);
+  res.json(await tx(req, (db) => nfse.salvarConfig(db, req.ctx, b)));
+}));
+api.get('/nfse', allow('faturamento'), h(async (req, res) => {
+  const q = nfse.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => nfse.listar(db, req.ctx, q)));
+}));
+api.post('/nfse', allow('faturamento'), h(async (req, res) => {
+  const b = nfse.gerarSchema.parse(req.body);
+  const out = await tx(req, (db) => nfse.gerar(db, req.ctx, b));
+  res.status(out.simulacao ? 200 : 201).json(out);
+}));
+api.get('/nfse/book', allow('faturamento'), h(async (req, res) => {
+  const { mes } = nfse.mesSchema.parse(req.query);
+  const out = await tx(req, (db) => nfse.livro(db, req.ctx, mes));
+  res.set('content-type', 'text/csv; charset=utf-8').set('content-disposition', `attachment; filename="${out.nome}"`)
+     .set('x-total-notas', String(out.notas)).send(out.conteudo);
+}));
+api.get('/nfse/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => nfse.ver(db, req.ctx, id)));
+}));
+api.post('/nfse/:id/issued', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = nfse.emitidaSchema.parse(req.body);
+  res.json(await tx(req, (db) => nfse.registrarEmissao(db, req.ctx, id, b)));
+}));
+api.post('/nfse/:id/cancel', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = nfse.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => nfse.cancelar(db, req.ctx, id, b)));
 }));
 // recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
 api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));

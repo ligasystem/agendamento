@@ -71,6 +71,7 @@
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
         <button data-tab="cobranca" data-apac-fat>Cobrança</button>
         <button data-tab="dmed" data-apac-fat>DMED</button>
+        <button data-tab="nfse" data-apac-fat>NFS-e</button>
         <button data-tab="contabilidade" data-apac-fat>Contabilidade</button>
         <button data-tab="custos" data-apac-fat>Custos</button>
         <button data-tab="orcamento" data-apac-fat>Orçamento</button>
@@ -569,6 +570,21 @@
         <p class="muted small">Atendimentos particulares realizados e não pagos, pela idade da dívida (dias desde o atendimento mais antigo). O lembrete vai pelo WhatsApp (LigaZap) só com valor e datas, no máximo um a cada 3 dias por paciente.</p>
         <div id="cbResumo" class="ld-resumo"></div>
         <div id="cbList"></div>
+      </section>
+
+      <section id="tab-nfse" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">Mês <input type="month" id="nfMes"></label>
+          <select id="nfSit"><option value="">Todas</option><option value="pendente">Pendentes</option><option value="emitida">Emitidas</option><option value="cancelada">Canceladas</option></select>
+          <button id="nfRefresh">Atualizar</button>
+          <button id="nfGerar" class="primary">Gerar DPS</button>
+          <button id="nfLivro">Livro do mês (CSV)</button>
+          <button id="nfConfig" data-admin>Configuração</button>
+        </div>
+        <p class="muted small">A nota é emitida no Emissor Nacional (gratuito, sem certificado instalado aqui): gere a DPS, abra "Emitir", copie os campos para o portal e registre o número e a chave de acesso da nota. Particular: uma nota por conta paga, em nome do responsável financeiro ou do paciente. Convênio: uma nota por operadora no período, com as guias e as retenções.</p>
+        <div id="nfAviso"></div>
+        <div id="nfResumo" class="ld-resumo"></div>
+        <div id="nfList"></div>
       </section>
 
       <section id="tab-dmed" class="tab" hidden>

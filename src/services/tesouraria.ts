@@ -15,6 +15,7 @@ import { z } from 'zod';
 import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
+import { antesDoEstorno } from './nfse.js';
 import { audit } from './audit.js';
 import { cancelarDaVenda, cartaoVendaSchema, registrarVenda } from './cartoes.js';
 
@@ -207,6 +208,7 @@ export async function estornar(db: Db, ctx: Ctx, movId: string, b: z.infer<typeo
   if (conc) throw new AppError(409, 'CONCILIADO_NO_BANCO', 'O recebimento já foi conciliado no extrato: desfaça a conciliação antes');
   if (m.method === 'dinheiro' && Number(m.amount) > (await esperado(db, s)).dinheiro_na_gaveta)
     throw new AppError(422, 'SEM_DINHEIRO_NA_GAVETA', 'Não há dinheiro na gaveta para devolver');
+  await antesDoEstorno(db, ctx, m.financial_record_id);     // NFS-e (ADR-087): emitida bloqueia; DPS pendente é descartada
   if (m.method === 'cartao') await cancelarDaVenda(db, m.financial_record_id, b.motivo);
   await db.query(
     `INSERT INTO cash_movements (tenant_id, session_id, kind, method, amount, financial_record_id, reverses_id, description, created_by)
