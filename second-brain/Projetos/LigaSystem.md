@@ -211,6 +211,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Pacote do contador: ZIP da competência com diário, balancete, DRE, balanço, retenções, banco × contabilidade e LEIAME das pendências → [[ADR-079 Pacote do contador]]
 - [x] Honorários médicos: regras por profissional (produção, fixo ou recebido, com vigência), apuração mensal com título em contas a pagar, extrato e planilha → [[ADR-080 Honorários médicos]]
 - [x] Retenções na fonte em contas a pagar: nota pelo bruto, título pelo líquido, guias por tributo e competência (complementar), relatório, contabilidade e custos → [[ADR-081 Retenções em contas a pagar]]
+- [x] Recebíveis de cartão: maquininha com taxa e prazo, recebível por parcela, conciliação do crédito, fluxo pelo líquido e contabilidade → [[ADR-082 Recebíveis de cartão]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]

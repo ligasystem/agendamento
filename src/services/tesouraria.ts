@@ -16,6 +16,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { cancelarDaVenda, cartaoVendaSchema, registrarVenda } from './cartoes.js';
 
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
 const hojeDe = (ctx: Ctx) => new Date().toLocaleDateString('sv-SE', { timeZone: ctx.timezone });
@@ -26,7 +27,8 @@ const FORMAS = ['dinheiro', 'pix', 'cartao'] as const;
 
 export const caixaSchema = z.object({ nome: z.string().trim().min(2).max(60) });
 export const abrirSchema = z.object({ caixa_id: z.string().uuid(), troco: reais });
-export const receberSchema = z.object({ registro_id: z.string().uuid(), forma: z.enum(FORMAS), valor_entregue: positivo.optional() });
+export const receberSchema = z.object({ registro_id: z.string().uuid(), forma: z.enum(FORMAS), valor_entregue: positivo.optional(),
+                                      cartao: cartaoVendaSchema.optional() });   // maquininha e modalidade (ADR-082)
 export const sangriaSchema = z.object({ valor: positivo, destino: z.string().trim().min(5).max(200) });
 export const suprimentoSchema = z.object({ valor: positivo, origem: z.string().trim().min(5).max(200) });
 export const estornoSchema = z.object({ motivo: z.string().trim().min(10).max(500) });
@@ -138,7 +140,8 @@ async function turnoDoOperador(db: Db, ctx: Ctx, id: string) {
 }
 
 /** Marca o atendimento particular como pago e, se houver turno, lança o recebimento nele. */
-async function pagarRegistro(db: Db, ctx: Ctx, registroId: string, forma: string, sessao: any | null, valorEntregue?: number, motivo?: string) {
+async function pagarRegistro(db: Db, ctx: Ctx, registroId: string, forma: string, sessao: any | null, valorEntregue?: number, motivo?: string,
+                             cartao?: z.infer<typeof cartaoVendaSchema>) {
   const { rows: [f] } = await db.query(
     `SELECT f.*, a.protocol FROM financial_records f JOIN appointments a ON a.id = f.appointment_id WHERE f.id = $1 FOR UPDATE OF f`, [registroId]);
   if (!f) throw new AppError(404, 'NAO_ENCONTRADO', 'Registro financeiro não encontrado');
@@ -158,22 +161,24 @@ async function pagarRegistro(db: Db, ctx: Ctx, registroId: string, forma: string
       [ctx.tenantId, sessao.id, forma, valor, forma === 'dinheiro' ? valorEntregue ?? null : null, troco, registroId, ator(ctx)]);
     mov = { id: m.id, troco };
   }
+  if (forma !== 'cartao' && cartao) throw new AppError(422, 'CARTAO_SEM_FORMA_CARTAO', 'Dados da maquininha só valem para pagamento no cartão');
+  const venda = forma === 'cartao' && valor > 0 ? await registrarVenda(db, ctx, registroId, valor, mov?.id ?? null, cartao) : null;
   await db.query(`UPDATE financial_records SET status = 'particular_pago', billed_at = now() WHERE id = $1`, [registroId]);
   await audit(db, ctx, { entity: 'financial_record', entityId: registroId, action: 'pagamento', oldStatus: f.status, newStatus: 'particular_pago', reason: motivo,
-                         diff: { forma, valor, caixa: sessao?.code ?? null } });
-  return { id: registroId, status: 'particular_pago', atendimento: f.protocol, valor, caixa: mov ? sessao.code : null, troco: mov?.troco ?? null };
+                         diff: { forma, valor, caixa: sessao?.code ?? null, ...(venda ? { cartao: { maquininha: venda.maquininha, modalidade: venda.modalidade, parcelas: venda.parcelas } } : {}) } });
+  return { id: registroId, status: 'particular_pago', atendimento: f.protocol, valor, caixa: mov ? sessao.code : null, troco: mov?.troco ?? null, cartao: venda };
 }
 
 export async function receber(db: Db, ctx: Ctx, id: string, b: z.infer<typeof receberSchema>) {
   const s = await turnoDoOperador(db, ctx, id);
-  const r = await pagarRegistro(db, ctx, b.registro_id, b.forma, s, b.valor_entregue);
+  const r = await pagarRegistro(db, ctx, b.registro_id, b.forma, s, b.valor_entregue, undefined, b.cartao);
   return { recebimento: r, turno: await obterTurno(db, ctx, id) };
 }
 
 /** Pagamento pela tela do Financeiro: entra no turno aberto de quem recebe (boleto nunca passa pelo caixa). */
-export async function pagamentoFinanceiro(db: Db, ctx: Ctx, registroId: string, b: { forma: string; motivo?: string }) {
+export async function pagamentoFinanceiro(db: Db, ctx: Ctx, registroId: string, b: { forma: string; motivo?: string; cartao?: z.infer<typeof cartaoVendaSchema> }) {
   const { rows: [s] } = await db.query(`SELECT * FROM cash_sessions WHERE operator_id = $1 AND status = 'aberto' FOR UPDATE`, [ctx.actorId]);
-  return pagarRegistro(db, ctx, registroId, b.forma, s ?? null, undefined, b.motivo);
+  return pagarRegistro(db, ctx, registroId, b.forma, s ?? null, undefined, b.motivo, b.cartao);
 }
 
 async function lancarDinheiro(db: Db, ctx: Ctx, id: string, kind: 'sangria' | 'suprimento', valor: number, descricao: string) {
@@ -202,6 +207,7 @@ export async function estornar(db: Db, ctx: Ctx, movId: string, b: z.infer<typeo
   if (conc) throw new AppError(409, 'CONCILIADO_NO_BANCO', 'O recebimento já foi conciliado no extrato: desfaça a conciliação antes');
   if (m.method === 'dinheiro' && Number(m.amount) > (await esperado(db, s)).dinheiro_na_gaveta)
     throw new AppError(422, 'SEM_DINHEIRO_NA_GAVETA', 'Não há dinheiro na gaveta para devolver');
+  if (m.method === 'cartao') await cancelarDaVenda(db, m.financial_record_id, b.motivo);
   await db.query(
     `INSERT INTO cash_movements (tenant_id, session_id, kind, method, amount, financial_record_id, reverses_id, description, created_by)
      VALUES ($1,$2,'estorno',$3,$4,$5,$6,$7,$8)`, [ctx.tenantId, s.id, m.method, m.amount, m.financial_record_id, movId, b.motivo, ator(ctx)]);

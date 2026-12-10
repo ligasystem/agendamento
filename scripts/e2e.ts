@@ -4947,6 +4947,73 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT count(*)::int AS n FROM payable_withholdings`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga retenções', rtVida === 0, rtVida);
+
+    section('98za. Recebíveis de cartão: maquininha com taxa e prazo, recebível por parcela, conciliação do crédito, contabilidade e fluxo de caixa');
+    const crHoje = today();
+    const crDU = (d: string) => { const x = new Date(`${d}T12:00:00Z`); while ([0, 6].includes(x.getUTCDay())) x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
+    const crMaqB = { nome: 'Stone recepção', debito: { taxa: 1.2, dias: 1 }, credito: { taxa: 3, dias: 30 }, parcelado: { taxa: 4, dias_por_parcela: 30, max_parcelas: 6 } };
+    check('recepção não cadastra maquininha → 403; taxa acima de 20% → 400', (await call('recepcao', 'POST', '/api/v1/card/acquirers', crMaqB)).status === 403
+          && (await call('admin', 'POST', '/api/v1/card/acquirers', { ...crMaqB, debito: { taxa: 25, dias: 1 } })).status === 400);
+    const crMaq = await call('admin', 'POST', '/api/v1/card/acquirers', crMaqB);
+    check('maquininha cadastrada; mesmo nome → 409', crMaq.status === 201 && crMaq.body.credito.taxa === 3 && crMaq.body.parcelado.max_parcelas === 6
+          && (await call('admin', 'POST', '/api/v1/card/acquirers', crMaqB)).body?.erro?.codigo === 'MAQUININHA_JA_EXISTE', crMaq.body);
+    const crA = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pendente', valor: 500 });
+    const crB = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pendente', valor: 1000 });
+    const crC = await hnConta({ proc: ONCRT, dia: crHoje, status: 'particular_pendente', valor: 300 });
+    const crT = (await call('recepcao', 'POST', '/api/v1/cash/sessions', { caixa_id: cx_g2?.id, troco: 0 })).body;
+    const crRec = (b: any) => call('recepcao', 'POST', `/api/v1/cash/sessions/${crT?.id}/receive`, b);
+    check('com maquininha ativa, cartão sem maquininha → 422; parcelas acima do máximo → 422', (await crRec({ registro_id: crA.id, forma: 'cartao' })).body?.erro?.codigo === 'INFORME_A_MAQUININHA'
+          && (await call('faturamento', 'PATCH', `/api/v1/financial/${crB.id}/payment`, { forma: 'cartao', cartao: { maquininha_id: crMaq.body?.id, modalidade: 'parcelado', parcelas: 8 } })).body?.erro?.codigo === 'PARCELAS_INVALIDAS'
+          && (await crRec({ registro_id: crA.id, forma: 'pix', cartao: { maquininha_id: crMaq.body?.id, modalidade: 'debito' } })).body?.erro?.codigo === 'CARTAO_SEM_FORMA_CARTAO', crT?.codigo);
+    const crVa = await crRec({ registro_id: crA.id, forma: 'cartao', cartao: { maquininha_id: crMaq.body?.id, modalidade: 'debito', autorizacao: '123456' } });
+    check('débito no caixa: taxa de 1,2% (R$ 6), líquido R$ 494 no próximo dia útil', crVa.body?.recebimento?.cartao?.liquido === 494 && crVa.body.recebimento.cartao.taxa === 6
+          && crVa.body.recebimento.cartao.recebiveis[0].previsto === crDU(addD(crHoje, 1)), crVa.body?.recebimento ?? crVa.body);
+    const crVb = await call('faturamento', 'PATCH', `/api/v1/financial/${crB.id}/payment`, { forma: 'cartao', cartao: { maquininha_id: crMaq.body?.id, modalidade: 'parcelado', parcelas: 3 } });
+    check('parcelado 3x pelo Financeiro: parcelas de 333,34/333,33/333,33, taxa de 4% em cada, a cada 30 dias', crVb.status === 200 && crVb.body.cartao.parcelas === 3
+          && crVb.body.cartao.liquido === 960.01 && crVb.body.cartao.taxa === 39.99
+          && crVb.body.cartao.recebiveis.map((r: any) => `${r.valor}@${r.previsto}`).join() === [320.01, 320, 320].map((v, i) => `${v}@${crDU(addD(crHoje, 30 * (i + 1)))}`).join(), crVb.body);
+    const crVc = await crRec({ registro_id: crC.id, forma: 'cartao', cartao: { maquininha_id: crMaq.body?.id, modalidade: 'credito' } });
+    const crMovC = crVc.body?.turno?.movimentos?.find((m: any) => m.tipo === 'recebimento' && m.atendimento === crC.protocolo);
+    const crEst = await call('recepcao', 'POST', `/api/v1/cash/movements/${crMovC?.id}/reverse`, { motivo: 'Paciente desistiu do pagamento' });
+    const crLista = async (sit: string) => (await call('faturamento', 'GET', `/api/v1/card/receivables?situacao=${sit}&maquininha_id=${crMaq.body?.id}`)).body;
+    const crCanc = await crLista('cancelados');
+    check('estorno do recebimento no cartão cancela o recebível', crEst.status === 200 && crCanc?.recebiveis?.length === 1 && crCanc.recebiveis[0].bruto === 300
+          && /Paciente desistiu/.test(crCanc.recebiveis[0].motivo_cancelamento), crCanc?.recebiveis ?? crEst.body);
+    const crPrev = await crLista('previstos');
+    check('agenda: 4 recebíveis a receber (R$ 1.454,01 líquidos), taxas das vendas do mês', crPrev?.recebiveis?.length === 4 && crPrev.resumo.a_receber === 1454.01
+          && crPrev.resumo.taxas_vendas_do_mes === 45.99 && crPrev.recebiveis[0].autorizacao === '123456', crPrev?.resumo);
+    check('recepção não vê a agenda de recebíveis → 403', (await call('recepcao', 'GET', '/api/v1/card/receivables')).status === 403);
+    // crédito da adquirente no extrato: R$ 494 hoje (previsto para o próximo dia útil, dentro da tolerância)
+    await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/lines`, { data: crHoje, valor: 494, descricao: 'CRED STONE DEBITO' });
+    const crLin = (await call('faturamento', 'GET', `/api/v1/bank/accounts/${bc_id}/statement?de=${crHoje}&ate=${crHoje}&situacao=pendentes`)).body?.linhas?.find((l: any) => l.descricao === 'CRED STONE DEBITO');
+    const crSug = (await call('faturamento', 'GET', `/api/v1/bank/lines/${crLin?.id}/suggestions`)).body?.candidatos?.find((c: any) => c.tipo === 'cartao');
+    check('sugestão de conciliação: o recebível do débito', crSug?.ids?.length === 1 && /Stone recepção/.test(crSug.descricao), crSug);
+    const crRecA = crPrev?.recebiveis?.find((r: any) => r.modalidade === 'debito');
+    check('valor que não fecha → 422', (await call('faturamento', 'POST', `/api/v1/bank/lines/${crLin?.id}/match`, { tipo: 'cartao', ids: crPrev?.recebiveis?.slice(0, 2).map((r: any) => r.id) })).body?.erro?.codigo === 'VALOR_DIFERENTE');
+    const crMt = await call('faturamento', 'POST', `/api/v1/bank/lines/${crLin?.id}/match`, { tipo: 'cartao', ids: crSug?.ids });
+    check('conciliado: recebível recebido na data do extrato', crMt.status === 200 && crMt.body.conciliacao.tipo === 'cartao' && /taxa R\$ 6,00/.test(crMt.body.conciliacao.referencia)
+          && (await crLista('recebidos'))?.recebiveis?.some((r: any) => r.id === crRecA?.id && r.recebido_em === crHoje), crMt.body);
+    const crMovA = crVa.body?.turno?.movimentos?.find((m: any) => m.atendimento === crA.protocolo);
+    check('estornar venda com parcela já recebida no banco → 409', (await call('recepcao', 'POST', `/api/v1/cash/movements/${crMovA?.id}/reverse`, { motivo: 'Teste de estorno após crédito' })).body?.erro?.codigo === 'CARTAO_JA_RECEBIDO');
+    const crUn = await call('faturamento', 'POST', `/api/v1/bank/lines/${crLin?.id}/unmatch`, { motivo: 'Conferir de novo' });
+    check('desfazer a conciliação devolve o recebível a previsto', crUn.status === 200 && (await crLista('previstos'))?.recebiveis?.some((r: any) => r.id === crRecA?.id));
+    await call('faturamento', 'POST', `/api/v1/bank/lines/${crLin?.id}/match`, { tipo: 'cartao', ids: [crRecA?.id] });
+    // contabilidade: venda em cartões a receber; crédito = bancos (líquido) + taxa, contra cartões a receber (bruto)
+    const crPv = (await call('faturamento', 'GET', `/api/v1/accounting/integration/preview?competencia=${crHoje.slice(0, 7)}`)).body;
+    check('integração: crédito de cartão (R$ 500 = 494 no banco + 6 de taxa) e as vendas no cartão', crPv?.por_origem?.cartao?.quantidade === 1 && crPv.por_origem.cartao.valor === 500
+          && crPv.fatos.filter((f: any) => f.origem === 'particular' && /no cartão/.test(f.historico)).length >= 2, crPv?.por_origem);
+    const crFx = (await call('faturamento', 'GET', `/api/v1/cash-flow?de=${crHoje}&ate=${addD(crHoje, 100)}`)).body;
+    const crFo = crFx?.entradas_por_origem?.find((o: any) => o.origem === 'Cartão Stone recepção');
+    check('fluxo de caixa: cartão pelo líquido (recebido hoje R$ 494; R$ 960,01 previstos nas datas das parcelas)', crFo?.realizado === 494 && crFo.previsto === 960.01, crFo);
+    const crEd = await call('admin', 'PATCH', `/api/v1/card/acquirers/${crMaq.body?.id}`, { ativa: false });
+    check('maquininha desativada: venda no cartão volta a não exigir maquininha', crEd.body?.ativa === false
+          && (await crRec({ registro_id: crC.id, forma: 'cartao' })).body?.recebimento?.cartao === null);
+    const crAud = (await q1(`SELECT action FROM audit_logs WHERE entity = 'card_acquirer'`)).map((e: any) => e.action);
+    check('auditoria da maquininha', crAud.includes('inclusao') && crAud.includes('alteracao'), crAud);
+    const crVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM card_acquirers)::int + (SELECT count(*) FROM card_receivables)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga maquininhas nem recebíveis', crVida === 0, crVida);
   }
 
   section('99. Desempenho: consultas por leitura');

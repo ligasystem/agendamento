@@ -1,6 +1,7 @@
 /**
  * Fluxo de caixa (financeiro = papel faturamento), só leitura sobre o que já existe:
  *   - realizado: créditos dos demonstrativos de convênio (data do crédito), particulares pagos e contas pagas;
+ *     particular no cartão com maquininha entra pelo líquido do recebível, na data do crédito ou na prevista (ADR-082);
  *   - previsto: contas a pagar em aberto (vencimento) e o saldo a receber de convênio, datado pelo prazo que cada
  *     convênio leva para pagar: mediana do faturamento ao crédito nos últimos 12 meses (sem histórico, 30 dias);
  *   - atrasado: conta vencida, convênio que passou do prazo e particular realizado e não pago (fora da curva diária).
@@ -52,8 +53,14 @@ export async function fluxoDeCaixa(db: Db, ctx: Ctx, q: z.infer<typeof fluxoSche
   push((await db.query(
     `SELECT to_char((f.billed_at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS data, 'Particular' AS origem, sum(f.amount_expected) AS valor
        FROM financial_records f
-      WHERE f.status = 'particular_pago' AND f.amount_expected > 0 AND (f.billed_at AT TIME ZONE $3)::date BETWEEN $1 AND $2 GROUP BY 1`, [de, ate, tz])).rows,
+      WHERE f.status = 'particular_pago' AND f.amount_expected > 0 AND (f.billed_at AT TIME ZONE $3)::date BETWEEN $1 AND $2
+        AND NOT EXISTS (SELECT 1 FROM card_receivables c WHERE c.financial_record_id = f.id AND c.status <> 'cancelado') GROUP BY 1`, [de, ate, tz])).rows,
        'entrada', 'realizado');
+  // cartão com maquininha (ADR-082): entra o líquido, na data do crédito (recebido) ou na prevista
+  push((await db.query(
+    `SELECT to_char(c.received_on, 'YYYY-MM-DD') AS data, 'Cartão ' || m.name AS origem, sum(c.net) AS valor
+       FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
+      WHERE c.status = 'recebido' AND c.received_on BETWEEN $1 AND $2 GROUP BY 1, 2`, [de, ate])).rows, 'entrada', 'realizado');
   push((await db.query(
     `SELECT to_char(paid_on, 'YYYY-MM-DD') AS data, category AS origem, sum(paid_amount) AS valor
        FROM payables WHERE status = 'pago' AND paid_on BETWEEN $1 AND $2 GROUP BY 1, 2`, [de, ate])).rows, 'saida', 'realizado');
@@ -63,6 +70,12 @@ export async function fluxoDeCaixa(db: Db, ctx: Ctx, q: z.infer<typeof fluxoSche
   push((await db.query(
     `SELECT to_char(due_date, 'YYYY-MM-DD') AS data, category AS origem, sum(amount) AS valor
        FROM payables WHERE status = 'aberto' AND due_date BETWEEN $1 AND $2 GROUP BY 1, 2`, [inicioPrev, ate])).rows, 'saida', 'previsto');
+  push((await db.query(
+    `SELECT to_char(c.expected_date, 'YYYY-MM-DD') AS data, 'Cartão ' || m.name AS origem, sum(c.net) AS valor
+       FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
+      WHERE c.status = 'previsto' AND c.expected_date BETWEEN $1 AND $2 GROUP BY 1, 2`, [inicioPrev, ate])).rows, 'entrada', 'previsto');
+  const { rows: [cartaoAtrasado] } = await db.query(
+    `SELECT coalesce(sum(net), 0) AS valor, count(*)::int AS qtd FROM card_receivables WHERE status = 'previsto' AND expected_date < $1`, [hoje]);
   const { rows: [pagarAtrasado] } = await db.query(
     `SELECT coalesce(sum(amount), 0) AS valor, count(*)::int AS qtd FROM payables WHERE status = 'aberto' AND due_date < $1`, [hoje]);
 
@@ -133,7 +146,8 @@ export async function fluxoDeCaixa(db: Db, ctx: Ctx, q: z.infer<typeof fluxoSche
                                { data: de, valor: Infinity as number }),
       atrasado: { a_pagar: Number(pagarAtrasado.valor), contas_vencidas: pagarAtrasado.qtd,
                   a_receber_convenio: r2(convenioAtrasado), atendimentos_convenio: convenioAtrasadoQtd,
-                  a_receber_particular: Number(partAtrasado.valor), atendimentos_particular: partAtrasado.qtd },
+                  a_receber_particular: Number(partAtrasado.valor), atendimentos_particular: partAtrasado.qtd,
+                  a_receber_cartao: Number(cartaoAtrasado.valor), recebiveis_cartao: cartaoAtrasado.qtd },
     },
     entradas_por_origem: porOrigem('entrada'), saidas_por_categoria: porOrigem('saida'),
     prazos_convenio: prazos.map((p: any) => ({ convenio: p.convenio, prazo_dias: p.base ? Math.max(0, p.prazo) : PRAZO_CONVENIO_PADRAO,
