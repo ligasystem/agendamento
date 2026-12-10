@@ -54,6 +54,7 @@ export const conciliacaoSchema = z.discriminatedUnion('tipo', [
   }),
   z.object({ tipo: z.literal('particular'), id: z.string().uuid() }),
   z.object({ tipo: z.literal('cartao'), ids: z.array(z.string().uuid()).min(1).max(300) }),   // recebíveis da maquininha (ADR-082)
+  z.object({ tipo: z.literal('antecipacao'), id: z.string().uuid() }),                          // antecipação de recebíveis (ADR-083)
   z.object({ tipo: z.literal('ajuste'), categoria: z.enum(AJUSTES), observacao: z.string().trim().max(300).optional() }),
 ]).refine((b) => b.tipo !== 'ajuste' || b.categoria !== 'outros' || (b.observacao ?? '').length >= 5,
   { message: 'Ajuste "outros" exige observação', path: ['observacao'] })
@@ -171,7 +172,9 @@ async function naoEncontrados(db: Db, ctx: Ctx) {
        FROM insurer_payments ip WHERE status = 'registrado' AND credit_date > $1 AND credit_date <= $2
         AND NOT EXISTS (SELECT 1 FROM bank_line_insurer_payments v WHERE v.insurer_payment_id = ip.id)`, [de, ate]);
   const { rows: [k] } = await db.query(
-    `SELECT count(*)::int AS n, coalesce(sum(net), 0)::float AS v FROM card_receivables WHERE status = 'previsto' AND expected_date > $1 AND expected_date <= $2`, [de, ate]);
+    `SELECT count(*)::int AS n, coalesce(sum(v), 0)::float AS v FROM (
+       SELECT net AS v FROM card_receivables WHERE status = 'previsto' AND advance_id IS NULL AND expected_date > $1 AND expected_date <= $2
+       UNION ALL SELECT net FROM card_advances WHERE status = 'aberta' AND expected_date > $1 AND expected_date <= $2) x`, [de, ate]);
   return { contas_pagas: p.n, valor_contas_pagas: r2(p.v), repasses: r.n, valor_repasses: r2(r.v), cartoes: k.n, valor_cartoes: r2(k.v) };
 }
 
@@ -216,7 +219,7 @@ export async function lancar(db: Db, ctx: Ctx, contaId: string, b: z.infer<typeo
 }
 
 const LINHA_SQL = `
-  SELECT l.*, cr.maquininha, cr.n AS cartao_n, cr.bruto AS cartao_bruto, cr.taxa AS cartao_taxa, p.description AS conta_desc, s.name AS fornecedor, rp.convenio, rp.demonstrativos, rp.bruto,
+  SELECT l.*, cr.maquininha, cr.n AS cartao_n, cr.bruto AS cartao_bruto, cr.taxa AS cartao_taxa, cr.desconto AS cartao_desconto, p.description AS conta_desc, s.name AS fornecedor, rp.convenio, rp.demonstrativos, rp.bruto,
          pt.name AS paciente, ap.protocol AS atendimento
     FROM bank_statement_lines l
     LEFT JOIN payables p ON p.id = l.payable_id LEFT JOIN suppliers s ON s.id = p.supplier_id
@@ -227,7 +230,8 @@ const LINHA_SQL = `
                         WHERE v.line_id = l.id) rp ON l.match_kind = 'repasse_convenio'
     LEFT JOIN financial_records f ON f.id = l.financial_record_id LEFT JOIN appointments ap ON ap.id = f.appointment_id
     LEFT JOIN patients pt ON pt.id = ap.patient_id
-    LEFT JOIN LATERAL (SELECT string_agg(DISTINCT m.name, ', ') AS maquininha, count(*)::int AS n, sum(c.gross)::float AS bruto, sum(c.fee)::float AS taxa
+    LEFT JOIN LATERAL (SELECT string_agg(DISTINCT m.name, ', ') AS maquininha, count(*)::int AS n, sum(c.gross)::float AS bruto, sum(c.fee)::float AS taxa,
+                              (SELECT a.discount::float FROM card_advances a WHERE a.bank_line_id = l.id) AS desconto
                          FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id WHERE c.bank_line_id = l.id) cr ON l.match_kind = 'cartao'`;
 
 const AJUSTE_NOME: Record<string, string> = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas',
@@ -237,7 +241,7 @@ function linhaView(l: any) {
   const ref = l.match_kind === 'conta_pagar' ? `Conta a pagar: ${l.conta_desc}${l.fornecedor ? ` · ${l.fornecedor}` : ''}`
     : l.match_kind === 'repasse_convenio' ? `Repasse ${l.convenio} · demonstrativo${l.demonstrativos?.length > 1 ? 's' : ''} ${(l.demonstrativos ?? []).map((d: any) => d.numero).join(', ')}${retido(l) ? ` · retenções R$ ${retido(l).toFixed(2).replace('.', ',')}` : ''}`
     : l.match_kind === 'particular' ? `Particular: ${l.paciente ?? ''}${l.atendimento ? ` · ${l.atendimento}` : ''}`
-    : l.match_kind === 'cartao' ? `Cartão ${l.maquininha ?? ''} · ${l.cartao_n} recebível(is) · bruto R$ ${Number(l.cartao_bruto ?? 0).toFixed(2).replace('.', ',')}, taxa R$ ${Number(l.cartao_taxa ?? 0).toFixed(2).replace('.', ',')}`
+    : l.match_kind === 'cartao' ? `${l.cartao_desconto !== null && l.cartao_desconto !== undefined ? 'Antecipação' : 'Cartão'} ${l.maquininha ?? ''} · ${l.cartao_n} recebível(is) · bruto R$ ${Number(l.cartao_bruto ?? 0).toFixed(2).replace('.', ',')}, taxa R$ ${Number(l.cartao_taxa ?? 0).toFixed(2).replace('.', ',')}${l.cartao_desconto !== null && l.cartao_desconto !== undefined ? `, desconto da antecipação R$ ${Number(l.cartao_desconto).toFixed(2).replace('.', ',')}` : ''}`
     : l.match_kind === 'ajuste' ? `${AJUSTE_NOME[l.adjustment_category]}${l.match_note ? `: ${l.match_note}` : ''}` : null;
   return { id: l.id, data: dataStr(l.posted_on), valor: Number(l.amount), descricao: l.description, origem: l.source,
            conciliacao: l.match_kind ? { tipo: l.match_kind, referencia: ref, por: l.matched_by, em: l.matched_at,
@@ -272,7 +276,7 @@ export async function extrato(db: Db, ctx: Ctx, contaId: string, q: z.infer<type
 // ---------------------------------------------------------------- conciliação
 
 type Candidato = {
-  tipo: 'conta_pagar' | 'repasse_convenio' | 'particular' | 'cartao'; id: string; data: string; valor: number; descricao: string; dias: number;
+  tipo: 'conta_pagar' | 'repasse_convenio' | 'particular' | 'cartao' | 'antecipacao'; id: string; data: string; valor: number; descricao: string; dias: number;
   ids?: string[]; valor_bruto?: number; retencao?: number;      // repasse: demonstrativos, soma deles e o que falta para o crédito (retenções)
 };
 type Repasse = { id: string; insurer_id: string; convenio: string; numero: string; data: string; valor: number };
@@ -344,7 +348,7 @@ async function candidatos(db: Db, ctx: Ctx, l: { posted_on: any; amount: any; ac
     const { rows: cr } = await db.query(
       `SELECT c.id, c.acquirer_id, m.name AS maquininha, to_char(c.expected_date, 'YYYY-MM-DD') AS data, c.net::float AS valor
          FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
-        WHERE c.status = 'previsto' AND c.expected_date BETWEEN $1 AND $2 AND (m.bank_account_id IS NULL OR m.bank_account_id = $3::uuid)
+        WHERE c.status = 'previsto' AND c.advance_id IS NULL AND c.expected_date BETWEEN $1 AND $2 AND (m.bank_account_id IS NULL OR m.bank_account_id = $3::uuid)
         ORDER BY c.expected_date, c.created_at LIMIT 500`, [de, ate, l.account_id ?? null]);
     const grupos = new Map<string, any[]>();
     for (const c of cr) { const k = `${c.acquirer_id}|${c.data}`; (grupos.get(k) ?? grupos.set(k, []).get(k)!).push(c); }
@@ -357,6 +361,15 @@ async function candidatos(db: Db, ctx: Ctx, l: { posted_on: any; amount: any; ac
     };
     for (const xs of grupos.values()) if (Math.abs(r2(xs.reduce((s2, x) => s2 + x.valor, 0)) - v) < 0.005) addCartao(xs);
     for (const c of cr) if (Math.abs(c.valor - v) < 0.005) addCartao([c]);
+    // antecipação em aberto com o valor exato do crédito (ADR-083)
+    const { rows: ant } = await db.query(
+      `SELECT a.id, to_char(a.expected_date, 'YYYY-MM-DD') AS data, a.net::float AS valor, m.name AS maquininha,
+              (SELECT count(*)::int FROM card_receivables c WHERE c.advance_id = a.id) AS n
+         FROM card_advances a JOIN card_acquirers m ON m.id = a.acquirer_id
+        WHERE a.status = 'aberta' AND a.net = $1 AND a.expected_date BETWEEN $2 AND $3 AND (m.bank_account_id IS NULL OR m.bank_account_id = $4::uuid)`,
+      [v, de, ate, l.account_id ?? null]);
+    ant.forEach((a: any) => out.push({ tipo: 'antecipacao', id: a.id, data: a.data, valor: a.valor,
+      descricao: `Antecipação ${a.maquininha} · ${a.n} recebível(is), crédito previsto ${a.data.split('-').reverse().join('/')}`, dias: 0 }));
   }
   for (const c of out) c.dias = Math.abs(Math.round((Date.parse(c.data) - Date.parse(d)) / 864e5));
   // exatos primeiro (sem retenção), depois os mais próximos na data; com retenção, a menor primeiro
@@ -405,10 +418,11 @@ async function aplicarRepasse(db: Db, ctx: Ctx, l: any, b: Extract<z.infer<typeo
 async function aplicarCartao(db: Db, ctx: Ctx, l: any, idsIn: string[]) {
   const ids = [...new Set(idsIn)];
   const { rows } = await db.query(
-    `SELECT c.id, c.status, c.acquirer_id, c.net::float AS v, m.bank_account_id FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
+    `SELECT c.id, c.status, c.acquirer_id, c.advance_id, c.net::float AS v, m.bank_account_id FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
       WHERE c.id = ANY($1::uuid[]) FOR UPDATE OF c`, [ids]);
   if (rows.length !== ids.length) throw notFound('Recebível de cartão');
   if (rows.some((c: any) => c.status !== 'previsto')) throw new AppError(409, 'RECEBIVEL_NAO_PREVISTO', 'Há recebível já recebido ou cancelado na seleção');
+  if (rows.some((c: any) => c.advance_id)) throw new AppError(409, 'RECEBIVEL_ANTECIPADO', 'Há recebível antecipado na seleção: concilie o crédito pela antecipação');
   if (new Set(rows.map((c: any) => c.acquirer_id)).size > 1) throw new AppError(422, 'MAQUININHAS_DIFERENTES', 'Um crédito concilia recebíveis de uma maquininha só');
   if (rows[0].bank_account_id && rows[0].bank_account_id !== l.account_id) throw new AppError(422, 'CONTA_DA_MAQUININHA', 'Essa maquininha credita em outra conta bancária');
   const soma = r2(rows.reduce((s: number, c: any) => s + c.v, 0)), v = Number(l.amount);
@@ -416,6 +430,21 @@ async function aplicarCartao(db: Db, ctx: Ctx, l: any, idsIn: string[]) {
     throw new AppError(422, 'VALOR_DIFERENTE', `Os recebíveis somam R$ ${soma.toFixed(2).replace('.', ',')} líquidos e o crédito é de R$ ${v.toFixed(2).replace('.', ',')}`);
   await db.query(`UPDATE bank_statement_lines SET match_kind = 'cartao', matched_by = $2, matched_at = now() WHERE id = $1`, [l.id, ator(ctx)]);
   await db.query(`UPDATE card_receivables SET status = 'recebido', bank_line_id = $2, received_on = $3 WHERE id = ANY($1::uuid[])`, [ids, l.id, dataStr(l.posted_on)]);
+}
+
+/** Antecipação: o crédito único da adquirente liquida todos os recebíveis antecipados (ADR-083). */
+async function aplicarAntecipacao(db: Db, ctx: Ctx, l: any, id: string) {
+  const { rows: [a] } = await db.query(
+    `SELECT a.*, m.bank_account_id AS conta FROM card_advances a JOIN card_acquirers m ON m.id = a.acquirer_id WHERE a.id = $1 FOR UPDATE OF a`, [id]);
+  if (!a) throw notFound('Antecipação');
+  if (a.status !== 'aberta') throw new AppError(409, 'ANTECIPACAO_NAO_ABERTA', 'A antecipação já foi creditada ou cancelada');
+  if (a.conta && a.conta !== l.account_id) throw new AppError(422, 'CONTA_DA_MAQUININHA', 'Essa maquininha credita em outra conta bancária');
+  const v = Number(l.amount);
+  if (Math.abs(Number(a.net) - v) > 0.004)
+    throw new AppError(422, 'VALOR_DIFERENTE', `A antecipação é de R$ ${Number(a.net).toFixed(2).replace('.', ',')} e o crédito é de R$ ${v.toFixed(2).replace('.', ',')}`);
+  await db.query(`UPDATE bank_statement_lines SET match_kind = 'cartao', matched_by = $2, matched_at = now() WHERE id = $1`, [l.id, ator(ctx)]);
+  await db.query(`UPDATE card_receivables SET status = 'recebido', bank_line_id = $2, received_on = $3 WHERE advance_id = $1 AND status = 'previsto'`, [id, l.id, dataStr(l.posted_on)]);
+  await db.query(`UPDATE card_advances SET status = 'recebida', bank_line_id = $2, received_on = $3 WHERE id = $1`, [id, l.id, dataStr(l.posted_on)]);
 }
 
 async function aplicar(db: Db, ctx: Ctx, l: any, b: z.infer<typeof conciliacaoSchema>) {
@@ -431,6 +460,7 @@ async function aplicar(db: Db, ctx: Ctx, l: any, b: z.infer<typeof conciliacaoSc
   if ((b.tipo === 'conta_pagar') !== (v < 0)) throw new AppError(422, 'SINAL_INCOMPATIVEL', b.tipo === 'conta_pagar' ? 'Conta paga concilia com saída' : 'Recebimento concilia com entrada');
   if (b.tipo === 'repasse_convenio') return aplicarRepasse(db, ctx, l, b);
   if (b.tipo === 'cartao') return aplicarCartao(db, ctx, l, b.ids);
+  if (b.tipo === 'antecipacao') return aplicarAntecipacao(db, ctx, l, b.id);
   const col = { conta_pagar: 'payable_id', particular: 'financial_record_id' }[b.tipo];
   let valor = 0;
   if (b.tipo === 'conta_pagar') {
@@ -463,12 +493,14 @@ export async function desfazer(db: Db, ctx: Ctx, lineId: string, b: z.infer<type
   if (!l.match_kind) throw new AppError(409, 'NAO_CONCILIADO', 'O lançamento não está conciliado');
   const { rows: vinc } = await db.query(`DELETE FROM bank_line_insurer_payments WHERE line_id = $1 RETURNING insurer_payment_id`, [lineId]);
   const { rows: cartoes } = await db.query(`UPDATE card_receivables SET status = 'previsto', bank_line_id = NULL, received_on = NULL WHERE bank_line_id = $1 RETURNING id`, [lineId]);
+  const { rows: antec } = await db.query(`UPDATE card_advances SET status = 'aberta', bank_line_id = NULL, received_on = NULL WHERE bank_line_id = $1 RETURNING id`, [lineId]);
   await db.query(`UPDATE bank_statement_lines SET match_kind = NULL, payable_id = NULL, insurer_payment_id = NULL, financial_record_id = NULL,
                     adjustment_category = NULL, match_note = NULL, matched_by = NULL, matched_at = NULL,
                     withheld_ir = 0, withheld_pcc = 0, withheld_iss = 0, withheld_other = 0 WHERE id = $1`, [lineId]);
   await audit(db, ctx, { entity: 'bank_statement_line', entityId: lineId, action: 'conciliacao_desfeita', reason: b.motivo,
                          diff: { tipo: l.match_kind, payable_id: l.payable_id, repasses: vinc.map((x: any) => x.insurer_payment_id), financial_record_id: l.financial_record_id,
-                                 categoria: l.adjustment_category, retencoes: retido(l) || undefined, recebiveis_cartao: cartoes.length ? cartoes.map((c: any) => c.id) : undefined } });
+                                 categoria: l.adjustment_category, retencoes: retido(l) || undefined, recebiveis_cartao: cartoes.length ? cartoes.map((c: any) => c.id) : undefined,
+                                 antecipacao: antec[0]?.id } });
   const { rows: [n] } = await db.query(`${LINHA_SQL} WHERE l.id = $1`, [lineId]);
   return linhaView(n);
 }

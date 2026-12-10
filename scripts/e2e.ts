@@ -5014,6 +5014,73 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT (SELECT count(*) FROM card_acquirers)::int + (SELECT count(*) FROM card_receivables)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga maquininhas nem recebíveis', crVida === 0, crVida);
+
+    section('98zb. Antecipação de recebíveis de cartão: simulação, desconto pela taxa ao mês, conciliação do crédito único, cancelamento e contabilidade');
+    await call('admin', 'PATCH', `/api/v1/card/acquirers/${crMaq.body?.id}`, { ativa: true });
+    const crD = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pendente', valor: 400 });
+    const crVd = await crRec({ registro_id: crD.id, forma: 'cartao', cartao: { maquininha_id: crMaq.body?.id, modalidade: 'credito' } });
+    check('venda no crédito à vista: líquido R$ 388 em 30 dias', crVd.body?.recebimento?.cartao?.liquido === 388, crVd.body?.recebimento ?? crVd.body);
+    const atCred = crDU(crHoje), atAte = addD(crHoje, 70);
+    const atDias = (d: string) => Math.round((Date.parse(`${d}T12:00:00Z`) - Date.parse(`${atCred}T12:00:00Z`)) / 864e5);
+    const atAlvo = ((await crLista('previstos'))?.recebiveis ?? []).filter((r: any) => r.previsto > atCred && r.previsto <= atAte);
+    const atDescEsp = Math.round(atAlvo.reduce((s2: number, r: any) => s2 + r.liquido * 0.02 * atDias(r.previsto) / 30, 0) * 100) / 100;
+    const atBase = { maquininha_id: crMaq.body?.id, ate: atAte, data_credito: crHoje };
+    check('recepção não antecipa → 403; recebíveis e data limite juntos → 400', (await call('recepcao', 'POST', '/api/v1/card/advances', { ...atBase, taxa_mes: 2 })).status === 403
+          && (await call('faturamento', 'POST', '/api/v1/card/advances', { ...atBase, ids: [crRecA?.id], taxa_mes: 2 })).status === 400
+          && (await call('recepcao', 'GET', '/api/v1/card/advances')).status === 403);
+    const atSim = await call('faturamento', 'POST', '/api/v1/card/advances', { ...atBase, taxa_mes: 2, simular: true });
+    check('simulação: 3 recebíveis (2 parcelas + crédito à vista), desconto de 2% a.m. pro rata dia, nada gravado', atSim.status === 200 && atSim.body.simulacao === true
+          && atSim.body.recebiveis === 3 && atAlvo.length === 3 && atSim.body.bruto === 1028.01 && atSim.body.desconto === atDescEsp
+          && atSim.body.liquido === Math.round((1028.01 - atDescEsp) * 100) / 100 && (await q1(`SELECT 1 FROM card_advances`)).length === 0, { sim: atSim.body, atDescEsp });
+    check('recebível já recebido → 409; desconto maior que o antecipado → 422; crédito em data passada → 422',
+          (await call('faturamento', 'POST', '/api/v1/card/advances', { maquininha_id: crMaq.body?.id, ids: [crRecA?.id], desconto: 1 })).body?.erro?.codigo === 'RECEBIVEL_NAO_PREVISTO'
+          && (await call('faturamento', 'POST', '/api/v1/card/advances', { ...atBase, desconto: 2000 })).body?.erro?.codigo === 'DESCONTO_INVALIDO'
+          && (await call('faturamento', 'POST', '/api/v1/card/advances', { ...atBase, data_credito: addD(crHoje, -7), taxa_mes: 2 })).body?.erro?.codigo === 'DATA_CREDITO_PASSADA');
+    const at1 = await call('faturamento', 'POST', '/api/v1/card/advances', { ...atBase, taxa_mes: 2, observacao: 'Proposta Stone' });
+    check('antecipação registrada (201) com o mesmo cálculo da simulação', at1.status === 201 && at1.body.desconto === atDescEsp && at1.body.recebiveis === 3, at1.body);
+    const atPrev = await crLista('previstos');
+    check('agenda: recebíveis antecipados saem do "a receber" e aparecem como antecipados', atPrev?.recebiveis?.filter((r: any) => r.situacao === 'antecipado' && r.antecipacao_id === at1.body?.id).length === 3
+          && atPrev.resumo.a_receber === 320 && atPrev.resumo.antecipado_em_aberto === 1028.01, atPrev?.resumo);
+    check('antecipar de novo o mesmo período → 422 (nada sobrou)', (await call('faturamento', 'POST', '/api/v1/card/advances', { ...atBase, taxa_mes: 2 })).body?.erro?.codigo === 'SEM_RECEBIVEIS');
+    const crMovD = crVd.body?.turno?.movimentos?.find((m: any) => m.tipo === 'recebimento' && m.atendimento === crD.protocolo);
+    check('estornar venda com parcela em antecipação aberta → 409', (await call('recepcao', 'POST', `/api/v1/cash/movements/${crMovD?.id}/reverse`, { motivo: 'Paciente pediu cancelamento' })).body?.erro?.codigo === 'CARTAO_ANTECIPADO');
+    const atCan = await call('faturamento', 'POST', `/api/v1/card/advances/${at1.body?.id}/cancel`, { motivo: 'Taxa alta, renegociar' });
+    check('cancelar a antecipação libera os recebíveis; cancelar de novo → 409', atCan.body?.recebiveis_liberados === 3
+          && (await call('faturamento', 'POST', `/api/v1/card/advances/${at1.body?.id}/cancel`, { motivo: 'De novo' })).body?.erro?.codigo === 'ANTECIPACAO_CANCELADA'
+          && (await crLista('previstos'))?.resumo?.antecipado_em_aberto === 0, atCan.body);
+    check('sem antecipação, o estorno da venda volta a funcionar', (await call('recepcao', 'POST', `/api/v1/cash/movements/${crMovD?.id}/reverse`, { motivo: 'Paciente pediu cancelamento' })).status === 200);
+    const atParc = (atPrev?.recebiveis ?? []).filter((r: any) => r.modalidade === 'parcelado' && r.parcela <= 2).map((r: any) => r.id);
+    const at2 = await call('faturamento', 'POST', '/api/v1/card/advances', { maquininha_id: crMaq.body?.id, ids: atParc, desconto: 20.01 });
+    check('antecipação das parcelas 1 e 2 com desconto em reais: R$ 640,01 − 20,01 = R$ 620', at2.status === 201 && at2.body.bruto === 640.01 && at2.body.liquido === 620 && at2.body.taxa_mes === null, at2.body);
+    await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/lines`, { data: crHoje, valor: 620, descricao: 'CRED STONE ANTECIPACAO' });
+    const atLin = (await call('faturamento', 'GET', `/api/v1/bank/accounts/${bc_id}/statement?de=${crHoje}&ate=${crHoje}&situacao=pendentes`)).body?.linhas?.find((l: any) => l.descricao === 'CRED STONE ANTECIPACAO');
+    check('recebível antecipado não concilia avulso → 409', (await call('faturamento', 'POST', `/api/v1/bank/lines/${atLin?.id}/match`, { tipo: 'cartao', ids: atParc })).body?.erro?.codigo === 'RECEBIVEL_ANTECIPADO');
+    const atSug = (await call('faturamento', 'GET', `/api/v1/bank/lines/${atLin?.id}/suggestions`)).body?.candidatos ?? [];
+    check('sugestão: a antecipação (e não as parcelas soltas)', atSug.some((c: any) => c.tipo === 'antecipacao' && c.id === at2.body?.id) && !atSug.some((c: any) => c.tipo === 'cartao'), atSug);
+    const atMt = await call('faturamento', 'POST', `/api/v1/bank/lines/${atLin?.id}/match`, { tipo: 'antecipacao', id: at2.body?.id });
+    const atList = async () => (await call('faturamento', 'GET', '/api/v1/card/advances')).body;
+    check('conciliada: antecipação creditada e as parcelas recebidas na data do extrato', atMt.status === 200 && /Antecipação Stone recepção/.test(atMt.body.conciliacao.referencia)
+          && /desconto da antecipação R\$ 20,01/.test(atMt.body.conciliacao.referencia)
+          && (await atList())?.antecipacoes?.find((a: any) => a.id === at2.body?.id)?.situacao === 'recebida'
+          && (await crLista('recebidos'))?.recebiveis?.filter((r: any) => atParc.includes(r.id) && r.recebido_em === crHoje).length === 2, atMt.body);
+    check('antecipação creditada não cancela → 409', (await call('faturamento', 'POST', `/api/v1/card/advances/${at2.body?.id}/cancel`, { motivo: 'Tentativa' })).body?.erro?.codigo === 'ANTECIPACAO_RECEBIDA');
+    await call('faturamento', 'POST', `/api/v1/bank/lines/${atLin?.id}/unmatch`, { motivo: 'Conferir' });
+    check('desfazer a conciliação reabre a antecipação', (await atList())?.antecipacoes?.find((a: any) => a.id === at2.body?.id)?.situacao === 'aberta'
+          && (await crLista('previstos'))?.resumo?.antecipado_em_aberto === 640.01);
+    await call('faturamento', 'POST', `/api/v1/bank/lines/${atLin?.id}/match`, { tipo: 'antecipacao', id: at2.body?.id });
+    const atPv = (await call('faturamento', 'GET', `/api/v1/accounting/integration/preview?competencia=${crHoje.slice(0, 7)}`)).body;
+    check('integração: antecipação = R$ 620 no banco + 26,66 de taxa + 20,01 de desconto, contra 666,67 de cartões a receber (bruto)', atPv?.por_origem?.cartao?.quantidade === 2
+          && atPv.fatos.some((f: any) => f.origem === 'cartao' && /Antecipação de cartão/.test(f.historico) && f.valor === 666.67), atPv?.fatos?.filter((f: any) => f.origem === 'cartao'));
+    const atFx = (await call('faturamento', 'GET', `/api/v1/cash-flow?de=${crHoje}&ate=${addD(crHoje, 100)}`)).body;
+    const atFa = atFx?.entradas_por_origem?.find((o: any) => o.origem === 'Antecipação cartão Stone recepção');
+    const atFc = atFx?.entradas_por_origem?.find((o: any) => o.origem === 'Cartão Stone recepção');
+    check('fluxo de caixa: antecipação realizada R$ 620; cartão segue com R$ 494 recebidos e só a 3ª parcela prevista', atFa?.realizado === 620 && atFc?.realizado === 494 && atFc.previsto === 320, { atFa, atFc });
+    const atAud = (await q1(`SELECT action FROM audit_logs WHERE entity = 'card_advance'`)).map((e: any) => e.action);
+    check('auditoria da antecipação', atAud.includes('inclusao') && atAud.includes('cancelamento'), atAud);
+    const atVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM card_advances`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga antecipações', atVida === 0, atVida);
   }
 
   section('99. Desempenho: consultas por leitura');

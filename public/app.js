@@ -5185,20 +5185,35 @@ async function pedirCartao(valor) {
   if (!f) return null;
   return { maquininha_id: f.maquininha_id, modalidade: f.modalidade, parcelas: f.modalidade === 'parcelado' ? Number(f.parcelas) : 1, autorizacao: f.autorizacao || undefined };
 }
-const CR_SIT = { previsto: 'previsto', atrasado: 'atrasado', recebido: 'recebido', cancelado: 'cancelado' };
+const CR_SIT = { previsto: 'previsto', atrasado: 'atrasado', recebido: 'recebido', cancelado: 'cancelado', antecipado: 'antecipado' };
+const CR_ANT = { aberta: 'aguardando crédito', recebida: 'creditada', cancelada: 'cancelada' };
 let crCache = null;
 const loadCards = run(async () => {
   const qs = new URLSearchParams({ situacao: $('#crSituacao').value });
   if ($('#crMaq').value) qs.set('maquininha_id', $('#crMaq').value);
-  const [mq, r] = await Promise.all([api('GET', '/card/acquirers'), api('GET', `/card/receivables?${qs}`)]);
-  crCache = { mq, r };
+  const [mq, r, an] = await Promise.all([api('GET', '/card/acquirers'), api('GET', `/card/receivables?${qs}`), api('GET', '/card/advances')]);
+  crCache = { mq, r, an };
   const sel = $('#crMaq').value;
   $('#crMaq').innerHTML = `<option value="">Todas as maquininhas</option>${mq.maquininhas.map((m) => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.nome)}</option>`).join('')}`;
   const s = r.resumo, admin = state.me?.papel === 'admin';
   $('#crNova').hidden = !admin;
   $('#crResumo').innerHTML = `<div><b>${brl(s.a_receber)}</b>a receber das adquirentes</div><div class="${s.qtd_atrasados ? 'err' : ''}"><b>${brl(s.atrasado)}</b>atrasado (${s.qtd_atrasados})</div>
     <div><b>${brl(s.proximos_7_dias)}</b>cai em 7 dias</div><div><b>${brl(s.recebido_no_mes)}</b>recebido no mês</div>
-    <div><b>${brl(s.taxas_vendas_do_mes)}</b>taxas das vendas do mês (${s.vendas_do_mes ? `${(s.taxas_vendas_do_mes / s.vendas_do_mes * 100).toFixed(2).replace('.', ',')}%` : '—'})</div>`;
+    <div><b>${brl(s.taxas_vendas_do_mes)}</b>taxas das vendas do mês (${s.vendas_do_mes ? `${(s.taxas_vendas_do_mes / s.vendas_do_mes * 100).toFixed(2).replace('.', ',')}%` : '—'})</div>
+    <div><b>${brl(an.resumo.em_aberto)}</b>antecipação aguardando crédito (${an.resumo.qtd_em_aberto})</div><div><b>${brl(an.resumo.descontos_do_mes)}</b>descontos de antecipação no mês</div>`;
+  $('#crAnt').innerHTML = an.antecipacoes.length ? table([
+    ['Crédito', (a) => `${diaBR(a.credito_previsto)}${a.recebido_em ? `<div class="sub">creditada em ${diaBR(a.recebido_em)}</div>` : ''}`],
+    ['Maquininha', (a) => `${esc(a.maquininha)}<div class="sub">pedida em ${diaBR(a.pedido)} · ${a.recebiveis} recebível(is)${a.observacao ? ` · ${esc(a.observacao)}` : ''}</div>`],
+    ['Antecipado', (a) => brl(a.bruto)], ['Desconto', (a) => `${brl(a.desconto)}<div class="sub">${a.taxa_mes !== null ? `${String(a.taxa_mes).replace('.', ',')}% a.m.` : 'valor informado'}</div>`],
+    ['Creditado', (a) => `<b>${brl(a.liquido)}</b>`],
+    ['Situação', (a) => `${badge(CR_ANT[a.situacao])}${a.motivo_cancelamento ? `<div class="sub">${esc(a.motivo_cancelamento)}</div>` : ''}`],
+    ['', (a) => (a.situacao === 'aberta' ? `<button class="sm" data-cr-ac="${a.id}">Cancelar</button>` : '')],
+  ], an.antecipacoes) : '<p class="muted">Nenhuma antecipação.</p>';
+  document.querySelectorAll('[data-cr-ac]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Cancelar antecipação', '<p class="muted small">Os recebíveis voltam a previstos nas datas originais.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const x = await api('POST', `/card/advances/${b.dataset.crAc}/cancel`, f); toast(`Antecipação cancelada · ${x.recebiveis_liberados} recebível(is) liberado(s)`); loadCards();
+  }));
   $('#crMaqs').innerHTML = mq.maquininhas.length ? table([
     ['Maquininha', (m) => `<b>${esc(m.nome)}</b>${m.ativa ? '' : ' <span class="muted">(inativa)</span>'}<div class="sub">${m.conta_bancaria ? `credita em ${esc(m.conta_bancaria.apelido)}` : 'qualquer conta'}</div>`],
     ['Débito', (m) => `${String(m.debito.taxa).replace('.', ',')}% · D+${m.debito.dias}`], ['Crédito à vista', (m) => `${String(m.credito.taxa).replace('.', ',')}% · D+${m.credito.dias}`],
@@ -5237,6 +5252,26 @@ async function crForm(m) {
   toast(m ? 'Maquininha atualizada' : 'Maquininha cadastrada'); return true;
 }
 $('#crRefresh').onclick = () => loadCards();
+$('#crAntecipar').onclick = run(async () => {
+  const { maquininhas } = crCache?.mq ?? await api('GET', '/card/acquirers');
+  if (!maquininhas.length) return toast('Cadastre uma maquininha antes', 'err');
+  const f = await ask('Antecipar recebíveis', '<p class="muted small">Entram os recebíveis previstos da maquininha com data depois do crédito e até a data limite. O desconto vem da proposta da adquirente: em reais ou pela taxa ao mês (pro rata dia).</p>', [
+    { name: 'maquininha_id', label: 'Maquininha', options: maquininhas.map((m) => [m.id, m.nome]), value: $('#crMaq').value || maquininhas[0].id },
+    { name: 'ate', label: 'Recebíveis previstos até', type: 'date', value: addDays(today(), 60), required: true },
+    { name: 'data_credito', label: 'Data do crédito', type: 'date', value: today(), required: true },
+    { name: 'modo', label: 'Desconto por', options: [['taxa_mes', 'Taxa ao mês (%)'], ['desconto', 'Valor em reais']] },
+    { name: 'valor', label: 'Taxa % a.m. ou desconto R$', type: 'number', step: '0.01', required: true },
+    { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  const b = { maquininha_id: f.maquininha_id, ate: f.ate, data_credito: f.data_credito, [f.modo]: Number(String(f.valor).replace(',', '.')), observacao: f.observacao || undefined };
+  const s = await api('POST', '/card/advances', { ...b, simular: true });
+  const ok = await ask('Confirmar antecipação', `<p>${esc(s.maquininha)}: <b>${s.recebiveis}</b> recebível(is) previsto(s) de ${diaBR(s.de)} a ${diaBR(s.ate)}.</p>
+    <p>Antecipado ${brl(s.bruto)} − desconto ${brl(s.desconto)} = <b>${brl(s.liquido)}</b> em ${diaBR(s.credito_previsto)}.</p>
+    <p class="muted small">Custo de ${String(s.custo_efetivo).replace('.', ',')}% sobre o antecipado, prazo médio de ${s.prazo_medio_dias} dia(s).</p>`, []);
+  if (!ok) return;
+  const r = await api('POST', '/card/advances', b);
+  toast(`Antecipação registrada: ${brl(r.liquido)} em ${diaBR(r.credito_previsto)}`); loadCards();
+});
 $('#crSituacao').onchange = () => loadCards();
 $('#crMaq').onchange = () => loadCards();
 $('#crNova').onclick = run(async () => { if (await crForm(null)) loadCards(); });
@@ -5333,7 +5368,7 @@ $('#hnApurar').onclick = run(async () => {
   toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
 });
 
-const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular', cartao: 'Cartão' };
+const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular', cartao: 'Cartão', antecipacao: 'Antecipação de cartão' };
 const bcData = (d) => d.split('-').reverse().join('/');
 const bcRet = (c) => {
   const r = c.retencoes;

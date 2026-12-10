@@ -147,6 +147,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - A venda no cartão (caixa ou Financeiro) gera um recebível por parcela, pelo líquido e com a data prevista.
   - O crédito da adquirente no extrato concilia os recebíveis, e o estorno da venda cancela os que estão previstos.
   - O fluxo de caixa usa o líquido na data do crédito. A contabilidade usa "Cartões a receber" e "Taxas de cartão". Ver ADR-082.
+- **Antecipação de cartão:** o financeiro antecipa os recebíveis previstos de uma maquininha até uma data, ou escolhe quais.
+  - O desconto vem em reais ou pela taxa ao mês (pro rata dia), com simulação antes de confirmar.
+  - O crédito único concilia no extrato e liquida todos os recebíveis da antecipação. Antes do crédito, dá para cancelar.
+  - O desconto vai para "Antecipação de recebíveis de cartão" (despesa financeira). Ver ADR-083.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
