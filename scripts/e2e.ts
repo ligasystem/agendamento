@@ -5423,6 +5423,108 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT (SELECT count(*) FROM service_invoices)::int + (SELECT count(*) FROM service_invoice_items)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga as notas', nfVida === 0, nfVida);
+    section('98zg. Escala de plantão: setores, turnos e cobertura; escalar com sobreposição, jornada e descanso; troca, permuta, confirmação e fechamento do mês');
+    const ePost = (path: string, b: any, key: keyof typeof KEYS = 'admin') => call(key, 'POST', `/api/v1/duty${path}`, b);
+    const eProf = async (nome: string, kind: string, ativo = true) =>
+      (await q1(`INSERT INTO professionals (tenant_id, name, kind, active) VALUES ($1, $2, $3, $4) RETURNING id`, [T1, nome, kind, ativo]))[0].id as string;
+    const [eA, eB, eC, eD, eX] = [await eProf('Dr. Plantonista E2E A', 'medico'), await eProf('Dr. Plantonista E2E B', 'medico'),
+      await eProf('Dra. Plantonista E2E C', 'medico'), await eProf('Enf. Plantonista E2E D', 'enfermeiro'), await eProf('Dr. Inativo E2E', 'medico', false)];
+    const eF = addD(crHoje, 62).slice(0, 7), eP = addD(crHoje, -75).slice(0, 7);
+    const eDia = (m: string, d: number) => `${m}-${String(d).padStart(2, '0')}`;
+    check('recepção não cadastra setor → 403; farmácia vê o cadastro', (await ePost('/sectors', { nome: 'UTI E2E' }, 'recepcao')).status === 403
+          && (await call('farmacia', 'GET', '/api/v1/duty/setup')).status === 200);
+    await ePost('/sectors', { nome: 'UTI E2E' }); const eS1 = await ePost('/sectors', { nome: 'PA E2E' });
+    const eUti = eS1.body?.setores?.find((s: any) => s.nome === 'UTI E2E')?.id, ePa = eS1.body?.setores?.find((s: any) => s.nome === 'PA E2E')?.id;
+    check('setores criados; nome repetido (maiúsculas) → 409', eS1.status === 201 && !!eUti && !!ePa && (await ePost('/sectors', { nome: 'uti e2e' })).body?.erro?.codigo === 'NOME_JA_EXISTE');
+    const eTurnos: Record<string, string> = {};
+    for (const [nome, inicio, horas, valor] of [['Diurno E2E', '07:00', 12, 1200], ['Noturno E2E', '19:00', 12, 1500], ['Tarde E2E', '13:00', 6, 600],
+                                                 ['Madrugada E2E', '01:00', 6, 700], ['Dia inteiro E2E', '00:00', 24, 2000]] as const)
+      eTurnos[nome] = (await ePost('/shift-types', { nome, inicio, horas, valor })).body?.turnos?.find((t: any) => t.nome === nome)?.id;
+    check('turnos criados; início inválido → 400', Object.values(eTurnos).every(Boolean) && (await ePost('/shift-types', { nome: 'X E2E', inicio: '25:00', horas: 6 })).status === 400);
+    const eCob = (categoria: string, minimo: number) => call('admin', 'PUT', '/api/v1/duty/requirements', { setor_id: eUti, turno_id: eTurnos['Diurno E2E'], categoria, minimo });
+    await eCob('medico', 2); const eCb = await eCob('enfermeiro', 1);
+    check('cobertura mínima por categoria; categoria fora do padrão → 400', eCb.body?.cobertura?.filter((c: any) => c.setor === 'UTI E2E').length === 2
+          && (await eCob('Médico', 1)).status === 400 && eCb.body.categorias.includes('enfermeiro'));
+    const eEsc = (prof: string, setor: string, turno: string, dias: string[], extra: any = {}) =>
+      ePost('/shifts', { setor_id: setor, turno_id: eTurnos[turno], profissional_id: prof, dias, ...extra });
+    const eSim = await eEsc(eA, eUti, 'Diurno E2E', [eDia(eF, 5), eDia(eF, 7)], { simular: true });
+    check('simulação: escala dois dias pelo valor do turno, sem gravar', eSim.status === 200 && eSim.body.escalados.length === 2 && eSim.body.valor === 1200
+          && (await q1(`SELECT count(*)::int AS n FROM duty_shifts WHERE professional_id = $1`, [eA]))[0].n === 0, eSim.body);
+    const eE1 = await eEsc(eA, eUti, 'Diurno E2E', [eDia(eF, 5), eDia(eF, 7)]);
+    const eE2 = await eEsc(eA, eUti, 'Noturno E2E', [eDia(eF, 5)]);
+    check('escalados; diurno + noturno encostados = 24 h, permitido', eE1.status === 201 && eE1.body.ids.length === 2 && eE2.status === 201 && eE2.body.recusados.length === 0, eE2.body);
+    check('dia inteiro por cima do diurno → 409 sobreposto; noturno na véspera faria 48 h contínuas → 409', (await eEsc(eA, ePa, 'Dia inteiro E2E', [eDia(eF, 6)])).body?.erro?.codigo === 'PLANTAO_SOBREPOSTO'
+          && (await eEsc(eA, ePa, 'Noturno E2E', [eDia(eF, 4)])).body?.erro?.codigo === 'JORNADA_ACIMA_DE_24H');
+    const eE3 = await eEsc(eA, eUti, 'Diurno E2E', [eDia(eF, 7), eDia(eF, 8)]);
+    check('lote com dia repetido: escala o resto e devolve o recusado', eE3.status === 201 && eE3.body.escalados.join() === eDia(eF, 8)
+          && eE3.body.recusados[0]?.codigo === 'JA_ESCALADO', eE3.body);
+    await eEsc(eB, ePa, 'Tarde E2E', [eDia(eF, 10)]);
+    const eE4 = await eEsc(eB, ePa, 'Madrugada E2E', [eDia(eF, 11)]);
+    check('descanso menor que 11 h: escala com aviso', eE4.status === 201 && eE4.body.avisos.length === 1 && /6 h de descanso/.test(eE4.body.avisos[0]), eE4.body);
+    check('profissional inativo → 422', (await eEsc(eX, eUti, 'Diurno E2E', [eDia(eF, 8)])).body?.erro?.codigo === 'PROFISSIONAL_INATIVO');
+    await eEsc(eC, eUti, 'Diurno E2E', [eDia(eF, 5)]);
+    const eMes = (key: keyof typeof KEYS = 'faturamento') => call(key, 'GET', `/api/v1/duty?mes=${eF}&setor_id=${eUti}`);
+    const eM1 = (await eMes()).body;
+    const eFuro = (d: number, cat: string) => eM1?.descobertos?.find((f: any) => f.dia === eDia(eF, d) && f.categoria === cat);
+    const ePA = eM1?.profissionais?.find((p: any) => p.id === eA);
+    check('cobertura: dia 5 com 2 médicos coberto, sem enfermeiro descoberto; dia 7 falta 1 médico', !eFuro(5, 'medico') && eFuro(5, 'enfermeiro')?.faltam === 1
+          && eFuro(7, 'medico')?.faltam === 1 && eFuro(9, 'medico')?.faltam === 2, eM1?.descobertos?.slice(0, 8));
+    check('horas por profissional: 4 plantões, 48 h, 1 noite', ePA?.plantoes === 4 && ePA.horas === 48 && ePA.noites === 1, ePA);
+    const eRc = (await eMes('recepcao')).body;
+    check('valor do plantão só para faturamento e admin', eM1.plantoes[0].valor === 1200 && eRc?.plantoes?.length > 0 && eRc.plantoes[0].valor === undefined);
+    const eId = (prof: string, d: number, turno: string) => eM1.plantoes.find((p: any) => p.profissional.id === prof && p.dia === eDia(eF, d) && p.turno.nome === turno)?.id;
+    const eT = (id: string, para: string) => ePost(`/shifts/${id}/swap`, { para_profissional_id: para, motivo: 'Congresso médico', solicitado_por: 'Dr. Plantonista E2E A' });
+    check('troca: para enfermeiro → 422; para quem já está no mesmo plantão → 409', (await eT(eId(eA, 7, 'Diurno E2E'), eD)).body?.erro?.codigo === 'CATEGORIA_DIFERENTE'
+          && (await eT(eId(eA, 5, 'Diurno E2E'), eC)).body?.erro?.codigo === 'JA_ESCALADO');
+    const eTr = await eT(eId(eA, 7, 'Diurno E2E'), eC);
+    check('troca registrada: a Dra. C assume', eTr.status === 200 && eTr.body.profissional.id === eC, eTr.body);
+    const eBt = (await call('admin', 'GET', `/api/v1/duty?mes=${eF}&profissional_id=${eB}`)).body?.plantoes?.find((p: any) => p.turno.nome === 'Tarde E2E')?.id;
+    const ePm = await ePost(`/shifts/${eId(eA, 8, 'Diurno E2E')}/exchange`, { com_plantao_id: eBt, motivo: 'Acerto entre os dois', solicitado_por: 'Dr. Plantonista E2E B' });
+    check('permuta: os dois plantões trocam de profissional', ePm.status === 200 && ePm.body.plantoes[0].profissional.id === eB && ePm.body.plantoes[1].profissional.id === eA, ePm.body);
+    check('cancelar sem motivo → 400; com motivo, o dia volta a ficar livre', (await ePost(`/shifts/${eId(eC, 5, 'Diurno E2E')}/cancel`, {})).status === 400
+          && (await ePost(`/shifts/${eId(eC, 5, 'Diurno E2E')}/cancel`, { motivo: 'Mudança de escala' })).body?.situacao === 'cancelado'
+          && (await eEsc(eC, eUti, 'Diurno E2E', [eDia(eF, 5)], { simular: true })).body?.escalados?.length === 1);
+    // mês passado: confirmação e fechamento
+    const eEp = await eEsc(eD, eUti, 'Diurno E2E', [eDia(eP, 3), eDia(eP, 4)], { valor: 800 });
+    await eEsc(eC, eUti, 'Diurno E2E', [eDia(eP, 3)]); await eEsc(eC, eUti, 'Noturno E2E', [eDia(eP, 4)]);
+    check('escala no passado: avisa para confirmar', eEp.status === 201 && eEp.body.avisos.some((a: string) => /passado/.test(a)), eEp.body);
+    const eMp = async () => (await call('admin', 'GET', `/api/v1/duty?mes=${eP}&setor_id=${eUti}`)).body;
+    const eP1 = await eMp();
+    const ePid = (prof: string, d: number, turno: string) => eP1.plantoes.find((p: any) => p.profissional.id === prof && p.dia === eDia(eP, d) && p.turno.nome === turno)?.id;
+    const eCf = (ids: string[], situacao: string, motivo?: string) => ePost('/shifts/confirm', { plantoes: ids, situacao, motivo });
+    check('a confirmar no painel; futuro → 422; falta sem motivo → 400', eP1.resumo.a_confirmar === 4
+          && (await eCf([eId(eA, 5, 'Diurno E2E')], 'realizado')).body?.erro?.codigo === 'PLANTAO_FUTURO'
+          && (await eCf([ePid(eC, 4, 'Noturno E2E')], 'falta')).status === 400);
+    await eCf([ePid(eC, 3, 'Diurno E2E')], 'realizado'); await eCf([ePid(eC, 4, 'Noturno E2E')], 'falta', 'Atestado médico');
+    const eFc = (b: any, key: keyof typeof KEYS = 'faturamento') => ePost('/closings', { competencia: eP, vencimento: addD(crHoje, 10), ...b }, key);
+    check('fechamento com plantão sem confirmação → 422', (await eFc({ simular: true })).body?.erro?.codigo === 'PLANTOES_A_CONFIRMAR');
+    await eCf([ePid(eD, 3, 'Diurno E2E'), ePid(eD, 4, 'Diurno E2E')], 'realizado');
+    const eFs = await eFc({ simular: true });
+    check('simulação do fechamento: só realizados com valor (falta fora)', eFs.status === 200 && eFs.body.resumo.profissionais === 2 && eFs.body.resumo.total === 2800
+          && eFs.body.profissionais.find((p: any) => p.profissional_id === eD)?.total === 1600 && eFs.body.profissionais.find((p: any) => p.profissional_id === eC)?.plantoes === 1, eFs.body);
+    const eFr = await eFc({});
+    const eTit = await q1(`SELECT description, amount::float AS v, status FROM payables WHERE document = $1 ORDER BY description`, [`PLT-${eP}`]);
+    check('fechado: um título por profissional em contas a pagar', eFr.status === 201 && eFr.body.fechamentos.length === 2 && eTit.length === 2
+          && eTit.every((t: any) => t.status === 'aberto') && eTit.some((t: any) => t.v === 1600 && /Plantões .* Enf\. Plantonista E2E D/.test(t.description)), { r: eFr.body, eTit });
+    check('fechar de novo → 422; mexer em plantão fechado → 409', (await eFc({})).body?.erro?.codigo === 'SEM_PLANTOES'
+          && (await eCf([ePid(eD, 3, 'Diurno E2E')], 'falta', 'Engano no lançamento')).body?.erro?.codigo === 'PLANTAO_FECHADO');
+    const eFd = eFr.body.fechamentos.find((f: any) => f.profissional_id === eD);
+    check('faturamento não cancela fechamento → 403', (await ePost(`/closings/${eFd?.id}/cancel`, { motivo: 'Valor errado' }, 'faturamento')).status === 403);
+    const eFx = await ePost(`/closings/${eFd?.id}/cancel`, { motivo: 'Valor do plantão errado' });
+    check('admin cancela: título cancelado e os plantões voltam para o próximo fechamento', eFx.status === 200 && eFx.body.situacao === 'cancelado' && eFx.body.titulo_situacao === 'cancelado'
+          && (await eFc({ profissional_id: eD })).status === 201, eFx.body);
+    // quem está de plantão agora
+    await eEsc(eB, ePa, 'Dia inteiro E2E', [crHoje]);
+    const eAg = (await call('recepcao', 'GET', '/api/v1/duty/now')).body;
+    check('de plantão agora (recepção vê)', eAg?.setores?.find((s: any) => s.setor === 'PA E2E')?.profissionais?.some((p: any) => p.nome === 'Dr. Plantonista E2E B'), eAg);
+    const eAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('duty_shift', 'duty_closing')`)).map((e: any) => e.action);
+    check('auditoria: escala, troca, permuta, cancelamento, confirmação, falta e fechamento',
+          ['escala', 'troca', 'permuta', 'cancelamento', 'confirmacao', 'falta', 'fechamento_plantoes', 'fechamento_plantoes_cancelado'].every((x) => eAud.includes(x)), eAud);
+    const eVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM duty_shifts)::int + (SELECT count(*) FROM duty_sectors)::int + (SELECT count(*) FROM duty_closings)::int AS n`);
+      await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga a escala', eVida === 0, eVida);
   }
 
   section('99. Desempenho: consultas por leitura');

@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5502,6 +5502,162 @@ $('#nfConfig').onclick = run(async () => {
     aliquota_iss: Number(f.aliquota_iss), codigo_servico: f.codigo_servico, nbs: f.nbs || null, serie: f.serie, discriminacao: f.discriminacao,
     convenio: { iss_retido: f.iss_retido === 'sim', irrf: Number(f.irrf), csrf: Number(f.csrf) } });
   toast('Configuração da NFS-e salva'); loadNfse();
+});
+
+// ------------------------------------------------------------------ Escala de plantão (ADR-088)
+const ES_DOW = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const esDia = (d) => `${ES_DOW[new Date(d + 'T12:00:00').getDay()]} ${diaBR(d).slice(0, 5)}`;
+const esHora = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: state.tz });
+let esCache = null;
+const loadDuty = run(async () => {
+  if (!$('#esMes').value) $('#esMes').value = today().slice(0, 7);
+  const setor = $('#esSetor').value;
+  const [cad, r, ag] = await Promise.all([api('GET', '/duty/setup'), api('GET', `/duty?mes=${$('#esMes').value}${setor ? `&setor_id=${setor}` : ''}`), api('GET', '/duty/now')]);
+  esCache = { cad, r };
+  $('#esSetor').innerHTML = '<option value="">Todos os setores</option>' + cad.setores.filter((x) => x.ativo).map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join('');
+  $('#esSetor').value = setor;
+  const admin = state.me?.papel === 'admin', s = r.resumo;
+  $('#esAgora').innerHTML = ag.setores.length ? `<div class="ld-resumo">${ag.setores.map((x) => `<div><b>${esc(x.setor)}</b>${x.profissionais.map((p) => `${esc(p.nome)} <span class="muted">(${esc(p.categoria)}, ${esc(p.turno)} até ${hhmm(p.ate)})</span>`).join('<br>')}</div>`).join('')}</div>`
+    : '<p class="muted">Ninguém de plantão agora.</p>';
+  if (ag.proximos.length) $('#esAgora').innerHTML += `<p class="muted small">Próximas 12 h: ${ag.proximos.map((p) => `${esc(p.profissional.nome)} (${esc(p.setor.nome)}, ${hhmm(p.inicio)})`).join(' · ')}</p>`;
+  $('#esResumo').innerHTML = `<div><b>${s.plantoes}</b>plantões · ${s.horas} h</div><div class="${s.a_confirmar ? 'warn' : ''}"><b>${s.a_confirmar}</b>a confirmar</div>
+    <div><b>${s.faltas}</b>falta(s)</div><div class="${s.descobertos ? 'err' : ''}"><b>${s.descobertos}</b>vaga(s) descoberta(s) no mês</div>`;
+  $('#esFuros').innerHTML = r.descobertos.length ? table([['Dia', (f) => esDia(f.dia)], ['Setor · turno', (f) => `${esc(f.setor)} · ${esc(f.turno)}`],
+    ['Categoria', (f) => esc(f.categoria)], ['Escalados', (f) => `${f.escalados} de ${f.minimo}`], ['Faltam', (f) => `<b class="err">${f.faltam}</b>`]], r.descobertos.slice(0, 14))
+    + (r.descobertos.length > 14 ? `<p class="muted small">… e mais ${r.descobertos.length - 14} dia(s)/turno(s) descobertos no mês.</p>` : '')
+    : `<p class="muted">${cad.cobertura.length ? 'Cobertura mínima atendida no mês.' : 'Nenhuma cobertura mínima cadastrada.'}</p>`;
+  $('#esList').innerHTML = r.plantoes.length ? table([
+    ['Dia', (p) => `<b>${esDia(p.dia)}</b><div class="sub">${hhmm(p.inicio)}–${hhmm(p.fim)} · ${p.horas} h</div>`],
+    ['Setor · turno', (p) => `${esc(p.setor.nome)}<div class="sub">${esc(p.turno.nome)}</div>`],
+    ['Profissional', (p) => `${esc(p.profissional.nome)}<div class="sub">${esc(p.profissional.categoria)}${p.valor !== undefined ? ` · ${brl(p.valor)}` : ''}</div>`],
+    ['Situação', (p) => `${badge(p.situacao)}${p.fechado ? '<div class="sub">fechado</div>' : ''}${p.motivo ? `<div class="sub">${esc(p.motivo)}</div>` : ''}`],
+    ['', (p) => (admin && !p.fechado ? `<div class="actions">${p.situacao === 'escalado' ? `<button class="sm" data-es-tr="${p.id}">Trocar</button><button class="sm" data-es-pm="${p.id}">Permutar</button>` : ''}
+      ${['a_confirmar', 'realizado', 'falta'].includes(p.situacao) ? `${p.situacao !== 'realizado' ? `<button class="sm" data-es-ok="${p.id}">Realizado</button>` : ''}${p.situacao !== 'falta' ? `<button class="sm" data-es-ft="${p.id}">Falta</button>` : ''}` : ''}
+      <button class="sm" data-es-cn="${p.id}">Cancelar</button></div>` : '')],
+  ], r.plantoes) : '<p class="muted">Nenhum plantão no mês.</p>';
+  $('#esProf').innerHTML = r.profissionais.length ? table([['Profissional', (p) => `${esc(p.nome)}<div class="sub">${esc(p.categoria)}</div>`],
+    ['Plantões', (p) => p.plantoes], ['Horas', (p) => p.horas], ['Noites', (p) => p.noites], ['Fins de semana', (p) => p.fins_de_semana], ['Faltas', (p) => p.faltas],
+    ...(r.profissionais[0].valor_realizado !== undefined ? [['Realizado', (p) => brl(p.valor_realizado)]] : [])], r.profissionais) : '';
+  const acao = (attr, fn) => document.querySelectorAll(`#esList [${attr}]`).forEach((b) => b.onclick = run(async () => { await fn(b.getAttribute(attr)); loadDuty(); }));
+  const achar = (id) => r.plantoes.find((p) => p.id === id);
+  acao('data-es-ok', async (id) => { await api('POST', '/duty/shifts/confirm', { plantoes: [id], situacao: 'realizado' }); toast('Plantão confirmado'); });
+  acao('data-es-ft', async (id) => {
+    const f = await ask('Registrar falta', `<p class="small">${esc(achar(id).profissional.nome)} · ${esDia(achar(id).dia)}</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', '/duty/shifts/confirm', { plantoes: [id], situacao: 'falta', motivo: f.motivo }); toast('Falta registrada'); }
+  });
+  acao('data-es-cn', async (id) => {
+    const f = await ask('Cancelar plantão', `<p class="small">${esc(achar(id).profissional.nome)} · ${esDia(achar(id).dia)} · ${esc(achar(id).turno.nome)}</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/duty/shifts/${id}/cancel`, f); toast('Plantão cancelado'); }
+  });
+  acao('data-es-tr', async (id) => {
+    const p = achar(id);
+    const outros = state.catalog.profissionais.filter((x) => x.categoria === p.profissional.categoria && x.id !== p.profissional.id);
+    const f = await ask(`Trocar plantão de ${p.profissional.nome}`, `<p class="small">${esDia(p.dia)} · ${esc(p.setor.nome)} · ${esc(p.turno.nome)}</p>`, [
+      { name: 'para_profissional_id', label: 'Quem assume', options: outros.map((x) => [x.id, x.nome]) },
+      { name: 'solicitado_por', label: 'Quem pediu', value: p.profissional.nome, required: true }, { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const t = await api('POST', `/duty/shifts/${id}/swap`, f); toast(t.avisos?.length ? t.avisos.join(' · ') : `Plantão passado para ${t.profissional.nome}`, !!t.avisos?.length);
+  });
+  acao('data-es-pm', async (id) => {
+    const p = achar(id);
+    const pares = r.plantoes.filter((x) => x.situacao === 'escalado' && x.id !== id && x.profissional.id !== p.profissional.id && x.profissional.categoria === p.profissional.categoria);
+    if (!pares.length) return toast('Nenhum plantão de outro profissional da mesma categoria neste mês', true);
+    const f = await ask(`Permutar plantão de ${p.profissional.nome}`, `<p class="small">${esDia(p.dia)} · ${esc(p.setor.nome)} · ${esc(p.turno.nome)}</p>`, [
+      { name: 'com_plantao_id', label: 'Trocar com', options: pares.map((x) => [x.id, `${x.profissional.nome} · ${esDia(x.dia)} · ${x.setor.nome} · ${x.turno.nome}`]) },
+      { name: 'solicitado_por', label: 'Quem pediu', value: p.profissional.nome, required: true }, { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const t = await api('POST', `/duty/shifts/${id}/exchange`, f); toast(t.avisos?.length ? t.avisos.join(' · ') : 'Permuta registrada', !!t.avisos?.length);
+  });
+});
+$('#esRefresh').onclick = () => loadDuty();
+$('#esMes').onchange = () => loadDuty();
+$('#esSetor').onchange = () => loadDuty();
+$('#esEscalar').onclick = run(async () => {
+  const cad = esCache?.cad ?? await api('GET', '/duty/setup');
+  const setores = cad.setores.filter((x) => x.ativo), turnos = cad.turnos.filter((x) => x.ativo);
+  if (!setores.length || !turnos.length) return toast('Cadastre setores e turnos antes ("Setores, turnos e cobertura")', true);
+  const mes = $('#esMes').value || today().slice(0, 7);
+  const f = await ask('Escalar', '<p class="muted small">Dias do mês separados por vírgula ou intervalo (ex.: 1, 3, 5-9). Primeiro você vê a prévia.</p>', [
+    { name: 'profissional_id', label: 'Profissional', options: state.catalog.profissionais.map((x) => [x.id, `${x.nome} (${x.categoria})`]) },
+    { name: 'setor_id', label: 'Setor', options: setores.map((x) => [x.id, x.nome]), value: $('#esSetor').value || setores[0].id },
+    { name: 'turno_id', label: 'Turno', options: turnos.map((x) => [x.id, `${x.nome} (${x.inicio}, ${x.horas} h, ${brl(x.valor)})`]) },
+    { name: 'dias', label: `Dias de ${mes.slice(5)}/${mes.slice(0, 4)}`, required: true }, { name: 'valor', label: 'Valor do plantão (vazio = o do turno)', type: 'number', step: '0.01' },
+    { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  const ultimo = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5)), 0)).getUTCDate();
+  const dias = [...new Set(f.dias.split(',').flatMap((t) => { const [a, b] = t.trim().split('-').map(Number); return b ? Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i) : [a]; }))]
+    .filter((d) => d >= 1 && d <= ultimo).map((d) => `${mes}-${String(d).padStart(2, '0')}`);
+  if (!dias.length) return toast('Informe os dias do mês', true);
+  const b = { profissional_id: f.profissional_id, setor_id: f.setor_id, turno_id: f.turno_id, dias, valor: f.valor ? Number(f.valor) : undefined, observacao: f.observacao || undefined };
+  const s = await api('POST', '/duty/shifts', { ...b, simular: true });
+  const ok = await ask('Prévia da escala', `<p>${esc(s.profissional.nome)} · ${esc(s.setor)} · ${esc(s.turno)}${s.valor !== undefined ? ` · ${brl(s.valor)}` : ''}</p>
+    <p>Escala em <b>${s.escalados.length}</b> dia(s): ${s.escalados.map(esDia).join(', ') || '—'}</p>
+    ${s.recusados.length ? `<p class="err small">${s.recusados.map((x) => `${esDia(x.dia)}: ${esc(x.motivo)}`).join('<br>')}</p>` : ''}
+    ${s.avisos.length ? `<p class="small">${s.avisos.map(esc).join('<br>')}</p>` : ''}`, []);
+  if (!ok || !s.escalados.length) return;
+  const r = await api('POST', '/duty/shifts', b); toast(`${r.escalados.length} plantão(ões) escalado(s)`); loadDuty();
+});
+$('#esConfirmar').onclick = run(async () => {
+  const pend = (esCache?.r?.plantoes ?? []).filter((p) => p.situacao === 'a_confirmar');
+  if (!pend.length) return toast('Nenhum plantão a confirmar neste filtro');
+  const ok = await ask('Confirmar como realizados', `<p>Marcar <b>${pend.length}</b> plantão(ões) que já começaram como realizados? Faltas se registram uma a uma.</p>`, []);
+  if (!ok) return;
+  await api('POST', '/duty/shifts/confirm', { plantoes: pend.map((p) => p.id), situacao: 'realizado' }); toast(`${pend.length} plantão(ões) confirmado(s)`); loadDuty();
+});
+$('#esCadastro').onclick = run(async () => {
+  const cad = await api('GET', '/duty/setup');
+  const f = await ask('Setores, turnos e cobertura', `<p class="small"><b>Setores:</b> ${cad.setores.map((x) => esc(x.nome) + (x.ativo ? '' : ' (inativo)')).join(', ') || '—'}</p>
+    <p class="small"><b>Turnos:</b> ${cad.turnos.map((x) => `${esc(x.nome)} ${x.inicio}/${x.horas} h ${brl(x.valor)}`).join(' · ') || '—'}</p>
+    <p class="small"><b>Cobertura mínima:</b> ${cad.cobertura.map((x) => `${esc(x.setor)} · ${esc(x.turno)} · ${esc(x.categoria)}: ${x.minimo}`).join(' · ') || '—'}</p>`, [
+    { name: 'acao', label: 'O que fazer', options: [['setor', 'Novo setor'], ['turno', 'Novo turno'], ['valor', 'Mudar o valor de um turno'], ['cobertura', 'Cobertura mínima']] }]);
+  if (!f) return;
+  $('#modal').close();
+  if (f.acao === 'setor') {
+    const g = await ask('Novo setor', '', [{ name: 'nome', label: 'Nome (ex.: UTI adulto)', required: true }]);
+    if (g) { await api('POST', '/duty/sectors', g); toast('Setor criado'); }
+  } else if (f.acao === 'turno') {
+    const g = await ask('Novo turno', '<p class="muted small">Ex.: Diurno 07:00 por 12 h; Noturno 19:00 por 12 h; 24 h a partir das 07:00.</p>', [
+      { name: 'nome', label: 'Nome', required: true }, { name: 'inicio', label: 'Início', type: 'time', value: '07:00', required: true },
+      { name: 'horas', label: 'Duração (h)', type: 'number', step: '0.25', value: '12', required: true }, { name: 'valor', label: 'Valor do plantão (R$)', type: 'number', step: '0.01', value: '0' }]);
+    if (g) { await api('POST', '/duty/shift-types', { nome: g.nome, inicio: g.inicio, horas: Number(g.horas), valor: Number(g.valor || 0) }); toast('Turno criado'); }
+  } else if (f.acao === 'valor') {
+    if (!cad.turnos.length) return toast('Nenhum turno cadastrado', true);
+    const g = await ask('Valor do turno', '<p class="muted small">Vale para os próximos plantões escalados; os já escalados mantêm o valor.</p>', [
+      { name: 'id', label: 'Turno', options: cad.turnos.map((x) => [x.id, `${x.nome} (${brl(x.valor)})`]) }, { name: 'valor', label: 'Novo valor (R$)', type: 'number', step: '0.01', required: true }]);
+    if (g) { await api('PATCH', `/duty/shift-types/${g.id}`, { valor: Number(g.valor) }); toast('Valor atualizado'); }
+  } else {
+    if (!cad.setores.length || !cad.turnos.length) return toast('Cadastre setores e turnos antes', true);
+    const g = await ask('Cobertura mínima', '<p class="muted small">Quantos profissionais da categoria o setor precisa em cada plantão do turno. Zero tira a exigência.</p>', [
+      { name: 'setor_id', label: 'Setor', options: cad.setores.map((x) => [x.id, x.nome]) }, { name: 'turno_id', label: 'Turno', options: cad.turnos.map((x) => [x.id, x.nome]) },
+      { name: 'categoria', label: 'Categoria', options: cad.categorias.map((x) => [x, x]) }, { name: 'minimo', label: 'Mínimo', type: 'number', value: '1', required: true }]);
+    if (g) { await api('PUT', '/duty/requirements', { ...g, minimo: Number(g.minimo) }); toast('Cobertura salva'); }
+  }
+  loadDuty();
+});
+$('#esFechar').onclick = run(async () => {
+  const mesAnt = $('#esMes').value || today().slice(0, 7);
+  const f = await ask('Fechamento dos plantões', '<p class="muted small">Soma os plantões realizados com valor de cada profissional no mês e lança o título em contas a pagar. Plantão ainda sem confirmação impede o fechamento.</p>', [
+    { name: 'competencia', label: 'Mês', type: 'month', value: mesAnt, required: true }, { name: 'vencimento', label: 'Vencimento', type: 'date', value: addDays(today(), 10), required: true }]);
+  if (!f) return;
+  $('#modal').close();
+  const [s, l] = await Promise.all([api('POST', '/duty/closings', { ...f, simular: true }), api('GET', `/duty/closings?competencia=${f.competencia}`)]);
+  const admin = state.me?.papel === 'admin';
+  const ok = await ask(`Plantões de ${f.competencia.slice(5)}/${f.competencia.slice(0, 4)}`, `
+    ${s.profissionais.length ? `<p>A fechar: <b>${s.resumo.profissionais}</b> profissional(is), ${s.resumo.plantoes} plantão(ões), ${brl(s.resumo.total)}</p>
+      ${table([['Profissional', (x) => esc(x.profissional)], ['Plantões', (x) => x.plantoes], ['Horas', (x) => x.horas], ['Total', (x) => brl(x.total)]], s.profissionais)}` : '<p class="muted">Nada a fechar.</p>'}
+    ${l.fechamentos.length ? `<h4>Fechamentos</h4>${table([['Profissional', (x) => esc(x.profissional)], ['Total', (x) => brl(x.total)], ['Situação', (x) => `${badge(x.situacao)}<div class="sub">título ${esc(x.titulo_situacao ?? '—')}</div>`],
+      ['', (x) => (admin && x.situacao === 'fechado' && x.titulo_situacao !== 'pago' ? `<button class="sm" data-es-fx="${x.id}">Cancelar</button>` : '')]], l.fechamentos)}` : ''}`, []);
+  if (!ok || !s.profissionais.length) return;
+  const r = await api('POST', '/duty/closings', f); toast(`${r.fechamentos.length} fechamento(s) lançado(s) em contas a pagar`); loadDuty();
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-es-fx]');
+  if (!b) return;
+  run(async () => {
+    $('#modal').close();
+    const f = await ask('Cancelar fechamento', '<p class="muted small">O título em aberto é cancelado e os plantões voltam para o próximo fechamento.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/duty/closings/${b.dataset.esFx}/cancel`, f); toast('Fechamento cancelado'); }
+  })();
 });
 
 // ------------------------------------------------------------------ DMED (ADR-084)
