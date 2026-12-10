@@ -83,6 +83,7 @@
         <button data-tab="visitas">Visitas</button>
         <button data-tab="sac">SAC / Ouvidoria</button>
         <button data-tab="same">Arquivo (SAME)</button>
+        <button data-tab="lgpd" data-apac-sol>LGPD</button>
         <button data-tab="rouparia">Rouparia</button>
         <button data-tab="planejamento">Planos de ação</button>
         <button data-tab="bsc">BSC</button>
@@ -540,6 +541,19 @@
         </div>
         <div id="cpRetResumo" class="ld-resumo"></div>
         <div id="cpRetList"></div>
+      </section>
+
+      <section id="tab-lgpd" class="tab" hidden>
+        <div class="toolbar">
+          <select id="lgSit"><option value="abertos">Em aberto</option><option value="atrasados">Atrasados</option><option value="respondidos">Respondidos</option><option value="todos">Todos</option></select>
+          <button id="lgRefresh">Atualizar</button>
+          <button id="lgNovo" class="primary">Novo pedido do titular</button>
+          <button id="lgCons">Consentimentos</button>
+          <button id="lgRel" data-admin hidden>Relatório do titular</button>
+        </div>
+        <p class="muted small">Pedidos do titular (art. 18 da LGPD): prazo de 15 dias. A recepção registra e confere a identidade; o encarregado (administrador) responde. Prontuário não se apaga: a guarda é de 20 anos desde o último registro.</p>
+        <div id="lgResumo" class="ld-resumo"></div>
+        <div id="lgList"></div>
       </section>
 
       <section id="tab-cobranca" class="tab" hidden>

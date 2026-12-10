@@ -5248,6 +5248,62 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT count(*)::int AS n FROM collection_contacts`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga contatos de cobrança', cbVida === 0, cbVida);
+
+    section('98ze. LGPD: pedidos do titular com prazo, identidade e resposta; guarda do prontuário; consentimentos; relatório do titular');
+    const lgPed = (b: any, key: keyof typeof KEYS = 'recepcao') => call(key, 'POST', '/api/v1/privacy/requests', b);
+    const lgBase = { canal: 'presencial', solicitante: { nome: 'Ana Titular DMED', vinculo: 'titular' } };
+    check('farmácia não vê pedidos LGPD → 403', (await call('farmacia', 'GET', '/api/v1/privacy/requests')).status === 403);
+    const lg1 = await lgPed({ ...lgBase, prontuario: 'DMED-E2E-1', tipo: 'eliminacao', detalhes: 'Quero apagar meus dados' });
+    check('pedido de eliminação: protocolo, prazo de 15 dias e análise da guarda do prontuário (20 anos)', lg1.status === 201
+          && new RegExp(`^LGPD-${crHoje.slice(0, 4)}-\\d{4}$`).test(lg1.body.protocolo) && lg1.body.prazo === addD(crHoje, 15) && lg1.body.situacao === 'aberto'
+          && lg1.body.analise?.tem_prontuario === true && lg1.body.analise.pode_eliminar === false
+          && lg1.body.analise.guarda_ate === `${Number(lg1.body.analise.ultimo_registro.slice(0, 4)) + 20}${lg1.body.analise.ultimo_registro.slice(4)}`, lg1.body);
+    const [lgNovo] = await q1(`INSERT INTO patients (tenant_id, name, medical_record) VALUES ($1, 'Paciente Só Cadastro LGPD', 'LGPD-E2E-0') RETURNING id`, [T1]);
+    const lg0 = await lgPed({ ...lgBase, prontuario: 'LGPD-E2E-0', tipo: 'eliminacao', solicitante: { nome: 'Paciente Só Cadastro LGPD', vinculo: 'titular' } });
+    check('sem prontuário: pode eliminar; protocolo seguinte', lg0.body?.analise?.pode_eliminar === true && lg0.body.analise.tem_prontuario === false
+          && Number(lg0.body.protocolo.slice(-4)) === Number(lg1.body.protocolo.slice(-4)) + 1 && !!lgNovo, lg0.body);
+    check('data futura → 422; paciente inexistente → 404; tipo inválido → 400', (await lgPed({ ...lgBase, prontuario: 'DMED-E2E-1', tipo: 'acesso', recebido_em: addD(crHoje, 2) })).body?.erro?.codigo === 'DATA_FUTURA'
+          && (await lgPed({ ...lgBase, prontuario: 'NAO-EXISTE', tipo: 'acesso' })).status === 404
+          && (await lgPed({ ...lgBase, prontuario: 'DMED-E2E-1', tipo: 'apagar_tudo' })).status === 400);
+    const lg2 = await lgPed({ ...lgBase, prontuario: 'DMED-E2E-4', tipo: 'acesso', solicitante: { nome: 'Ana Titular DMED', vinculo: 'responsavel_legal' } }, 'faturamento');
+    const lgResp = (id: string, b: any, key: keyof typeof KEYS = 'admin') => call(key, 'POST', `/api/v1/privacy/requests/${id}/answer`, b);
+    check('responder: recepção → 403; atender sem identidade → 422; negar sem fundamento → 400',
+          (await lgResp(lg1.body?.id, { situacao: 'negado', resposta: 'Resposta qualquer', fundamento: 'x x x x x' }, 'recepcao')).status === 403
+          && (await lgResp(lg2.body?.id, { situacao: 'atendido', resposta: 'Segue o relatório dos seus dados.' })).body?.erro?.codigo === 'IDENTIDADE_NAO_CONFERIDA'
+          && (await lgResp(lg1.body?.id, { situacao: 'negado', resposta: 'Não é possível eliminar.' })).status === 400);
+    const lgN = await lgResp(lg1.body?.id, { situacao: 'negado', resposta: 'O prontuário precisa ser guardado; bloqueamos as mensagens não essenciais.', fundamento: 'Lei 13.787/2018, art. 6º; LGPD art. 16, I' });
+    const lgA = await lgResp(lg2.body?.id, { situacao: 'atendido', resposta: 'Relatório entregue em mãos ao responsável legal.', identidade_conferida: true, identidade_obs: 'RG e certidão de nascimento' });
+    check('negado com fundamento; atendido conferindo a identidade; responder de novo → 409', lgN.body?.situacao === 'negado' && /13\.787/.test(lgN.body.fundamento)
+          && lgA.body?.situacao === 'atendido' && lgA.body.identidade_conferida === true && !!lgA.body.respondido_em
+          && (await lgResp(lg2.body?.id, { situacao: 'atendido', resposta: 'De novo, repetido.' })).body?.erro?.codigo === 'PEDIDO_JA_RESPONDIDO', { lgN: lgN.body, lgA: lgA.body });
+    await q1(`UPDATE privacy_requests SET received_on = $2::date - 20, due_on = $2::date - 5 WHERE id = $1`, [lg0.body?.id, crHoje]);
+    const lgL = (await call('recepcao', 'GET', '/api/v1/privacy/requests?situacao=atrasados')).body;
+    check('pedido vencido aparece como atrasado no painel', lgL?.pedidos?.some((p: any) => p.id === lg0.body?.id && p.situacao === 'atrasado' && p.dias_restantes === -5)
+          && lgL.resumo.atrasados >= 1, lgL?.resumo);
+    const lgCs = (pront: string, b: any) => call('recepcao', 'POST', `/api/v1/privacy/patients/${pront}/consents`, b);
+    const lgC1 = await lgCs('COB-E2E-C', { finalidade: 'whatsapp_nao_essencial', concedido: false, canal: 'telefone', observacao: 'Pediu para não receber cobrança no WhatsApp' });
+    check('oposição registrada: lembrete de cobrança → 422 e a régua deixa de fora', lgC1.status === 201 && lgC1.body.atual.whatsapp_nao_essencial?.concedido === false
+          && (await call('recepcao', 'POST', '/api/v1/collections/patients/COB-E2E-C/reminder')).body?.erro?.codigo === 'OPOSICAO_WHATSAPP'
+          && ((await call('faturamento', 'POST', '/api/v1/collections/reminders', { dias_minimos: 1, intervalo_dias: 3, simular: true })).body?.fora_da_regua?.oposicao_lgpd ?? 0) >= 1, lgC1.body);
+    const lgC2 = await lgCs('COB-E2E-C', { finalidade: 'whatsapp_nao_essencial', concedido: true, canal: 'termo_assinado', pedido_id: lg2.body?.id });
+    check('vale o último registro; pedido de outro paciente → 404', lgC2.status === 404
+          && (await lgCs('COB-E2E-C', { finalidade: 'whatsapp_nao_essencial', concedido: true, canal: 'termo_assinado' })).body?.atual?.whatsapp_nao_essencial?.concedido === true
+          && (await call('recepcao', 'GET', '/api/v1/privacy/patients/COB-E2E-C/consents')).body?.historico?.length === 2);
+    check('relatório do titular só pelo admin → 403', (await call('recepcao', 'GET', '/api/v1/privacy/patients/DMED-E2E-4/report')).status === 403);
+    const lgRel = await call('admin', 'GET', '/api/v1/privacy/patients/DMED-E2E-4/report?download=1');
+    const lgR = lgRel.body;
+    check('relatório: cadastro completo, responsável financeiro, atendimentos, DMED no compartilhamento, guarda e pedidos', lgRel.status === 200
+          && /attachment; filename="dados-titular-DMED-E2E-4.json"/.test(lgRel.headers.get('content-disposition') ?? '')
+          && lgR.titular.cpf === dmC4 && lgR.responsavel_financeiro?.cpf === dmC1 && lgR.atendimentos.length >= 1
+          && lgR.compartilhamento.some((c: any) => /Receita Federal/.test(c.com)) && !lgR.compartilhamento.some((c: any) => /LigaZap/.test(c.com))
+          && lgR.guarda.tem_prontuario === true && lgR.pedidos_lgpd.some((p: any) => p.protocolo === lg2.body?.protocolo)
+          && lgR.historico_de_acesso_e_alteracao.some((h: any) => h.acao === 'responsavel_financeiro'), { ...lgR, atendimentos: lgR?.atendimentos?.length });
+    const lgAud = (await q1(`SELECT action FROM audit_logs WHERE action IN ('relatorio_titular', 'resposta', 'consentimento_revogado') OR (entity = 'privacy_request' AND action = 'inclusao')`)).map((e: any) => e.action);
+    check('auditoria: pedido, resposta, revogação e relatório', ['inclusao', 'resposta', 'consentimento_revogado', 'relatorio_titular'].every((x) => lgAud.includes(x)), lgAud);
+    const lgVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM privacy_requests)::int + (SELECT count(*) FROM patient_consents)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga pedidos nem consentimentos', lgVida === 0, lgVida);
   }
 
   section('99. Desempenho: consultas por leitura');

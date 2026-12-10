@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, cobranca: loadCollections, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5252,6 +5252,82 @@ async function crForm(m) {
   toast(m ? 'Maquininha atualizada' : 'Maquininha cadastrada'); return true;
 }
 $('#crRefresh').onclick = () => loadCards();
+
+// ------------------------------------------------------------------ LGPD (ADR-086)
+const LG_TIPO = { confirmacao: 'Confirmação de tratamento', acesso: 'Acesso aos dados', correcao: 'Correção', anonimizacao: 'Anonimização ou bloqueio',
+  eliminacao: 'Eliminação', portabilidade: 'Portabilidade', compartilhamento: 'Com quem compartilhamos', revogacao: 'Revogação de consentimento',
+  oposicao: 'Oposição a um tratamento', informacao: 'Outras informações' };
+const LG_FIN = { whatsapp_nao_essencial: 'Mensagens não essenciais pelo WhatsApp (cobrança, avisos)', pesquisa_satisfacao: 'Pesquisa de satisfação',
+  pesquisa_clinica: 'Pesquisa clínica', uso_imagem: 'Uso de imagem', campanhas: 'Campanhas e divulgação' };
+const LG_CANAL = { presencial: 'Presencial', email: 'E-mail', telefone: 'Telefone', whatsapp: 'WhatsApp', carta: 'Carta', site: 'Site' };
+const LG_VINC = { titular: 'Titular', responsavel_legal: 'Responsável legal', procurador: 'Procurador' };
+const loadPrivacy = run(async () => {
+  const r = await api('GET', `/privacy/requests?situacao=${$('#lgSit').value}`), s = r.resumo, admin = state.me?.papel === 'admin';
+  $('#lgResumo').innerHTML = `<div><b>${s.abertos}</b>em aberto</div><div class="${s.atrasados ? 'err' : ''}"><b>${s.atrasados}</b>fora do prazo</div>
+    <div><b>${s.vencem_em_3_dias}</b>vencem em 3 dias</div><div><b>${s.respondidos_no_ano}</b>respondidos no ano (${s.respondidos_fora_do_prazo} fora do prazo)</div>`;
+  $('#lgList').innerHTML = r.pedidos.length ? table([
+    ['Protocolo', (p) => `<b>${esc(p.protocolo)}</b><div class="sub">${LG_CANAL[p.canal]} · ${diaBR(p.recebido_em)}</div>`],
+    ['Pedido', (p) => `${esc(p.tipo_nome)}<div class="sub">${esc(p.paciente.nome)} · ${esc(p.paciente.prontuario ?? '')}</div>`],
+    ['Solicitante', (p) => `${esc(p.solicitante.nome)}<div class="sub">${LG_VINC[p.solicitante.vinculo]} · ${p.identidade_conferida ? 'identidade conferida' : '<span class="err">identidade a conferir</span>'}</div>`],
+    ['Prazo', (p) => `${diaBR(p.prazo)}${p.dias_restantes !== null ? `<div class="sub">${p.dias_restantes >= 0 ? `${p.dias_restantes} dia(s)` : `${-p.dias_restantes} dia(s) de atraso`}</div>` : ''}`],
+    ['Situação', (p) => badge(p.situacao)],
+    ['', (p) => `<div class="actions"><button class="sm" data-lg-ver="${p.id}">Ver</button>${admin && ['aberto', 'atrasado'].includes(p.situacao) ? `<button class="sm" data-lg-resp="${p.id}">Responder</button>` : ''}</div>`],
+  ], r.pedidos) : '<p class="muted">Nenhum pedido nesse filtro.</p>';
+  document.querySelectorAll('[data-lg-ver]').forEach((b) => b.onclick = run(async () => {
+    const p = await api('GET', `/privacy/requests/${b.dataset.lgVer}`);
+    await ask(`${p.protocolo}: ${p.tipo_nome}`, `<p>${esc(p.paciente.nome)} (${esc(p.paciente.prontuario ?? '')}) · pedido por ${esc(p.solicitante.nome)}, ${LG_VINC[p.solicitante.vinculo].toLowerCase()}</p>
+      ${p.detalhes ? `<p class="small">${esc(p.detalhes)}</p>` : ''}${p.analise ? `<p class="small"><b>Análise:</b> ${esc(p.analise.orientacao)}</p>` : ''}
+      ${p.resposta ? `<p class="small"><b>Resposta (${esc(p.situacao)}):</b> ${esc(p.resposta)}${p.fundamento ? `<br><b>Fundamento:</b> ${esc(p.fundamento)}` : ''}<br><span class="muted">${esc(p.respondido_por)} · ${new Date(p.respondido_em).toLocaleString('pt-BR')}</span></p>` : ''}`, []);
+  }));
+  document.querySelectorAll('[data-lg-resp]').forEach((b) => b.onclick = run(async () => {
+    const p = await api('GET', `/privacy/requests/${b.dataset.lgResp}`);
+    const f = await ask(`Responder ${p.protocolo}`, `<p class="small">${esc(p.tipo_nome)} · ${esc(p.paciente.nome)}</p>${p.analise ? `<p class="small"><b>Análise:</b> ${esc(p.analise.orientacao)}</p>` : ''}
+      <p class="muted small">Atender exige a identidade conferida; negar exige o fundamento legal. Para acesso ou portabilidade, gere o "Relatório do titular".</p>`, [
+      { name: 'situacao', label: 'Resultado', options: [['atendido', 'Atendido'], ['negado', 'Negado']] },
+      { name: 'resposta', label: 'Resposta ao titular', type: 'textarea', rows: 5, required: true },
+      { name: 'fundamento', label: 'Fundamento legal (obrigatório se negado)' },
+      { name: 'identidade', label: 'Identidade conferida?', options: [['', p.identidade_conferida ? 'Sim (já conferida)' : 'Não'], ['sim', 'Sim, conferi agora']] },
+      { name: 'identidade_obs', label: 'Documento conferido (opcional)' }]);
+    if (!f) return;
+    await api('POST', `/privacy/requests/${p.id}/answer`, { situacao: f.situacao, resposta: f.resposta, fundamento: f.fundamento || undefined,
+      identidade_conferida: f.identidade === 'sim' ? true : undefined, identidade_obs: f.identidade_obs || undefined });
+    toast('Pedido respondido'); loadPrivacy();
+  }));
+});
+$('#lgRefresh').onclick = () => loadPrivacy();
+$('#lgSit').onchange = () => loadPrivacy();
+$('#lgNovo').onclick = run(async () => {
+  const f = await ask('Novo pedido do titular', '<p class="muted small">Prazo de resposta: 15 dias. Confira um documento com foto; para terceiros, a procuração ou a guarda.</p>', [
+    { name: 'prontuario', label: 'Prontuário do paciente (titular dos dados)', required: true },
+    { name: 'tipo', label: 'Pedido', options: Object.entries(LG_TIPO) }, { name: 'canal', label: 'Recebido por', options: Object.entries(LG_CANAL) },
+    { name: 'nome', label: 'Nome de quem pediu', required: true }, { name: 'vinculo', label: 'Quem pediu é', options: Object.entries(LG_VINC) },
+    { name: 'identidade', label: 'Identidade conferida?', options: [['nao', 'Não'], ['sim', 'Sim']] }, { name: 'identidade_obs', label: 'Documento conferido (opcional)' },
+    { name: 'detalhes', label: 'O que foi pedido', type: 'textarea', rows: 4 }]);
+  if (!f) return;
+  const r = await api('POST', '/privacy/requests', { prontuario: f.prontuario, tipo: f.tipo, canal: f.canal, solicitante: { nome: f.nome, vinculo: f.vinculo },
+    identidade_conferida: f.identidade === 'sim', identidade_obs: f.identidade_obs || undefined, detalhes: f.detalhes || undefined });
+  toast(`Pedido ${r.protocolo} registrado · prazo ${diaBR(r.prazo)}`); loadPrivacy();
+});
+$('#lgCons').onclick = run(async () => {
+  const q = await ask('Consentimentos do paciente', '', [{ name: 'prontuario', label: 'Prontuário', required: true }]);
+  if (!q) return;
+  const c = await api('GET', `/privacy/patients/${encodeURIComponent(q.prontuario)}/consents`);
+  const f = await ask(`Consentimentos de ${c.paciente.nome}`, `${table([['Finalidade', ([k]) => esc(LG_FIN[k])],
+      ['Situação', ([, v]) => (v ? `${badge(v.concedido ? 'concedido' : 'recusado')}<div class="sub">${new Date(v.em).toLocaleDateString('pt-BR')}</div>` : '<span class="muted">não registrado</span>')]], Object.entries(c.atual))}
+    <p class="muted small">Registrar muda a situação da finalidade (vale o último registro). Recusar "WhatsApp não essencial" tira o paciente dos lembretes de cobrança.</p>`, [
+    { name: 'finalidade', label: 'Finalidade', options: Object.entries(LG_FIN) }, { name: 'concedido', label: 'Situação', options: [['sim', 'Concede'], ['nao', 'Recusa ou revoga']] },
+    { name: 'canal', label: 'Como foi informado', options: [...Object.entries(LG_CANAL), ['termo_assinado', 'Termo assinado']] }, { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  await api('POST', `/privacy/patients/${encodeURIComponent(q.prontuario)}/consents`, { finalidade: f.finalidade, concedido: f.concedido === 'sim', canal: f.canal, observacao: f.observacao || undefined });
+  toast('Consentimento registrado');
+});
+$('#lgRel').onclick = run(async () => {
+  const q = await ask('Relatório do titular', '<p class="muted small">Todos os dados do paciente que o hospital guarda, com quem são compartilhados e quem acessou ou alterou (acesso e portabilidade). Gerar fica registrado na auditoria.</p>',
+    [{ name: 'prontuario', label: 'Prontuário', required: true }]);
+  if (!q) return;
+  await baixarArquivo(`/privacy/patients/${encodeURIComponent(q.prontuario)}/report?download=1`, `dados-titular-${q.prontuario}.json`);
+  toast('Relatório do titular baixado');
+});
 
 // ------------------------------------------------------------------ cobrança de particulares (ADR-085)
 const CB_FAIXA = { ate_30: 'até 30 dias', '31_60': '31 a 60 dias', '61_90': '61 a 90 dias', acima_90: 'mais de 90 dias' };
