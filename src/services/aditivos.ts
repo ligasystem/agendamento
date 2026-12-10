@@ -42,7 +42,7 @@ export const historicoSchema = z.object({ procedimento_id: z.string().uuid().opt
 
 type Regra = { id: string; plan_id: string | null; procedure_id: string; negotiated_price: string | null; price_particular: string; proc_code: string; proc_name: string; plan_name: string | null };
 type Hist = { plan_id: string | null; procedure_id: string; price: number; valid_from: string; amendment_id: string };
-const chave = (plan: string | null, proc: string) => `${plan ?? '-'}|${proc}`;
+export const chave = (plan: string | null, proc: string) => `${plan ?? '-'}|${proc}`;
 
 /** Preço vigente na data: último do histórico até a data; antes dele, o preço base da regra. */
 export function precoNaData(base: number, hist: Hist[], d: string, ignorar?: string) {
@@ -57,23 +57,23 @@ async function convenio(db: Db, id: string, lock = false) {
   if (i.kind === 'particular') throw new AppError(422, 'CONVENIO_PARTICULAR', 'O Particular é fixo: o preço vem do cadastro do procedimento');
   return i;
 }
-async function regrasCobertas(db: Db, insurerId: string): Promise<Regra[]> {
+export async function regrasCobertas(db: Db, insurerId: string): Promise<Regra[]> {
   return (await db.query(
     `SELECT r.id, r.plan_id, r.procedure_id, r.negotiated_price, p.price_particular, p.code AS proc_code, p.name AS proc_name, pl.name AS plan_name
        FROM coverage_rules r JOIN procedures p ON p.id = r.procedure_id LEFT JOIN insurance_plans pl ON pl.id = r.plan_id
       WHERE r.insurer_id = $1 AND r.covered ORDER BY p.name, pl.name NULLS FIRST`, [insurerId])).rows;
 }
-async function historico(db: Db, insurerId: string): Promise<Hist[]> {
+export async function historico(db: Db, insurerId: string): Promise<Hist[]> {
   return (await db.query(
     `SELECT h.plan_id, h.procedure_id, h.price::float AS price, to_char(h.valid_from, 'YYYY-MM-DD') AS valid_from, h.amendment_id
        FROM coverage_price_history h WHERE h.insurer_id = $1`, [insurerId])).rows;
 }
-const porChave = (hist: Hist[]) => {
+export const porChave = (hist: Hist[]) => {
   const m = new Map<string, Hist[]>();
   for (const h of hist) { const k = chave(h.plan_id, h.procedure_id); m.set(k, [...(m.get(k) ?? []), h]); }
   return m;
 };
-const baseDe = (r: Regra) => Number(r.negotiated_price ?? r.price_particular);
+export const baseDe = (r: Regra) => Number(r.negotiated_price ?? r.price_particular);
 
 /**
  * Atualiza o valor das contas do convênio com atendimento a partir de `desde`: o preço "antes" (sem o aditivo `semAditivo`, ou
@@ -88,7 +88,7 @@ async function reprecificar(db: Db, ctx: Ctx, insurerId: string, desde: string, 
   const { rows } = await db.query(
     `SELECT f.id, f.status, f.plan_id, f.amount_expected::float AS valor, a.procedure_id, a.protocol,
             to_char((a.start_at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS data,
-            EXISTS (SELECT 1 FROM tiss_batch_items b WHERE b.financial_record_id = f.id AND b.active) AS em_lote
+            EXISTS (SELECT 1 FROM tiss_batch_items b WHERE b.financial_record_id = f.id AND b.complement_id IS NULL AND b.active) AS em_lote
        FROM financial_records f JOIN appointments a ON a.id = f.appointment_id
       WHERE f.insurer_id = $1 AND (a.start_at AT TIME ZONE $3)::date >= $2::date
         AND a.status NOT IN ('cancelado','faltou','reagendado') AND f.status NOT IN ('cancelado','negado','particular_pendente','particular_pago')

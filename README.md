@@ -146,6 +146,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
     - Contas ainda não faturadas são atualizadas. As faturadas com o preço antigo aparecem com a diferença, para cobrança complementar.
     - Aditivo com vigência futura pode ser cancelado. A auditoria de contas compara com o preço vigente.
     - O simulador de reajuste registra o cenário como aditivo. Ver ADR-076.
+  - **Cobrança complementar:** a conta faturada e em lote com o preço de antes do aditivo ganha o complemento (preço vigente − cobrado).
+    - O valor da conta sobe para o preço novo, então saldo a receber, painel e margem já contam com ele.
+    - A diferença vai à operadora numa guia própria, no lote TISS complementar, citando a guia original.
+    - O demonstrativo soma as duas guias da conta. Ver ADR-077.
 - **Retorno de convênio:** o faturamento registra o demonstrativo de pagamento da operadora (número, data e crédito)
   com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
   glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.
@@ -275,6 +279,13 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   DRE e balanço patrimonial. Ver ADR-055.
   - O botão "Baixar planilha" exporta a visão aberta para o contador: diário da competência (uma linha por partida), balancete,
     razão da conta, DRE e balanço. O formato é o mesmo das outras planilhas, e cada exportação fica na auditoria. Ver ADR-072.
+  - **Banco × contabilidade:** a visão compara o saldo do extrato (todas as contas bancárias) com o da conta contábil de Bancos no fim da competência.
+    - Lista o que explica a diferença do mês: extrato não conciliado, tarifa ou rendimento sem lançamento, particular recebido no banco, fato ainda não integrado ou lançado em outro mês, lançamento manual sem extrato.
+    - Os itens somam exatamente a diferença do mês, e há planilha. Ver ADR-078.
+  - **Pacote do contador (ZIP):** um download por competência com diário, balancete, DRE, balanço, retenções e banco × contabilidade.
+    - O LEIAME diz a situação da competência e confere o balancete e o banco.
+    - Avisa se há fato a integrar ou se a competência não está fechada.
+    - ZIP sem dependência nova. Ver ADR-079.
   - **Retenções na fonte dos convênios:** a retenção informada ao conciliar o repasse líquido no banco entra na integração (D tributos retidos na fonte a compensar, C bancos).
     - Desfazer ou refazer a conciliação gera o estorno.
     - O relatório "Retenções na fonte" mostra, por competência e convênio, IR, PIS/COFINS/CSLL, ISS, bruto e líquido, para conferir com o informe de rendimentos.

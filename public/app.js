@@ -705,13 +705,17 @@ const loadFin = run(async () => {
 });
 
 // ------------------------------------------------------------------ planilhas (CSV) das telas financeiras (ADR-071)
-async function baixarCsv(path) {
+async function baixarArquivo(path, padrao) {
   const r = await fetch(`/api/v1${path}`, { headers: { authorization: `Bearer ${state.key}` } });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
-  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'ligasystem.csv';
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? padrao;
   const href = URL.createObjectURL(await r.blob());
   Object.assign(document.createElement('a'), { href, download: nome }).click();
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  return r;
+}
+async function baixarCsv(path) {
+  const r = await baixarArquivo(path, 'ligasystem.csv');
   toast(`Planilha baixada: ${r.headers.get('x-total-linhas') ?? '?'} linha(s)`);
 }
 const filtrosDe = (pares) => { const qs = new URLSearchParams(); for (const [k, id] of pares) if ($(id).value) qs.set(k, $(id).value); return qs; };
@@ -785,11 +789,11 @@ $('#tissFile').onchange = run(async (ev) => {
 // ------------------------------------------------------------------ TISS: lote de faturamento (ENVIO_LOTE_GUIAS)
 const TIPO_GUIA = { sp_sadt: 'SP/SADT', consulta: 'Consulta' };
 const LOTE_STATUS = { gerado: 'gerado (enviar à operadora)', protocolado: 'protocolado', recusado: 'recusado', cancelado: 'cancelado' };
-let loteContas = [];
+let loteContas = [], loteComps = [];
 const loadLotes = run(async () => {
-  const [{ contas }, { lotes }] = await Promise.all([api('GET', '/tiss/faturamento'), api('GET', '/tiss/lotes')]);
-  loteContas = contas;
-  const convs = [...new Map(contas.map((c) => [c.convenio_id, c.convenio])).entries()];
+  const [{ contas, complementos }, { lotes }] = await Promise.all([api('GET', '/tiss/faturamento'), api('GET', '/tiss/lotes')]);
+  loteContas = contas; loteComps = complementos;
+  const convs = [...new Map([...contas, ...complementos].map((c) => [c.convenio_id, c.convenio])).entries()];
   const atual = $('#loteConv').value;
   $('#loteConv').innerHTML = convs.length ? convs.map(([id, n]) => `<option value="${id}"${id === atual ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">sem contas prontas</option>';
   $('#loteGerar').disabled = !convs.length;
@@ -801,8 +805,21 @@ const loadLotes = run(async () => {
     ['Convênio', (c) => `${esc(c.convenio)}<div class="sub">${TIPO_GUIA[c.tipo_guia]}</div>`],
     ['Valor', (c) => brl(c.valor)], ['Conferência', falta],
   ], contas) : '<p class="muted">Nenhuma conta faturada fora de lote.</p>';
+  $('#loteComp').hidden = !complementos.length;
+  $('#loteComps').innerHTML = complementos.length ? `<h4>Cobrança complementar de reajuste (${complementos.length} · ${brl(complementos.reduce((s, c) => s + c.valor, 0))})</h4>` + table([
+    ['Atendimento', (c) => `${esc(c.protocolo)}<div class="sub">${esc(c.data)} · guia original ${esc(c.complemento.guia_original ?? c.guia ?? '—')}</div>`],
+    ['Paciente', (c) => `${esc(c.paciente)}<div class="sub">${esc(c.procedimento)}</div>`],
+    ['Convênio', (c) => `${esc(c.convenio)}<div class="sub">${TIPO_GUIA[c.tipo_guia]}${c.complemento.aditivo ? ` · aditivo ${esc(c.complemento.aditivo)}` : ''}</div>`],
+    ['Complemento', (c) => `<b>${brl(c.valor)}</b><div class="sub">${brl(c.complemento.preco_antes)} → ${brl(c.complemento.preco_novo)}</div>`], ['Conferência', falta],
+    ['', (c) => `<button class="sm" data-comp-can="${c.complemento.id}" data-prot="${esc(c.protocolo)}">Cancelar</button>`],
+  ], complementos) : '';
+  document.querySelectorAll('[data-comp-can]').forEach((b) => b.onclick = run(async () => {
+    const r = await ask(`Cancelar o complemento de ${b.dataset.prot}`, '<p class="muted">O valor da conta volta ao de antes do reajuste.</p>',
+      [{ name: 'motivo', label: 'Motivo', type: 'textarea', rows: 3, required: true }]);
+    if (!r) return; await api('POST', `/faturamento/complementos/${b.dataset.compCan}/cancel`, { motivo: r.motivo }); toast('Complemento cancelado'); loadLotes();
+  }));
   $('#loteLista').innerHTML = lotes.length ? table([
-    ['Lote', (l) => `<b>${esc(l.numero)}</b><div class="sub">${esc(l.convenio)} · ${TIPO_GUIA[l.tipo_guia]}</div>`],
+    ['Lote', (l) => `<b>${esc(l.numero)}</b>${l.complementar ? ' <span class="badge">complementar</span>' : ''}<div class="sub">${esc(l.convenio)} · ${TIPO_GUIA[l.tipo_guia]}</div>`],
     ['Guias', (l) => `${l.guias} · ${brl(l.total)}`],
     ['Situação', (l) => `${badge(l.status)}${l.protocolo ? `<div class="sub">protocolo ${esc(l.protocolo)} em ${esc(l.data_protocolo)}</div>` : ''}${
       l.motivo_recusa ? `<div class="sub">${esc(l.motivo_recusa)}</div>` : ''}${l.motivo_cancelamento ? `<div class="sub">${esc(l.motivo_cancelamento)}</div>` : ''}`],
@@ -833,8 +850,17 @@ $('#loteGerar').onclick = run(async () => {
   if (!doLote.length) return toast(`Nenhuma conta de ${TIPO_GUIA[tipo_guia]} pronta neste convênio`, true);
   const l = await api('POST', '/tiss/lotes', { convenio_id, tipo_guia });
   await baixarGuia(l.xml_url, l.numero, `lote-tiss-${l.numero}.xml`);
-  toast(`Lote ${l.numero}: ${l.guias} guia(s), ${brl(l.total)}${l.fora_do_lote.length ? ` · ${l.fora_do_lote.length} conta(s) com pendência ficaram fora` : ''}${l.restantes ? ` · ${l.restantes} para o próximo lote` : ''}`,
+  toast(`Lote ${l.numero}: ${l.guias} guia(s), ${brl(l.total)}${l.fora_do_lote.length ? ` · ${l.fora_do_lote.length} conta(s) com pendência ficaram fora` : ''}${l.restantes ? ` · ${l.restantes} para o próximo lote` : ''}${
+    l.complementos_absorvidos ? ` · ${l.complementos_absorvidos} complemento(s) absorvido(s) pela guia nova` : ''}`,
         l.fora_do_lote.length > 0);
+  loadLotes();
+});
+$('#loteComp').onclick = run(async () => {
+  const convenio_id = $('#loteConv').value, tipo_guia = $('#loteTipo').value;
+  if (!loteComps.some((c) => c.convenio_id === convenio_id && c.tipo_guia === tipo_guia)) return toast(`Nenhum complemento de ${TIPO_GUIA[tipo_guia]} pronto neste convênio`, true);
+  const l = await api('POST', '/tiss/lotes', { convenio_id, tipo_guia, complementar: true });
+  await baixarGuia(l.xml_url, l.numero, `lote-tiss-${l.numero}.xml`);
+  toast(`Lote complementar ${l.numero}: ${l.guias} guia(s), ${brl(l.total)}${l.fora_do_lote.length ? ` · ${l.fora_do_lote.length} com pendência ficaram fora` : ''}`, l.fora_do_lote.length > 0);
   loadLotes();
 });
 $('#loteRecibo').onclick = () => $('#loteFile').click();
@@ -1836,9 +1862,21 @@ function adResultado(out) {
       ${c.valor_diferente.length ? ` · ${c.valor_diferente.length} com valor fora da tabela, não alteradas` : ''}
       ${c.faturadas_preco_antigo.length ? ` · <b>${c.faturadas_preco_antigo.length} faturada(s) ou em lote com o preço antigo: complemento de ${brl(c.complemento)}</b>` : ''}</div>`
     + (c.faturadas_preco_antigo.length ? table([['Conta', (x) => `${esc(x.protocolo)}<div class="sub">${diaBR(x.data)} · ${x.em_lote ? 'em lote' : esc(x.situacao)}</div>`],
-        ['Cobrado', (x) => brl(x.valor_conta)], ['Preço vigente', (x) => brl(x.preco_novo)], ['Diferença', (x) => `<b>${brl(x.diferenca)}</b>`]], c.faturadas_preco_antigo) : '')
+        ['Cobrado', (x) => brl(x.valor_conta)], ['Preço vigente', (x) => brl(x.preco_novo)], ['Diferença', (x) => `<b>${brl(x.diferenca)}</b>`]], c.faturadas_preco_antigo)
+        + (c.faturadas_preco_antigo.some((x) => x.diferenca > 0) ? `<div class="toolbar"><button class="sm" id="cvComplementar">Gerar cobrança complementar (${c.faturadas_preco_antigo.filter((x) => x.diferenca > 0).length} conta(s))</button>
+          <span class="muted small">A diferença entra no saldo a receber e sai numa guia própria, no lote complementar (Faturamento › TISS).</span></div>` : '') : '')
     + table([['Procedimento', (p) => `${esc(p.procedimento)}<div class="sub">${esc(p.codigo)}${p.plano ? ` · plano ${esc(p.plano)}` : ''}</div>`],
         ['Antes', (p) => brl(p.preco_antes)], ['Novo', (p) => `<b>${brl(p.preco_novo)}</b>`], ['Reajuste', (p) => (p.reajuste_pct === null ? '—' : `${p.reajuste_pct.toLocaleString('pt-BR')}%`)]], out.aditivo.precos);
+  const bt = $('#cvComplementar');
+  if (bt) bt.onclick = run(async () => {
+    const contas = c.faturadas_preco_antigo.filter((x) => x.diferenca > 0).map((x) => x.conta_id);
+    const r = await api('POST', '/faturamento/complementos', { contas, aditivo_id: out.aditivo.id });
+    bt.disabled = true;
+    bt.insertAdjacentHTML('afterend', `<div class="small">${r.registrados.length} complemento(s) de ${brl(r.total)} registrado(s)${r.atualizadas.length ? ` · ${r.atualizadas.length} conta(s) ainda fora de lote atualizada(s) direto` : ''}${
+      r.ignoradas.length ? ` · ${r.ignoradas.length} ignorada(s): ${r.ignoradas.map((x) => `${esc(x.protocolo)} (${esc(x.motivo)})`).join('; ')}` : ''}</div>`);
+    toast([r.registrados.length ? `${r.registrados.length} complemento(s) registrado(s): ${brl(r.total)}` : '', r.atualizadas.length ? `${r.atualizadas.length} conta(s) atualizada(s)` : '',
+           !r.registrados.length && !r.atualizadas.length ? 'Nenhuma conta com complemento a registrar' : ''].filter(Boolean).join(' · '), !r.registrados.length && !r.atualizadas.length);
+  });
 }
 $('#cvAditivo').onclick = run(async () => {
   if (!cvAtual) return;
@@ -2964,6 +3002,7 @@ const CT_ORIGEM = { manual: 'manual', contas_pagar_provisao: 'provisão de conta
   convenio: 'recebimento de convênio', depreciacao: 'depreciação', retencao_convenio: 'retenção na fonte (convênio)', estorno: 'estorno' };
 const ctMoeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const ctAdm = () => state.me.papel === 'admin';
+const fimMes = (c) => { const [a, m] = c.split('-').map(Number); return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10).split('-').reverse().join('/'); };
 const ctState = { contas: [] };
 const ctAnaliticas = () => ctState.contas.filter((c) => c.tipo === 'analitica' && c.ativa).map((c) => [c.id, `${c.codigo} · ${c.nome}`]);
 const loadAccounting = run(async () => {
@@ -2972,7 +3011,7 @@ const loadAccounting = run(async () => {
   ctState.contas = pl.contas;
   $('#ctPlano').hidden = !(ctAdm() && p.plano_vazio);
   $('#ctCompletar').hidden = !(ctAdm() && !p.plano_vazio && p.integracao_sem_conta.length);
-  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar', '#ctCsv']) $(id).hidden = p.plano_vazio;
+  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar', '#ctCsv', '#ctPacote']) $(id).hidden = p.plano_vazio;
   $('#ctReabrir').hidden = !ctAdm() || p.plano_vazio; $('#ctNovaConta').hidden = !ctAdm() || p.plano_vazio;
   if (p.plano_vazio) {
     $('#ctResumo').innerHTML = '<div class="warn"><b>Plano vazio</b>carregue o plano de contas padrão (admin)</div>';
@@ -3075,6 +3114,25 @@ const loadAccounting = run(async () => {
       ['Líquido', (c) => ctMoeda(c.liquido)],
     ], r.creditos) : '<p class="muted small">Nenhum repasse conciliado com retenção no período. Na aba Banco, ao conciliar um crédito líquido de convênio, informe as retenções.</p>');
     alvo.querySelectorAll('[data-ct-csv]').forEach((b) => b.onclick = run(() => baixarCsv(`/accounting/reports/withholdings.csv?de=${r.periodo.de}&ate=${r.periodo.ate}&nivel=${b.dataset.ctCsv}`)));
+  } else if (vis === 'banco') {
+    const r = await api('GET', `/accounting/reports/bank-reconciliation?competencia=${comp}`);
+    const d = r.diferenca;
+    alvo.innerHTML = `<p class="small muted">Saldo do extrato de todas as contas bancárias contra a conta contábil ${esc(r.conta_contabil.codigo)} · ${esc(r.conta_contabil.nome)}.
+        A lista mostra o que explica a diferença do mês (valor = extrato − contabilidade).</p>
+      <div class="ld-resumo"><div><b>${ctMoeda(r.extrato.saldo_final)}</b>extrato em ${fimMes(comp)}</div><div><b>${ctMoeda(r.contabil.saldo_final)}</b>contabilidade em ${fimMes(comp)}</div>
+        <div class="${r.conferido ? '' : 'err'}"><b>${r.conferido ? 'confere' : ctMoeda(d.final)}</b>diferença no fim do mês</div>
+        <div class="${Math.abs(d.inicial) < 0.005 ? '' : 'warn'}"><b>${ctMoeda(d.inicial)}</b>diferença que vem de antes</div>
+        <div class="${Math.abs(d.do_mes) < 0.005 ? '' : 'warn'}"><b>${ctMoeda(d.do_mes)}</b>diferença do mês (${r.itens.length} item(ns))</div></div>`
+      + table([['', (x) => `<b>${esc(x.nome)}</b>`], ['Extrato', (x) => ctMoeda(x.e)], ['Contabilidade', (x) => ctMoeda(x.c)], ['Diferença', (x) => (x.d === null ? '' : `<b>${ctMoeda(x.d)}</b>`)]], [
+          { nome: 'Saldo inicial', e: r.extrato.saldo_inicial, c: r.contabil.saldo_inicial, d: d.inicial },
+          { nome: 'Entradas / débitos', e: r.extrato.entradas, c: r.contabil.debitos, d: null }, { nome: 'Saídas / créditos', e: r.extrato.saidas, c: r.contabil.creditos, d: null },
+          { nome: 'Saldo final', e: r.extrato.saldo_final, c: r.contabil.saldo_final, d: d.final }])
+      + (r.extrato.contas.length > 1 ? `<p class="small muted">${r.extrato.contas.map((c) => `${esc(c.apelido)}: ${ctMoeda(c.saldo_final)}${c.extrato_ate ? ` (extrato até ${c.extrato_ate.split('-').reverse().join('/')})` : ' (sem extrato)'}`).join(' · ')}</p>` : '')
+      + (r.por_tipo.length ? `<h3 class="mn-h">O que explica a diferença do mês</h3><p class="small">${r.por_tipo.map((t) => `${esc(t.tipo_nome)}: ${t.quantidade} · <b>${ctMoeda(t.valor)}</b>`).join(' &nbsp;·&nbsp; ')}</p>` + table([
+          ['Data', (i) => i.data.split('-').reverse().join('/')], ['Motivo', (i) => `<b>${esc(i.tipo_nome)}</b>${i.conta ? `<div class="sub">${esc(i.conta)}</div>` : ''}`],
+          ['Descrição', (i) => esc(i.descricao)], ['Extrato', (i) => (i.extrato === null ? '—' : ctMoeda(i.extrato))], ['Contabilidade', (i) => (i.contabil === null ? '—' : ctMoeda(i.contabil))],
+          ['Diferença', (i) => `<b>${ctMoeda(i.valor)}</b>`]], r.itens)
+        : `<p class="muted small">${Math.abs(d.do_mes) < 0.005 ? 'O movimento do mês no extrato e na contabilidade é o mesmo.' : ''}</p>`);
   } else {
     const r = await api('GET', '/accounting/periods');
     alvo.innerHTML = r.periodos.length ? table([
@@ -3092,11 +3150,19 @@ const CT_CSV = {
   razao: (c) => (ctState.razao ? `/accounting/reports/ledger.csv?conta_id=${ctState.razao}&de=${c}&ate=${c}` : null),
   dre: (c) => `/accounting/reports/income.csv?de=${c}&ate=${c}`,
   balanco: (c) => `/accounting/reports/balance-sheet.csv?competencia=${c}`,
+  banco: (c) => `/accounting/reports/bank-reconciliation.csv?competencia=${c}`,
 };
 $('#ctCsv').onclick = run(async () => {
   const url = CT_CSV[$('#ctVisao').value]?.($('#ctComp').value);
   if (!url) return toast('Escolha a conta do razão');
   await baixarCsv(url);
+});
+// pacote do contador (ADR-079): as planilhas da competência num ZIP, com o LEIAME das pendências
+$('#ctPacote').onclick = run(async () => {
+  const comp = $('#ctComp').value || today().slice(0, 7);
+  const r = await baixarArquivo(`/accounting/package.zip?competencia=${comp}`, `ligasystem-contador-${comp}.zip`);
+  const av = Number(r.headers.get('x-avisos') ?? 0);
+  toast(`Pacote de ${fmtComp(comp)} baixado: ${r.headers.get('x-total-arquivos')} arquivo(s)${av ? ` · ${av} aviso(s) no LEIAME` : ''}`, av > 0);
 });
 $('#ctComp').onchange = loadAccounting; $('#ctVisao').onchange = () => { $('#ctOrigem').hidden = $('#ctVisao').value !== 'lancamentos'; loadAccounting(); }; $('#ctOrigem').onchange = loadAccounting;
 $('#ctCompletar').onclick = run(async () => {

@@ -49,6 +49,8 @@ import {
 } from '../services/convenios.js';
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
 import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } from '../services/margemConvenio.js';
+import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, listaComplementosSchema, listarComplementos, registrarComplementos } from '../services/complementos.js';
+import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -954,6 +956,22 @@ api.get('/accounting/reports/balance-sheet.csv', allow('faturamento'), h(async (
   const q = exp.balancoCsvSchema.parse(req.query);
   enviarCsv(res, await tx(req, (db) => exp.balancoCsv(db, req.ctx, q)));
 }));
+// pacote do contador: diário, balancete, DRE, balanço, retenções e banco × contabilidade num ZIP (ADR-079)
+api.get('/accounting/package.zip', allow('faturamento'), h(async (req, res) => {
+  const q = exp.pacoteSchema.parse(req.query);
+  const p = await tx(req, (db) => exp.pacoteContador(db, req.ctx, q));
+  res.set('content-type', 'application/zip').set('content-disposition', `attachment; filename="${p.nome}"`).set('cache-control', 'no-store')
+     .set('x-total-arquivos', String(p.arquivos)).set('x-avisos', String(p.avisos.length)).send(p.corpo);
+}));
+// banco × contabilidade: extrato contra a conta contábil de Bancos, com o que explica a diferença (ADR-078)
+api.get('/accounting/reports/bank-reconciliation', allow('faturamento'), h(async (req, res) => {
+  const q = bancoContabilSchema.parse(req.query);
+  res.json(await tx(req, (db) => bancoContabil(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/bank-reconciliation.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.bancoContabilCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.bancoContabilCsv(db, req.ctx, q)));
+}));
 // margem por convênio e procedimento: receita líquida da glosa menos o custo por absorção (ADR-074)
 api.get('/faturamento/margem', allow('faturamento'), h(async (req, res) => {
   const q = margemSchema.parse(req.query);
@@ -962,6 +980,20 @@ api.get('/faturamento/margem', allow('faturamento'), h(async (req, res) => {
 api.post('/faturamento/margem/simulacao', allow('faturamento'), h(async (req, res) => {
   const b = simulacaoSchema.parse(req.body);
   res.json(await tx(req, (db) => simularReajuste(db, req.ctx, b)));
+}));
+// cobrança complementar de reajuste (ADR-077)
+api.get('/faturamento/complementos', allow('faturamento'), h(async (req, res) => {
+  const q = listaComplementosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarComplementos(db, req.ctx, q)));
+}));
+api.post('/faturamento/complementos', allow('faturamento'), h(async (req, res) => {
+  const b = complementoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarComplementos(db, req.ctx, b)));
+}));
+api.post('/faturamento/complementos/:id/cancel', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = cancelarComplementoSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelarComplemento(db, req.ctx, id, b)));
 }));
 api.get('/faturamento/margem.csv', allow('faturamento'), h(async (req, res) => {
   const q = exp.margemCsvSchema.parse(req.query);

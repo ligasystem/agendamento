@@ -9,6 +9,7 @@ import { buildApp } from '../src/app.js';
 import { pool, observarConsultas } from '../src/db.js';
 import { criarLimitador } from '../src/middleware/rateLimit.js';
 import { somaDiasUteis } from '../src/services/laudos.js';
+import { crc32 } from '../src/lib/zip.js';
 import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
 
 const KEYS = {
@@ -969,7 +970,7 @@ async function main() {
                                                                      coletado_em: agoraMenos(120), fixacao_em: agoraMenos(90) });
   check('coleta registrada: código AP, paciente do atendimento, isquemia fria e prazo de 30 dias', xp1.status === 201 && /^AP-\d{4}-\d{6}$/.test(xp1.body.codigo)
         && xp1.body.paciente.nome === 'Elisa Auditoria Teste' && xp1.body.isquemia_fria_min === 30 && !xp1.body.isquemia_acima_1h
-        && xp1.body.prazo_laudo === addD(today(), 30) && xp1.body.situacao === 'coletado', xp1.body);
+        && xp1.body.prazo_laudo === addD(xp1.body.coleta?.dia, 30) && xp1.body.situacao === 'coletado', xp1.body);
   const xp2 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, material: 'peca_cirurgica', topografia: 'Mama esquerda (mastectomia)',
                                                                      atendimento: cA.body?.protocolo, coletado_em: agoraMenos(180), fixacao_em: agoraMenos(60) });
   check('peça com 2 h até o formol: isquemia acima de 1 h', xp2.body?.isquemia_fria_min === 120 && xp2.body.isquemia_acima_1h, xp2.body);
@@ -1006,7 +1007,9 @@ async function main() {
   await apDb.query('COMMIT'); apDb.release();
   const risco = await call('recepcao', 'GET', `/api/v1/pathology/${xp1.body?.id}`);
   check('50 dias sem tratamento: em risco; laudo saiu fora dos 30 dias', risco.body?.prazo_tratamento?.situacao === 'em_risco' && risco.body.prazo_tratamento.restam === 10
-        && risco.body.resultado?.dias_ate_laudo === 35 && risco.body.resultado.no_prazo === false, risco.body);
+        // logo depois da meia-noite a coleta "2 h atrás" cai no dia anterior: os dias até o laudo contam a partir dela
+        && risco.body.resultado?.dias_ate_laudo === 35 + Math.round((Date.parse(today()) - Date.parse(xp1.body?.coleta?.dia)) / 864e5)
+        && risco.body.resultado.no_prazo === false, risco.body);
   const pAp2 = (await call('recepcao', 'GET', '/api/v1/pathology')).body;
   check('painel: caso em risco e laudos no prazo abaixo de 100%', pAp2?.resumo?.tratamento_em_risco === 1 && pAp2.resumo.laudos_no_prazo_pct < 100
         && pAp2.prazo_60_dias[0]?.id === xp1.body?.id, pAp2?.resumo);
@@ -1891,7 +1894,9 @@ async function main() {
     `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, specialty_id, professional_id, room_id, start_at, end_at, source, created_by)
      SELECT '10000000-0000-4000-8000-000000000001', 'VIS-E2E-000001', 'consulta', 'retorno', 'em_atendimento', p.id, '70000000-0000-4000-8000-000000000001',
             '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000003',
-            now() - interval '10 minutes', now() + interval '50 minutes', 'recepcao', 'e2e'
+            -- começa há 10 min, mas nunca antes da meia-noite de hoje no fuso do hospital (o e2e roda a qualquer hora)
+            greatest(now() - interval '10 minutes', date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'),
+            now() + interval '50 minutes', 'recepcao', 'e2e'
        FROM patients p WHERE p.medical_record = 'PR-000102' RETURNING id`);
   const vs_p1 = { pr: 'PR-000102' };
   const { rows: [vs_p0] } = await vs_cl.query(
@@ -4583,6 +4588,178 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT (SELECT count(*) FROM coverage_price_history)::int + (SELECT count(*) FROM insurer_price_amendments)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga aditivos nem preços', adVida === 0, adVida);
+
+    section('98v. Cobrança complementar de reajuste: complemento da conta em lote, lote complementar no XSD, absorção no relote e demonstrativo somando as guias');
+    const cpConta = contaA?.id as string;
+    const cpPost = (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/faturamento/complementos', b);
+    const cpV = async (id: string) => Number((await q1(`SELECT amount_expected FROM financial_records WHERE id = $1`, [id]))[0]?.amount_expected);
+    const cpLista = async (qs = '') => (await call('faturamento', 'GET', `/api/v1/faturamento/complementos?convenio_id=${BRAD}${qs}`)).body;
+    const cpProntas = async () => (await call('faturamento', 'GET', `/api/v1/tiss/faturamento?convenio_id=${BRAD}`)).body;
+    const cpCancel = (id: string, motivo = 'Operadora pediu para refaturar') => call('faturamento', 'POST', `/api/v1/faturamento/complementos/${id}/cancel`, { motivo });
+    check('recepção não registra complemento → 403; sem contas → 400', (await cpPost({ contas: [cpConta] }, 'recepcao')).status === 403 && (await cpPost({ contas: [] })).status === 400);
+    const cpAntes = ad3F?.valor_conta;
+    const cpL = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', contas: [cpConta] });
+    const cpGuia = cpL.body?.itens?.[0]?.guia;
+    check('conta faturada com o preço de antes do aditivo retroativo vai para um lote de consultas', cpL.status === 201 && cpL.body.total === cpAntes, cpL.body);
+    const cpFora = ad3.body?.contas?.faturadas_preco_antigo?.find((c: any) => c.conta_id !== cpConta && !c.em_lote);
+    const cp1 = await cpPost({ contas: [cpConta, cpFora?.conta_id], aditivo_id: ad3.body?.aditivo?.id });
+    const cpR = cp1.body?.registrados?.[0];
+    check('complemento da conta em lote = preço vigente na data − valor cobrado; a faturada ainda fora de lote é atualizada direto',
+          cp1.status === 201 && cp1.body.registrados.length === 1 && cpR.conta_id === cpConta && cpR.preco_antes === cpAntes && cpR.preco_novo === adP3
+          && cpR.complemento === Math.round((adP3 - cpAntes) * 100) / 100 && cp1.body.total === cpR.complemento
+          && cp1.body.atualizadas.some((x: any) => x.conta_id === cpFora?.conta_id && x.preco_novo === adP3), cp1.body);
+    check('valor das duas contas já no preço vigente (entra no saldo a receber, painel e margem)', (await cpV(cpConta)) === adP3 && (await cpV(cpFora?.conta_id)) === adP3);
+    const cpDe2 = await cpPost({ contas: [cpConta] });
+    check('pedir de novo: ignorada (complemento aberto fora de lote); aditivo de outro convênio → 422',
+          cpDe2.body?.registrados?.length === 0 && /complemento aberto/.test(cpDe2.body?.ignoradas?.[0]?.motivo ?? '')
+          && (await cpPost({ contas: [contaRm.id], aditivo_id: ad3.body?.aditivo?.id })).body?.erro?.codigo === 'ADITIVO_DE_OUTRO_CONVENIO', cpDe2.body);
+    const cpP = await cpProntas();
+    const cpPr = cpP?.complementos?.find((c: any) => c.complemento?.id === cpR?.id);
+    check('complemento nas prontas para lote, com a guia original e o aditivo; a conta não volta às prontas',
+          cpPr?.valor === cpR?.complemento && cpPr.complemento.guia_original === cpGuia && cpPr.complemento.aditivo === 'AD-98U-3' && !cpP.contas.some((c: any) => c.conta_id === cpConta), cpPr);
+    const cpL2 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', complementar: true, contas: [cpR?.id] });
+    const cpB2 = await xmlLote(cpL2.body?.xml_url ?? '/x'), cpX2 = cpB2.toString('latin1');
+    check('lote complementar válido no XSD: guia nova com o valor da diferença, a guia original citada e o aditivo',
+          cpL2.status === 201 && cpL2.body.complementar === true && cpL2.body.total === cpR.complemento && cpL2.body.itens[0].complemento_id === cpR.id
+          && xsdOk(cpB2) === 'ok' && cpL2.body.itens[0].guia !== cpGuia && cpX2.includes(`<ans:valorProcedimento>${cpR.complemento.toFixed(2)}</ans:valorProcedimento>`)
+          && cpX2.includes(`Cobranca complementar da guia ${cpGuia}`) && cpX2.includes('AD-98U-3'), [cpL2.body, xsdOk(cpB2)]);
+    check('complemento em lote: lista mostra o lote; cancelar → 409', (await cpLista('&situacao=em_lote'))?.complementos?.some((c: any) => c.id === cpR.id && c.lote?.numero === cpL2.body.numero)
+          && (await cpCancel(cpR.id)).body?.erro?.codigo === 'COMPLEMENTO_EM_LOTE');
+    await call('faturamento', 'POST', `/api/v1/tiss/lotes/${cpL2.body.id}/cancelar`, { motivo: 'Refazer o complemento' });
+    const cpC = await cpCancel(cpR.id);
+    check('lote complementar cancelado devolve o complemento; cancelado, o valor da conta volta ao de antes',
+          cpC.status === 200 && cpC.body.situacao === 'cancelado' && (await cpV(cpConta)) === cpAntes && (await cpCancel(cpR.id)).body?.erro?.codigo === 'COMPLEMENTO_ENCERRADO', cpC.body);
+    // complemento pendente e a guia original relotada: ela já sai pelo preço novo e o complemento é absorvido
+    const cp2 = (await cpPost({ contas: [cpConta] })).body?.registrados?.[0];
+    await call('faturamento', 'POST', `/api/v1/tiss/lotes/${cpL.body.id}/cancelar`, { motivo: 'Relote pelo preço novo' });
+    check('guia original fora de lote: o complemento sai das prontas', !(await cpProntas())?.complementos?.some((c: any) => c.complemento?.id === cp2?.id));
+    const cpL4 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', contas: [cpConta] });
+    check('relote da guia original: mesmo número, preço novo, complemento absorvido', cpL4.status === 201 && cpL4.body.itens[0].guia === cpGuia && cpL4.body.total === adP3
+          && cpL4.body.complementos_absorvidos === 1 && (await cpLista('&situacao=absorvido'))?.complementos?.some((c: any) => c.id === cp2?.id), cpL4.body);
+    // outro aditivo retroativo: a conta, agora em lote pelo preço de AD-98U-3, ganha novo complemento
+    const ad4 = await ad({ numero: 'AD-98V-1', vigencia: addD(today(), -5), itens: [{ procedimento_id: ONC1, reajuste_pct: 2 }] });
+    const ad4F = ad4.body?.contas?.faturadas_preco_antigo?.find((c: any) => c.conta_id === cpConta);
+    const cp3 = (await cpPost({ contas: [cpConta], aditivo_id: ad4.body?.aditivo?.id })).body?.registrados?.[0];
+    check('segundo aditivo: novo complemento sobre o preço já cobrado', ad4F?.em_lote === true && cp3?.complemento === ad4F.diferenca && cp3.preco_antes === adP3, [ad4F, cp3]);
+    const cpL5 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', complementar: true });
+    const cpG5 = cpL5.body?.itens?.find((i: any) => i.complemento_id === cp3?.id)?.guia;
+    check('lote complementar com todas as prontas do convênio', cpL5.status === 201 && !!cpG5 && cpL5.body.total === cp3.complemento, cpL5.body);
+    // demonstrativo da operadora pagando a guia original e a complementar (com glosa de R$ 5 no complemento)
+    const cpSaldo = async () => (await call('faturamento', 'GET', `/api/v1/receivables?situacao=todos&convenio_id=${BRAD}`)).body?.atendimentos?.find((a: any) => a.protocolo === ad3F?.protocolo)?.saldo;
+    const cpS0 = await cpSaldo();   // a conta já teve pagamento/glosa nas seções anteriores: a guia original paga o que falta dela
+    const cpLib = Math.round((cp3.complemento - 5) * 100) / 100, cpLibO = Math.round((cpS0 - cp3.complemento) * 100) / 100;
+    const cpTot = Math.round((adP3 + cp3.complemento) * 100) / 100, cpLibT = Math.round((cpLibO + cpLib) * 100) / 100;
+    const cpDem = demonstrativo('DEM-98V-1', `<ans:demonstrativoAnaliseConta>
+        <ans:cabecalhoDemonstrativo><ans:registroANS>005711</ans:registroANS><ans:numeroDemonstrativo>DEM-98V-1</ans:numeroDemonstrativo>
+          <ans:nomeOperadora>Bradesco</ans:nomeOperadora><ans:numeroCNPJ>11222333000181</ans:numeroCNPJ><ans:dataEmissao>${hojeSP}</ans:dataEmissao></ans:cabecalhoDemonstrativo>
+        <ans:dadosPrestador><ans:dadosContratado><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:dadosContratado><ans:CNES>2077485</ans:CNES></ans:dadosPrestador>
+        <ans:dadosConta><ans:dadosProtocolo><ans:numeroLotePrestador>${cpL4.body.numero}</ans:numeroLotePrestador>
+          <ans:numeroProtocolo>202600777</ans:numeroProtocolo><ans:dataProtocolo>2026-12-09</ans:dataProtocolo><ans:situacaoProtocolo>3</ans:situacaoProtocolo>
+          ${guiaDem({ guia: cpGuia, sit: '3', inf: adP3, lib: cpLibO, gl: adP3 - cpLibO > 0.004 ? Math.round((adP3 - cpLibO) * 100) / 100 : undefined, cod: adP3 - cpLibO > 0.004 ? codGl : undefined })}${guiaDem({ guia: cpG5, sit: '3', inf: cp3.complemento, lib: cpLib, gl: 5, cod: codGl })}
+          <ans:valorInformadoProtocolo>${cpTot.toFixed(2)}</ans:valorInformadoProtocolo><ans:valorProcessadoProtocolo>${cpTot.toFixed(2)}</ans:valorProcessadoProtocolo>
+          <ans:valorLiberadoProtocolo>${cpLibT.toFixed(2)}</ans:valorLiberadoProtocolo></ans:dadosProtocolo></ans:dadosConta>
+        <ans:valorInformadoGeral>${cpTot.toFixed(2)}</ans:valorInformadoGeral><ans:valorProcessadoGeral>${cpTot.toFixed(2)}</ans:valorProcessadoGeral>
+        <ans:valorLiberadoGeral>${cpLibT.toFixed(2)}</ans:valorLiberadoGeral><ans:valorGlosaGeral>${(cpTot - cpLibT).toFixed(2)}</ans:valorGlosaGeral>
+      </ans:demonstrativoAnaliseConta>`);
+    const cpPv = (await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: cpDem })).body?.demonstrativos?.[0];
+    const cpG1 = cpPv?.guias?.find((g: any) => g.guia === cpGuia), cpG2 = cpPv?.guias?.find((g: any) => g.guia === cpG5);
+    check('demonstrativo: guia original e complementar da mesma conta se somam (pago e glosa)', cpG1?.acao === 'registrar' && cpG1.liberado === cpLibT && cpS0 > cp3.complemento
+          && cpG1.glosado === Math.round((cpS0 - cpLibT) * 100) / 100 && cpG2?.acao === 'pular' && /Somada à guia/.test(cpG2.motivo), cpPv);
+    const cpCf = await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: cpDem, previa: false });
+    check('confirmado: conta quitada (preço novo pago, glosa de R$ 5 no complemento)', cpCf.status === 200 && (await cpSaldo()) === 0, [cpCf.body?.demonstrativos?.[0]?.retorno, cpCf.body?.erro]);
+    await call('faturamento', 'POST', `/api/v1/tiss/lotes/${cpL5.body.id}/cancelar`, { motivo: 'Teste: complemento já recebido' });
+    check('complemento já recebido não pode ser cancelado → 422', (await cpCancel(cp3.id)).body?.erro?.codigo === 'COMPLEMENTO_JA_RECEBIDO');
+    const cpAud = (await q1(`SELECT action FROM audit_logs WHERE entity = 'price_complement'`)).map((e: any) => e.action);
+    check('auditoria: complementos registrados e cancelado', cpAud.filter((x: string) => x === 'complemento_registrado').length >= 3 && cpAud.includes('complemento_cancelado'), cpAud);
+    const cpVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM price_complements`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga complementos', cpVida === 0, cpVida);
+
+    section('98w. Banco × contabilidade: saldo do extrato contra a conta de Bancos, com o que explica a diferença do mês');
+    const bkTar = bc_l('TARIFA PACOTE SERVICOS'), bkPar = bc_l('PIX RECEBIDO PACIENTE'), bkTed = bc_l('TED RECEBIDA CONTA POUPANCA');
+    const bk = async (comp: string, key: keyof typeof KEYS = 'faturamento') => call(key, 'GET', `/api/v1/accounting/reports/bank-reconciliation?competencia=${comp}`);
+    const bkC = bkTar?.data?.slice(0, 7);
+    check('recepção → 403; competência inválida → 400', (await bk(bkC, 'recepcao')).status === 403 && (await bk('2026-13')).status === 400);
+    const bk1 = (await bk(bkC)).body;
+    const bkContas = (await call('faturamento', 'GET', '/api/v1/bank/accounts')).body?.contas ?? [];
+    check('extrato: saldo final de todas as contas; contábil: saldo da conta de Bancos (1.1.01.002); diferença = a de antes + a do mês',
+          bk1?.conta_contabil?.codigo === '1.1.01.002' && bk1.extrato.contas.length >= 1
+          && Math.abs(bk1.extrato.saldo_final - (bk1.extrato.saldo_inicial + bk1.extrato.entradas - bk1.extrato.saidas)) < 0.01
+          && Math.abs(bk1.diferenca.final - (bk1.extrato.saldo_final - bk1.contabil.saldo_final)) < 0.01 && Math.abs(bk1.diferenca.final - bk1.diferenca.inicial - bk1.diferenca.do_mes) < 0.01
+          && (bkC !== today().slice(0, 7) || Math.abs(bk1.extrato.saldo_final - bkContas.reduce((s: number, c: any) => s + c.saldo, 0)) < 0.01), bk1 && { ...bk1, itens: bk1.itens.length });
+    check('os itens explicam exatamente a diferença do mês', Math.abs(bk1?.explicado - bk1?.diferenca?.do_mes) < 0.01, [bk1?.explicado, bk1?.diferenca]);
+    const bkIt = (r: any, desc: string) => r?.itens?.find((i: any) => i.descricao.startsWith(desc));
+    check('tarifa conciliada como ajuste e sem lançamento contábil: item com −12,90', bkIt(bk1, 'TARIFA PACOTE SERVICOS')?.tipo === 'ajuste_sem_lancamento' && bkIt(bk1, 'TARIFA PACOTE SERVICOS').valor === -12.9, bk1?.itens);
+    check('TED não conciliada: item "não conciliado" com o valor', bkTed?.data?.slice(0, 7) !== bkC || (bkIt(bk1, 'TED RECEBIDA CONTA POUPANCA')?.tipo === 'nao_conciliado' && bkIt(bk1, 'TED RECEBIDA CONTA POUPANCA').valor === 1500), bk1?.itens);
+    const bkP = (await bk(bkPar?.data?.slice(0, 7))).body;
+    check('particular recebido no banco: a integração lança em Caixa, então aparece como item', bkIt(bkP, 'PIX RECEBIDO PACIENTE')?.tipo === 'particular_no_banco' && bkIt(bkP, 'PIX RECEBIDO PACIENTE').valor === bkPar.valor, bkP?.itens);
+    // o contador lança a tarifa no diário: a linha encontra a contrapartida e sai da lista
+    const bkInt = (await ct_get('/accounts')).body?.integracao ?? [];
+    const bkBancos = bkInt.find((i: any) => i.chave === 'bancos')?.conta?.id, bkDesp = bkInt.find((i: any) => i.chave === 'despesas_financeiras')?.conta?.id;
+    const bkLc = await ct_post('/entries', { data: bkTar.data, historico: 'Tarifa bancária do pacote de serviços', partidas: [{ conta_id: bkDesp, debito: 12.9 }, { conta_id: bkBancos, credito: 12.9 }] });
+    const bk2 = (await bk(bkC)).body;
+    check('lançamento manual de mesmo valor em Bancos casa com a tarifa: item some, diferença do mês muda 12,90', bkLc.status === 201 && !bkIt(bk2, 'TARIFA PACOTE SERVICOS')
+          && Math.abs(bk2.diferenca.do_mes - bk1.diferenca.do_mes - 12.9) < 0.01 && Math.abs(bk2.explicado - bk2.diferenca.do_mes) < 0.01, [bkLc.body?.erro, bk2?.diferenca]);
+    const bkLc2 = await ct_post('/entries', { data: bkTar.data, historico: 'Lançamento em Bancos sem extrato (teste)', partidas: [{ conta_id: bkBancos, debito: 3.21 }, { conta_id: bkDesp, credito: 3.21 }] });
+    const bk3 = (await bk(bkC)).body;
+    check('lançamento manual em Bancos sem extrato: item com o sinal trocado', bkLc2.status === 201 && bk3?.itens?.some((i: any) => i.tipo === 'manual_sem_extrato' && i.valor === -3.21 && i.contabil === 3.21)
+          && Math.abs(bk3.explicado - bk3.diferenca.do_mes) < 0.01, bk3?.itens?.filter((i: any) => i.tipo === 'manual_sem_extrato'));
+    const bkCsv = await fetch(`${BASE}/api/v1/accounting/reports/bank-reconciliation.csv?competencia=${bkC}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+    const bkTx = await bkCsv.text();
+    check('planilha: saldos, contas e itens, com a auditoria da exportação', bkCsv.status === 200 && /banco-contabil-\d{4}-\d{2}\.csv/.test(bkCsv.headers.get('content-disposition') ?? '')
+          && bkTx.includes('Saldo final') && bkTx.includes('Lançamento manual em Bancos sem extrato')
+          && (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id = 'contabil_banco'`))[0].n >= 1, bkTx.slice(0, 400));
+
+    section('98x. Pacote do contador: diário, balancete, DRE, balanço, retenções e banco × contabilidade num ZIP, com LEIAME');
+    // leitor mínimo de ZIP (método 0): diretório central, cabeçalhos locais e CRC-32
+    const lerZip = (b: Buffer) => {
+      const fim = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      const n = b.readUInt16LE(fim + 10), ini = b.readUInt32LE(fim + 16);
+      const out: { nome: string; dados: Buffer; crcOk: boolean; metodo: number; utf8: boolean }[] = [];
+      for (let i = 0, p = ini; i < n; i++) {
+        if (b.readUInt32LE(p) !== 0x02014b50) throw new Error('diretório central inválido');
+        const metodo = b.readUInt16LE(p + 10), crc = b.readUInt32LE(p + 16), tam = b.readUInt32LE(p + 20), ln = b.readUInt16LE(p + 28), off = b.readUInt32LE(p + 42);
+        const nome = b.subarray(p + 46, p + 46 + ln).toString('utf8');
+        if (b.readUInt32LE(off) !== 0x04034b50) throw new Error('cabeçalho local inválido');
+        const ini2 = off + 30 + b.readUInt16LE(off + 26) + b.readUInt16LE(off + 28);
+        const dados = b.subarray(ini2, ini2 + tam);
+        out.push({ nome, dados, crcOk: crc32(dados) === crc, metodo, utf8: (b.readUInt16LE(p + 8) & 0x0800) !== 0 });
+        p += 46 + ln + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+      }
+      return out;
+    };
+    const pkC = bkC;
+    const pkGet = (comp: string, key: keyof typeof KEYS = 'faturamento') => fetch(`${BASE}/api/v1/accounting/package.zip?competencia=${comp}`, { headers: { authorization: `Bearer ${KEYS[key]}` } });
+    check('recepção → 403; competência inválida → 400', (await pkGet(pkC, 'recepcao')).status === 403 && (await pkGet('2026-00')).status === 400);
+    const pkAud0 = (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%'`))[0].n;
+    const pkR = await pkGet(pkC);
+    const pkB = Buffer.from(await pkR.arrayBuffer());
+    const pkZ = (() => { try { return lerZip(pkB); } catch (e) { return String(e); } })();
+    const pkNomes = Array.isArray(pkZ) ? pkZ.map((f) => f.nome) : [];
+    check('ZIP com o LEIAME e as 7 planilhas da competência, sem compressão, CRC-32 conferido, nomes em UTF-8',
+          pkR.status === 200 && pkR.headers.get('content-type') === 'application/zip' && (pkR.headers.get('content-disposition') ?? '').includes(`ligasystem-contador-${pkC}.zip`)
+          && Array.isArray(pkZ) && pkZ.length === 8 && pkR.headers.get('x-total-arquivos') === '8' && pkZ.every((f) => f.crcOk && f.metodo === 0 && f.utf8)
+          && ['LEIAME.txt', `01-diario-${pkC}.csv`, `02-balancete-${pkC}.csv`, `03-dre-${pkC}.csv`, `04-balanco-${pkC}.csv`, `05-retencoes-por-convenio-${pkC}.csv`,
+              `06-retencoes-creditos-${pkC}.csv`, `07-banco-contabilidade-${pkC}.csv`].every((n) => pkNomes.includes(n)), Array.isArray(pkZ) ? pkNomes : pkZ);
+    const pkF = (n: string) => (Array.isArray(pkZ) ? pkZ.find((f) => f.nome.startsWith(n))?.dados : undefined) ?? Buffer.alloc(0);
+    const pkBaixa = async (u: string) => Buffer.from(await (await fetch(`${BASE}/api/v1${u}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).arrayBuffer());
+    const pkDiario = await pkBaixa(`/accounting/entries.csv?competencia=${pkC}`), pkBal = await pkBaixa(`/accounting/reports/trial-balance.csv?de=${pkC}&ate=${pkC}`);
+    check('as planilhas do pacote são as mesmas das telas (diário e balancete idênticos byte a byte)', pkF('01-diario').equals(pkDiario) && pkF('02-balancete').equals(pkBal) && pkDiario.length > 100);
+    const pkLe = pkF('LEIAME').toString('utf8');
+    check('LEIAME: competência, situação, arquivos com linhas, conferência do balancete e do banco, e os avisos',
+          pkLe.includes(`Competência: ${pkC.slice(5)}/${pkC.slice(0, 4)}`) && /Situação da competência: (aberta|fechada|reaberta)/.test(pkLe)
+          && /01-diario-\d{4}-\d{2}\.csv\s+Livro diário .* - \d+ linha\(s\)/.test(pkLe) && /Balancete: débitos R\$ .* - fecha/.test(pkLe)
+          && /Banco × contabilidade: extrato R\$ .*diferença de/.test(pkLe) && pkLe.includes('ATENÇÃO:') && pkLe.includes('veja a planilha 07')
+          && Number(pkR.headers.get('x-avisos')) >= 1, pkLe);
+    const pkAud = await q1(`SELECT entity_id, diff FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%' ORDER BY id DESC LIMIT 3`);
+    const pkAud1 = (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%'`))[0].n;
+    check('auditoria: uma exportação "contabil_pacote" com os arquivos (as planilhas de dentro não geram registro próprio)',
+          pkAud1 - pkAud0 === 3 && pkAud.some((a: any) => a.entity_id === 'contabil_pacote' && a.diff?.arquivos?.length === 8 && a.diff.filtros?.competencia === pkC), [pkAud1 - pkAud0, pkAud]);
+    const pkVazio = await pkGet('2020-01');
+    const pkZv = lerZip(Buffer.from(await pkVazio.arrayBuffer()));
+    check('competência sem movimento: pacote com as planilhas só com o cabeçalho', pkVazio.status === 200 && pkZv.length === 8 && pkZv.every((f) => f.crcOk)
+          && /Fatos do operacional a integrar: 0/.test(pkZv.find((f) => f.nome === 'LEIAME.txt')!.dados.toString('utf8')));
   }
 
   section('99. Desempenho: consultas por leitura');

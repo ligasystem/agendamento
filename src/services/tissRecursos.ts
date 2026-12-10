@@ -30,7 +30,7 @@ const GLOSAS_SQL = `
     JOIN appointments a ON a.id = f.appointment_id JOIN patients p ON p.id = f.patient_id JOIN procedures pr ON pr.id = a.procedure_id
     JOIN tenants t ON t.id = g.tenant_id
     LEFT JOIN LATERAL (SELECT b.id AS batch_id, b.batch_number, b.protocol_number, it.guide_number FROM tiss_batch_items it
-                         JOIN tiss_batches b ON b.id = it.batch_id WHERE it.financial_record_id = f.id AND it.active AND b.status = 'protocolado'
+                         JOIN tiss_batches b ON b.id = it.batch_id WHERE it.financial_record_id = f.id AND it.active AND b.status = 'protocolado' AND it.complement_id IS NULL
                         ORDER BY b.created_at DESC LIMIT 1) l ON true
    WHERE g.status = 'aberta'
      AND NOT EXISTS (SELECT 1 FROM tiss_appeal_items x WHERE x.claim_denial_id = g.id AND x.active)`;
