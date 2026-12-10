@@ -145,8 +145,11 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
   glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.
 - **Fluxo de caixa:** entradas e saídas realizadas (crédito de convênio, particular pago, contas pagas) e previstas
-  (contas em aberto pelo vencimento, convênio pelo prazo médio que ele leva para pagar), saldo acumulado dia a dia a partir
-  de um saldo inicial informado e o que está atrasado à parte. Só leitura, sem migration. Ver ADR-020.
+  (contas em aberto pelo vencimento, convênio pelo prazo que ele leva para pagar), saldo acumulado dia a dia e o que está
+  atrasado à parte. Só leitura, sem migration. Ver ADR-020.
+  - Saldo inicial: o das contas bancárias no início do período (abertura + extrato), ou o digitado.
+  - Prazo de cada convênio: mediana do faturamento ao crédito nos últimos 12 meses. Quando o repasse está conciliado,
+    vale a data em que o crédito caiu no banco; a média aparece ao lado. Ver ADR-073.
 - **Auditoria de contas:** conferência das contas de convênio realizadas antes do envio. Verificações automáticas
   (autorização, guia, validade, carteirinha, profissional, validação farmacêutica, laudo, cobertura e valor), aprovação
   (com ressalva se houver erro) ou pendência, correção de guia/senha na tela (senha tardia fatura a conta), conta alterada

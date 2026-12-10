@@ -4404,6 +4404,46 @@ async function main() {
     check('competência inválida → 400', (await baixar('/accounting/reports/balance-sheet.csv?competencia=2026-13')).status === 400);
     const xAc = await q1(`SELECT entity_id FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%'`);
     check('livros contábeis exportados ficam na auditoria', ['contabil_diario', 'contabil_balancete', 'contabil_razao', 'contabil_dre', 'contabil_balanco'].every((k) => xAc.some((a: any) => a.entity_id === k)), xAc);
+
+    section('98r. Fluxo de caixa pelo banco: saldo inicial do extrato, crédito na data do banco e prazo pela mediana de 12 meses');
+    const fx = async (qs: string) => (await call('faturamento', 'GET', `/api/v1/cash-flow?${qs}`)).body;
+    const fxAm = addD(today(), 1);
+    const fxBancos = (await call('faturamento', 'GET', '/api/v1/bank/accounts')).body;
+    const fxB = await fx(`de=${fxAm}&ate=${addD(fxAm, 10)}`);
+    check('sem saldo informado: saldo inicial = saldo das contas bancárias no início do período', fxB?.saldo_inicial === fxBancos?.totais?.saldo
+          && fxB.saldo_inicial_origem?.origem === 'banco' && fxB.saldo_inicial_origem.contas.some((c: any) => c.apelido === 'Conta movimento' && c.extrato_ate)
+          && fxB.dias[0].saldo_acumulado === Math.round((fxB.saldo_inicial + fxB.dias[0].entradas_previstas - fxB.dias[0].saidas_previstas) * 100) / 100,
+          [fxB?.saldo_inicial, fxBancos?.totais, fxB?.saldo_inicial_origem]);
+    const fxInf = await fx(`de=${fxAm}&ate=${addD(fxAm, 10)}&saldo_inicial=0`);
+    check('saldo informado prevalece sobre o banco', fxInf?.saldo_inicial === 0 && fxInf.saldo_inicial_origem?.origem === 'informado');
+    const fxAntes = await fx(`de=${bc_d(-40)}&ate=${bc_d(-35)}`);
+    check('conta aberta depois do início do período fica de fora do saldo inicial', fxAntes?.saldo_inicial_origem?.contas_abertas_depois?.includes('Conta movimento')
+          && !fxAntes.saldo_inicial_origem.contas.some((c: any) => c.apelido === 'Conta movimento'), fxAntes?.saldo_inicial_origem);
+    // o demonstrativo DP-98N-3 diz crédito 20 dias atrás, mas o repasse caiu (conciliado) há 3 dias: vale a data do banco
+    const fxUrl = `de=${bc_d(-25)}&ate=${today()}&saldo_inicial=0`;
+    const fxDia = (r: any, d: string) => r?.dias?.find((x: any) => x.data === d)?.entradas_realizadas;
+    const fx0 = await fx(fxUrl);
+    await q1(`UPDATE insurer_payments SET credit_date = $2 WHERE id = $1`, [rpP3, bc_d(-20)]);
+    const fx1 = await fx(fxUrl);
+    check('repasse conciliado entra no realizado na data do banco, não na do demonstrativo', fxDia(fx0, bc_d(-3)) >= 850 && fxDia(fx1, bc_d(-3)) === fxDia(fx0, bc_d(-3))
+          && fxDia(fx1, bc_d(-20)) === fxDia(fx0, bc_d(-20)), [fxDia(fx0, bc_d(-3)), fxDia(fx1, bc_d(-3)), fxDia(fx0, bc_d(-20)), fxDia(fx1, bc_d(-20))]);
+    const uniNome = (await q1(`SELECT name FROM insurers WHERE id = $1`, [uni.id]))[0].name;
+    // pagamento de mais de 12 meses atrás não entra no prazo
+    const fxPrz0 = fx1?.prazos_convenio?.find((p: any) => p.convenio === uniNome);
+    await rpNovo(uni.id, 'DP-98R-ANTIGO', addD(today(), -400), 10);
+    const fxPrz = (await fx(fxUrl))?.prazos_convenio?.find((p: any) => p.convenio === uniNome);
+    const fxDias = (await q1(
+      `SELECT coalesce((SELECT bl.posted_on FROM bank_line_insurer_payments v JOIN bank_statement_lines bl ON bl.id = v.line_id WHERE v.insurer_payment_id = ip.id), ip.credit_date)
+              - (f.billed_at AT TIME ZONE 'America/Sao_Paulo')::date AS d
+         FROM insurer_payments ip JOIN insurer_payment_items pi ON pi.payment_id = ip.id AND pi.paid_amount > 0 JOIN financial_records f ON f.id = pi.financial_record_id
+        WHERE ip.insurer_id = $1 AND ip.status = 'registrado'
+          AND coalesce((SELECT bl.posted_on FROM bank_line_insurer_payments v JOIN bank_statement_lines bl ON bl.id = v.line_id WHERE v.insurer_payment_id = ip.id), ip.credit_date) >= $2::date - 365`,
+      [uni.id, today()])).map((r: any) => Number(r.d)).sort((a: number, b: number) => a - b);
+    const fxMed = fxDias.length % 2 ? fxDias[(fxDias.length - 1) / 2] : Math.round((fxDias[fxDias.length / 2 - 1] + fxDias[fxDias.length / 2]) / 2);
+    check('prazo do convênio: mediana dos pagamentos dos últimos 12 meses, com a média ao lado e quantos pela data do banco',
+          fxPrz?.pagamentos === fxDias.length && fxPrz0?.pagamentos === fxPrz.pagamentos && fxPrz.prazo_dias === Math.max(0, fxMed)
+          && typeof fxPrz.media_dias === 'number' && fxPrz.conciliados_no_banco >= 3 && /mediana de \d+ pagamento\(s\) em 12 meses, \d+ pela data do banco/.test(fxPrz.base),
+          [fxPrz0, fxPrz, fxDias, fxMed]);
   }
 
   section('99. Desempenho: consultas por leitura');
