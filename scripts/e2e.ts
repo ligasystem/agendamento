@@ -4,6 +4,7 @@
  * Requer banco recém-semeado:  npm run e2e   (o script npm já executa db:reset antes)
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app.js';
 import { pool, observarConsultas } from '../src/db.js';
@@ -5624,6 +5625,109 @@ async function main() {
       const r = await c.query(`SELECT (SELECT count(*) FROM telehealth_sessions)::int + (SELECT count(*) FROM tenant_telehealth)::int AS n`);
       await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga as teleconsultas', tlVida === 0, tlVida);
+    section('98zi. Portal do paciente: link pessoal, data de nascimento, agendamentos, laudos, financeiro e privacidade');
+    const [ptProf] = await q1(`INSERT INTO professionals (tenant_id, name) VALUES ($1, 'Dr. Portal E2E') RETURNING id`, [T1]);
+    const [ptSala] = await q1(`INSERT INTO rooms (tenant_id, name, kind) SELECT tenant_id, 'Sala Portal E2E', kind FROM rooms WHERE id = $1 RETURNING id`, [hnSala.id]);
+    const ptPac = async (nome: string, fone: string | null, pront: string, nasc: string | null) =>
+      (await q1(`INSERT INTO patients (tenant_id, name, phone_whatsapp, medical_record, birth_date) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [T1, nome, fone, pront, nasc]))[0].id as string;
+    const ptA = await ptPac('Paciente Portal E2E Alfa', '+5511988887791', 'POR-E2E-A', '1980-05-17');
+    await ptPac('Paciente Portal E2E Beta', null, 'POR-E2E-B', null);
+    let ptSeq = 0;
+    const ptAg = async (pac: string, minutos: number, status = 'agendado', tipo = 'consulta') => (await q1(
+      `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+       VALUES ($1, $2, $3::appointment_type, $4::appointment_subtype, $5, $6, $7, $8, $9, now() + make_interval(mins => $10), now() + make_interval(mins => $10 + 30), 'recepcao', 'e2e')
+       RETURNING id, protocol`, [T1, `POR-E2E-${++ptSeq}`, tipo, tipo === 'exame' ? 'exame' : 'retorno', status, pac, ONCP, ptProf.id, ptSala.id, minutos]))[0] as { id: string; protocol: string };
+    const ptPerto = await ptAg(ptA, 180);              // daqui a 3 h: fora do prazo de cancelamento (12 h)
+    const ptLonge = await ptAg(ptA, 60 * 24 * 6);
+    const ptLonge2 = await ptAg(ptA, 60 * 24 * 8);
+    const ptOutro = await ptAg(cbA, 60 * 24 * 9);      // de outro paciente
+    const ptEx = await ptAg(ptA, -60 * 24 * 15, 'realizado', 'exame');
+    await q1(`INSERT INTO exam_reports (tenant_id, appointment_id, status, released_at, released_by, created_by) VALUES ($1, $2, 'liberado', now(), 'e2e', 'e2e')`, [T1, ptEx.id]);
+    await q1(`INSERT INTO financial_records (tenant_id, appointment_id, patient_id, status, amount_expected) VALUES ($1, $2, $3, 'particular_pendente', 123.45)`, [T1, ptEx.id, ptA]);
+    const ptLk = (b: any, key: keyof typeof KEYS = 'recepcao') => call(key, 'POST', '/api/v1/portal/links', b);
+    check('farmácia não gera link → 403; sem prontuário → 400; sem data de nascimento → 422', (await ptLk({ prontuario: 'POR-E2E-A' }, 'farmacia')).status === 403
+          && (await ptLk({})).status === 400 && (await ptLk({ prontuario: 'POR-E2E-B' })).body?.erro?.codigo === 'SEM_DATA_NASCIMENTO');
+    const pt1 = await ptLk({ prontuario: 'POR-E2E-A' });
+    const ptTok = (l: string) => String(l).split('/portal/l/')[1];
+    check('link gerado e enviado pelo WhatsApp (evento patient.portal)', pt1.status === 201 && pt1.body.situacao === 'ativo' && pt1.body.link_enviado === true
+          && /\/portal\/l\/[A-Za-z0-9_-]{32}$/.test(pt1.body.link)
+          && (await q1(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'patient.portal' AND payload->'portal'->>'link' = $1 AND payload->>'mensagem_whatsapp' LIKE '%data de nascimento%'`, [pt1.body.link]))[0].n === 1, pt1.body);
+    check('agente: telefone desconhecido → 404; sem telefone → 422', (await ptLk({ telefone: '+5511900000000' }, 'bot')).status === 404
+          && (await ptLk({ prontuario: 'POR-E2E-A' }, 'bot')).body?.erro?.codigo === 'TELEFONE_OBRIGATORIO');
+    const pt2 = await ptLk({ telefone: '+5511988887791' }, 'bot');
+    const ptPg = (tok: string, body?: string, cookie?: string) => fetch(`${BASE}/portal/l/${tok}`, { redirect: 'manual',
+      ...(body === undefined ? {} : { method: 'POST', body }), headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'E2E-Portal/1.0', ...(cookie ? { cookie } : {}) } });
+    check('agente gera pelo telefone e o link anterior deixa de valer (410)', pt2.status === 201 && (await ptPg(ptTok(pt1.body.link))).status === 410
+          && (await call('recepcao', 'GET', '/api/v1/portal/links?prontuario=POR-E2E-A')).body?.links?.map((l: any) => l.situacao).join() === 'ativo,revogado', pt2.body);
+    const ptT = ptTok(pt2.body.link);
+    const ptG = await ptPg(ptT); const ptGh = await ptG.text();
+    check('link abre sem login: pede a data de nascimento, sem script', ptG.status === 200 && ptGh.includes('data de nascimento') && ptGh.includes('Olá, Paciente')
+          && !ptGh.includes('<script') && !ptGh.includes('POR-E2E-1'), ptGh.slice(0, 300));
+    check('link inválido → 404', (await ptPg('y'.repeat(32))).status === 404 && (await ptPg('curto')).status === 404);
+    const ptE = await ptPg(ptT, 'nascimento=1980-05-18');
+    check('data errada → 422 e conta a tentativa', ptE.status === 422 && (await ptE.text()).includes('Restam 4'));
+    const ptOk = await ptPg(ptT, 'nascimento=1980-05-17');
+    const ptCk = ptOk.headers.get('set-cookie') ?? '';
+    const ptSess = ptCk.match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? '';
+    check('data certa → sessão por cookie HttpOnly só no /portal', ptOk.status === 303 && ptOk.headers.get('location') === '/portal/' && !!ptSess
+          && /HttpOnly/.test(ptCk) && /Path=\/portal/.test(ptCk) && /SameSite=Lax/.test(ptCk), ptCk);
+    const ptCsrf = createHash('sha256').update(`${ptSess}:csrf`).digest('hex').slice(0, 32);
+    const ptHome = (cookie = `lsportal=${ptSess}`) => fetch(`${BASE}/portal/`, { headers: { cookie } });
+    const ptAct = (acao: string, campos: Record<string, string>, csrf = ptCsrf) => fetch(`${BASE}/portal/${acao}`, { method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lsportal=${ptSess}` }, body: new URLSearchParams({ csrf, ...campos }).toString() });
+    const ptH = await ptHome(); const ptHh = await ptH.text();
+    check('portal: agendamentos, laudo pronto, financeiro e privacidade; sem cookie → 401', ptH.status === 200 && ptHh.includes(ptLonge.protocol) && ptHh.includes(ptPerto.protocol)
+          && !ptHh.includes(ptOutro.protocol) && ptHh.includes('laudo pronto') && ptHh.includes('R$') && ptHh.includes('123,45') && ptHh.includes('Pesquisa de satisfação')
+          && ptHh.includes('Confirmar presença') && !ptHh.includes('<script') && (await ptHome('lsportal=' + 'z'.repeat(32))).status === 401 && (await fetch(`${BASE}/portal/`)).status === 401,
+          ptHh.slice(0, 500));
+    check('ação sem o token anti-CSRF → 403', (await ptAct(`confirmar/${ptLonge.id}`, {}, 'x')).status === 403
+          && (await q1(`SELECT status FROM appointments WHERE id = $1`, [ptLonge.id]))[0].status === 'agendado');
+    const ptCf = await ptAct(`confirmar/${ptLonge.id}`, {});
+    const [ptCfa] = await q1(`SELECT reason, actor_type, actor_name FROM audit_logs WHERE entity = 'appointment' AND entity_id = $1 AND action = 'confirmacao'`, [ptLonge.id]);
+    check('paciente confirma presença: consulta confirmada, auditoria do portal', ptCf.status === 303 && ptCf.headers.get('location') === '/portal/?m=confirmado'
+          && (await q1(`SELECT status FROM appointments WHERE id = $1`, [ptLonge.id]))[0].status === 'confirmado'
+          && ptCfa?.reason?.includes('portal') && ptCfa.actor_type === 'paciente', ptCfa);
+    check('agendamento de outro paciente → recusado, sem alteração', (await ptAct(`confirmar/${ptOutro.id}`, {})).headers.get('location') === '/portal/?m=erro'
+          && (await q1(`SELECT status FROM appointments WHERE id = $1`, [ptOutro.id]))[0].status === 'agendado');
+    check('cancelar a menos de 12 h → recusado (mesma regra do WhatsApp)', (await ptAct(`cancelar/${ptPerto.id}`, { motivo: 'Imprevisto' })).headers.get('location') === '/portal/?m=CANCELAMENTO_FORA_DO_PRAZO'
+          && (await q1(`SELECT status FROM appointments WHERE id = $1`, [ptPerto.id]))[0].status === 'agendado');
+    check('cancelar sem motivo → validação', (await ptAct(`cancelar/${ptLonge2.id}`, { motivo: '' })).headers.get('location') === '/portal/?m=VALIDACAO');
+    const ptCn = await ptAct(`cancelar/${ptLonge2.id}`, { motivo: 'Viagem marcada' });
+    const [ptCna] = await q1(`SELECT status, cancel_reason FROM appointments WHERE id = $1`, [ptLonge2.id]);
+    check('paciente cancela com antecedência: agenda liberada e evento appointment.cancelled', ptCn.headers.get('location') === '/portal/?m=cancelado' && ptCna.status === 'cancelado'
+          && ptCna.cancel_reason.includes('portal') && (await q1(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'appointment.cancelled' AND payload->>'id' = $1`, [ptLonge2.id]))[0].n === 1, ptCna);
+    await ptAct('consentimento', { finalidade: 'pesquisa_satisfacao', concedido: 'nao' });
+    const [ptCs] = await q1(`SELECT granted, channel FROM patient_consents WHERE patient_id = $1 ORDER BY recorded_at DESC LIMIT 1`, [ptA]);
+    check('paciente registra a preferência de privacidade (canal site)', ptCs?.granted === false && ptCs.channel === 'site', ptCs);
+    const ptPd = await ptAct('pedido', { tipo: 'acesso', detalhes: 'Quero a cópia dos meus dados' });
+    const [ptPr] = await q1(`SELECT channel, identity_checked, requester_role, identity_note FROM privacy_requests WHERE patient_id = $1`, [ptA]);
+    check('pedido LGPD pelo portal: titular, canal site, identidade a conferir pelo encarregado', ptPd.headers.get('location') === '/portal/?m=pedido' && ptPr?.channel === 'site'
+          && ptPr.identity_checked === false && ptPr.requester_role === 'titular' && ptPr.identity_note.includes('data de nascimento')
+          && (await (await ptHome()).text()).includes('LGPD-'), ptPr);
+    const ptSai = await ptAct('sair', {});
+    check('sair encerra a sessão', ptSai.status === 200 && /Max-Age=0/.test(ptSai.headers.get('set-cookie') ?? '') && (await ptHome()).status === 401);
+    // bloqueio por tentativas
+    for (let i = 0; i < 4; i++) await ptPg(ptT, 'nascimento=2001-01-01');
+    const [ptBl] = await q1(`SELECT failed_attempts, blocked_at FROM portal_links WHERE patient_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`, [ptA]);
+    check('5 datas erradas bloqueiam o link (o acerto zera a contagem)', ptBl?.failed_attempts === 4 && ptBl.blocked_at === null
+          && (await ptPg(ptT, 'nascimento=2001-01-01')).status === 410 && (await ptPg(ptT, 'nascimento=1980-05-17')).status === 410, ptBl);
+    // revogação pela recepção derruba a sessão
+    const pt3 = await ptLk({ prontuario: 'POR-E2E-A', enviar_link: false });
+    const pt3ok = await ptPg(ptTok(pt3.body.link), 'nascimento=1980-05-17');
+    const pt3s = (pt3ok.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? '';
+    check('novo link depois do bloqueio (sem envio) abre a sessão', pt3.status === 201 && pt3.body.link_enviado === false && (await ptHome(`lsportal=${pt3s}`)).status === 200);
+    check('revogar: farmácia → 403; sem motivo → 400', (await call('farmacia', 'POST', `/api/v1/portal/links/${pt3.body.id}/revoke`, { motivo: 'Teste e2e' })).status === 403
+          && (await call('recepcao', 'POST', `/api/v1/portal/links/${pt3.body.id}/revoke`, {})).status === 400);
+    const ptRv = await call('recepcao', 'POST', `/api/v1/portal/links/${pt3.body.id}/revoke`, { motivo: 'Paciente perdeu o celular' });
+    check('recepção revoga: link e sessão caem; revogar de novo → 409', ptRv.status === 200 && ptRv.body.situacao === 'revogado' && (await ptHome(`lsportal=${pt3s}`)).status === 401
+          && (await ptPg(ptTok(pt3.body.link))).status === 410 && (await call('recepcao', 'POST', `/api/v1/portal/links/${pt3.body.id}/revoke`, { motivo: 'De novo' })).status === 409, ptRv.body);
+    const ptAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'portal_link'`)).map((e: any) => e.action);
+    check('auditoria: geração, acesso, bloqueio e revogação', ['inclusao', 'acesso', 'bloqueio', 'revogacao'].every((x) => ptAud.includes(x)), ptAud);
+    const ptVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM portal_links)::int + (SELECT count(*) FROM portal_sessions)::int AS n`);
+      await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga os links do portal', ptVida === 0, ptVida);
   }
 
   section('99. Desempenho: consultas por leitura');

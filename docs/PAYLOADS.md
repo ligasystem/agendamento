@@ -270,6 +270,7 @@ Corpo:
 | `report.ready` | laudo liberado sem achado crítico: `paciente`, `procedimento`, `data_exame_local` e `mensagem_whatsapp` ("Laudo pronto") |
 | `billing.reminder` | lembrete de pagamento particular em aberto (cobrança, manual ou pela régua): `paciente` (nome, telefone, prontuário), `valor_em_aberto`, `atendimentos`, `desde` e `mensagem_whatsapp` ("Pagamento em aberto"), sem procedimento |
 | `appointment.telehealth` | link da teleconsulta para o paciente (criação ou reenvio): payload do agendamento + `teleconsulta` (`link`, `abre_em`) e `mensagem_whatsapp`; o link é pessoal (token de uso do paciente) e um reenvio invalida o anterior. É aviso essencial: sai mesmo com oposição a mensagens |
+| `patient.portal` | link pessoal do portal do paciente (gerado pela recepção ou pelo agente com `POST /api/v1/portal/links` e `telefone` da conversa): `paciente` (nome, telefone, prontuário), `portal` (`link`, `vence_em`) e `mensagem_whatsapp`; o link vale 7 dias, pede a data de nascimento e um novo link revoga o anterior |
 
 A entrega é *at-least-once*, com retry exponencial (10 s → 1 h, até 8 tentativas). O receptor deve deduplicar por `event_id` (veja `scripts/mock-whatsapp.ts`).
 

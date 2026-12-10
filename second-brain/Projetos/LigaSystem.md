@@ -226,6 +226,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Teleconsulta: consulta agendada vira teleconsulta, link pessoal do paciente com termo CFM 2.314/2022 registrado, sala Jitsi, entrada e encerramento com baixa da consulta → [[ADR-089 Teleconsulta]]
 - [ ] LigaZap: assinar o evento `appointment.telehealth` e enviar a `mensagem_whatsapp` (link da teleconsulta) ao paciente
 - [ ] Em produção, definir o servidor de vídeo (meet.jit.si pede login Google/GitHub do moderador; avaliar Jitsi próprio) e revisar o termo de teleconsulta com o jurídico; conferir `PUBLIC_BASE_URL` no Render
+- [x] Portal do paciente: link pessoal sem senha com data de nascimento, agendamentos e preparo, confirmar e cancelar, laudos, financeiro, consentimentos e pedidos LGPD → [[ADR-090 Portal do paciente]]
+- [ ] LigaZap: assinar o evento `patient.portal` e oferecer o portal na conversa ("meus agendamentos", "meus dados") chamando `POST /api/v1/portal/links` com o telefone
+- [ ] Em produção, completar a data de nascimento dos pacientes (o portal exige) e divulgar o portal na recepção
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

@@ -175,6 +175,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Teleconsulta:** a recepção transforma uma consulta agendada em teleconsulta pelo protocolo (Jitsi gratuito; o hospital pode usar o próprio servidor).
   - O paciente recebe pelo WhatsApp um link pessoal (só o hash fica no banco), lê e aceita o termo da Resolução CFM 2.314/2022 (versão, hash do texto, nome, IP e navegador) e entra na sala, que abre 30 min antes.
   - O médico entra pela aba (a consulta passa a em atendimento) e encerra: realizada (exige o aceite e dá baixa na consulta) ou não realizada. Avisa quando não há consulta presencial com o profissional em 180 dias. Ver ADR-089.
+- **Portal do paciente:** sem senha, por link pessoal (7 dias, só o hash no banco) gerado pela recepção ou pelo agente do WhatsApp; abre depois de conferir a data de nascimento (5 erros bloqueiam) e mantém uma sessão de 30 min em cookie HttpOnly.
+  - O paciente vê os próximos agendamentos com o preparo, confirma presença ou cancela (mesmo prazo do WhatsApp), acompanha laudos e atendimentos de 12 meses e o que está em aberto (particular).
+  - Privacidade: registra as preferências de consentimento e abre pedidos LGPD (o encarregado confere a identidade). Páginas sem script, ações com token anti-CSRF; a recepção acompanha acessos e revoga. Ver ADR-090.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
