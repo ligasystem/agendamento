@@ -141,6 +141,11 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Convênios:** cadastro de convênios e do SUS pelo painel (faturamento/admin), com planos e a tabela de cobertura por
   procedimento: coberto, autorização e prazo, valor negociado e coparticipação. A regra geral vale para todos os planos;
   o plano pode ter regra própria e voltar a seguir a geral. Desativar recusa novos agendamentos. Ver ADR-019.
+  - **Reajuste com vigência:** o aditivo (número, data de início, reajuste geral e/ou preço por procedimento) grava o preço novo a partir da vigência.
+    - Cada atendimento usa o preço vigente na data dele.
+    - Contas ainda não faturadas são atualizadas. As faturadas com o preço antigo aparecem com a diferença, para cobrança complementar.
+    - Aditivo com vigência futura pode ser cancelado. A auditoria de contas compara com o preço vigente.
+    - O simulador de reajuste registra o cenário como aditivo. Ver ADR-076.
 - **Retorno de convênio:** o faturamento registra o demonstrativo de pagamento da operadora (número, data e crédito)
   com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
   glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.

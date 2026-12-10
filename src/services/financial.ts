@@ -52,15 +52,24 @@ export async function evaluateCoverage(db: Db, args: {
 
   const plan: any = planId ? await umaVez(`plano:${planId}`, async () => (await db.query(`SELECT id, name FROM insurance_plans WHERE id = $1`, [planId])).rows[0]) : null;
   const rule: any = await umaVez(`regra:${insurerId}:${p.id}:${planId}`, async () => (await db.query(
-    `SELECT * FROM coverage_rules WHERE insurer_id = $1 AND procedure_id = $2 AND (plan_id = $3 OR plan_id IS NULL)
-     ORDER BY plan_id NULLS LAST LIMIT 1`, [insurerId, p.id, planId])).rows[0]);
+    `SELECT r.*, EXISTS (SELECT 1 FROM coverage_price_history h WHERE h.insurer_id = r.insurer_id AND h.plan_id IS NOT DISTINCT FROM r.plan_id
+                                                                AND h.procedure_id = r.procedure_id) AS tem_historico
+       FROM coverage_rules r WHERE r.insurer_id = $1 AND r.procedure_id = $2 AND (r.plan_id = $3 OR r.plan_id IS NULL)
+     ORDER BY r.plan_id NULLS LAST LIMIT 1`, [insurerId, p.id, planId])).rows[0]);
+  // reajuste com vigência (ADR-076): o preço vigente na data do atendimento (fuso do hospital); sem data, hoje
+  const quando = startAt ?? new Date();
+  const vigente: any = rule?.covered && rule.tem_historico ? await umaVez(`preco:${rule.id}:${quando.toISOString().slice(0, 13)}`, async () => (await db.query(
+    `SELECT h.price FROM coverage_price_history h
+      WHERE h.insurer_id = $1 AND h.plan_id IS NOT DISTINCT FROM $2 AND h.procedure_id = $3
+        AND h.valid_from <= ($4::timestamptz AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date
+      ORDER BY h.valid_from DESC LIMIT 1`, [rule.insurer_id, rule.plan_id, rule.procedure_id, quando.toISOString()])).rows[0]) : null;
 
   const base: Coverage = {
     tipo_pagamento: 'convenio', convenio: { id: ins.id, nome: ins.name },
     plano: plan ? { id: plan.id, nome: plan.name } : null,
     coberto: !!rule?.covered, exige_autorizacao: !!rule?.requires_authorization,
     prazo_autorizacao_dias: rule?.auth_lead_days ?? 0, coparticipacao: Number(rule?.copay_amount ?? 0),
-    valor_previsto: Number(rule?.negotiated_price ?? p.price_particular),
+    valor_previsto: Number(vigente?.price ?? rule?.negotiated_price ?? p.price_particular),
     status_financeiro_inicial: null, avisos: [], bloqueios: [],
   };
 

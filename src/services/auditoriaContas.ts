@@ -9,6 +9,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { PRECO_VIGENTE_SQL } from './aditivos.js';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
 export const listaAuditoriaSchema = z.object({
@@ -53,7 +54,7 @@ const CONTAS_SQL = `
     LEFT JOIN professionals pf ON pf.id = a.professional_id
     LEFT JOIN insurance_plans pl ON pl.id = f.plan_id
     LEFT JOIN exam_reports er ON er.appointment_id = a.id
-    LEFT JOIN LATERAL (SELECT c.covered, c.negotiated_price FROM coverage_rules c
+    LEFT JOIN LATERAL (SELECT c.covered, coalesce(${PRECO_VIGENTE_SQL('c', '(a.start_at AT TIME ZONE $1)::date')}, c.negotiated_price) AS negotiated_price FROM coverage_rules c
                         WHERE c.insurer_id = f.insurer_id AND c.procedure_id = a.procedure_id AND (c.plan_id = f.plan_id OR c.plan_id IS NULL)
                         ORDER BY c.plan_id NULLS LAST LIMIT 1) cr ON true
     LEFT JOIN account_audits aa ON aa.financial_record_id = f.id`;
@@ -80,7 +81,7 @@ export function verificar(c: any): Achado[] {
   else {
     const atual = Number(c.regra_valor ?? c.price_particular);
     if (Math.abs(atual - Number(c.amount_expected)) > 0.004)
-      aviso('VALOR_DIVERGENTE', `Valor da conta R$ ${Number(c.amount_expected).toFixed(2)} difere da tabela atual (R$ ${atual.toFixed(2)})`);
+      aviso('VALOR_DIVERGENTE', `Valor da conta R$ ${Number(c.amount_expected).toFixed(2)} difere da tabela vigente na data do atendimento (R$ ${atual.toFixed(2)})`);
   }
   return out;
 }

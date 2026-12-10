@@ -77,6 +77,7 @@ import * as tissRecursos from '../services/tissRecursos.js';
 import { painel as painelFaturamento, painelSchema as painelFaturamentoSchema } from '../services/painelFaturamento.js';
 import { analiseGlosas, analiseSchema as analiseGlosasSchema } from '../services/analiseGlosas.js';
 import * as exp from '../services/exportacoes.js';
+import * as adt from '../services/aditivos.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -1043,6 +1044,23 @@ api.get('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const q = coberturaQuerySchema.parse(req.query);
   res.json(await tx(req, (db) => coberturaConvenio(db, id, q)));
+}));
+// reajuste de tabela com vigência (ADR-076)
+api.get('/insurers/:id/amendments', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => adt.listarAditivos(db, req.ctx, id)));
+}));
+api.post('/insurers/:id/amendments', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const b = adt.aditivoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => adt.registrarAditivo(db, req.ctx, id, b)));
+}));
+api.post('/insurers/:id/amendments/:aid/cancel', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const aid = z.string().uuid({ message: 'id inválido' }).parse(req.params.aid); const b = adt.cancelarAditivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => adt.cancelarAditivo(db, req.ctx, id, aid, b)));
+}));
+api.get('/insurers/:id/price-history', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req); const q = adt.historicoSchema.parse(req.query);
+  res.json(await tx(req, (db) => adt.historicoPrecos(db, req.ctx, id, q)));
 }));
 api.put('/insurers/:id/coverage', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);

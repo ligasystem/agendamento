@@ -4520,6 +4520,69 @@ async function main() {
     check('nada gravado: margem de hoje igual depois das simulações e nenhuma linha nova na auditoria', (await mg(`de=${mgComp}&ate=${mgComp}`)).body?.total?.margem === mgR.total.margem
           && simAud.n === simAud0.n, [simAud0, simAud]);
     check('reajuste acima de 1000% → 400', (await sim({ cenarios: [{ convenio_id: uni.id, reajuste_pct: 1001 }] })).status === 400);
+
+    section('98u. Reajuste de tabela com vigência: aditivo, preço pela data do atendimento, contas atualizadas, cancelamento e histórico');
+    const ad = async (b: any, key: keyof typeof KEYS = 'faturamento', conv = BRAD) => call(key, 'POST', `/api/v1/insurers/${conv}/amendments`, b);
+    const adCob = async () => ((await call('faturamento', 'GET', `/api/v1/insurers/${BRAD}/coverage`)).body?.procedimentos ?? []).find((p: any) => p.id === ONC1);
+    const adVal = async (agId: string) => Number((await call('faturamento', 'GET', `/api/v1/appointments/${agId}`)).body?.financeiro?.valor_previsto);
+    const adAg = async (d: string, hora: string) => call('recepcao', 'POST', '/api/v1/appointments', { procedimento_id: '10101012-ONC1', inicio: `${d}T${hora}:00-03:00`,
+      sala_id: '40000000-0000-4000-8000-000000000002', profissional_id: DRA_ANA, paciente: { cpf: '14142135651' }, convenio_id: BRAD });
+    const partId = ((await call('faturamento', 'GET', '/api/v1/insurers')).body?.convenios ?? []).find((c: any) => c.tipo === 'particular')?.id;
+    check('recepção não registra aditivo → 403; sem reajuste nem itens → 400; Particular → 422; vigência de mais de um ano atrás → 422',
+          (await ad({ numero: 'X', vigencia: today(), reajuste_pct: 5 }, 'recepcao')).status === 403 && (await ad({ numero: 'X', vigencia: today() })).status === 400
+          && (await ad({ numero: 'X', vigencia: today(), reajuste_pct: 5 }, 'faturamento', partId)).body?.erro?.codigo === 'CONVENIO_PARTICULAR'
+          && (await ad({ numero: 'X', vigencia: addD(today(), -400), reajuste_pct: 5 })).body?.erro?.codigo === 'VIGENCIA_ANTIGA');
+    const adP0 = (await adCob())?.efetiva?.valor_previsto;
+    const adD1 = weekday(5), adD2 = weekday(70);
+    const adA1 = await adAg(adD1, '17:00'), adA2 = await adAg(adD2, '17:00');
+    check('atendimentos antes do aditivo no preço de hoje', adA1.status === 201 && adA2.status === 201 && adP0 > 0 && (await adVal(adA2.body.id)) === adP0, [adA1.body?.erro ?? adA1.status, adA2.body?.erro ?? adA2.status, adP0]);
+    const adV1 = addD(today(), 30);
+    const ad1 = await ad({ numero: 'AD-98U-1', vigencia: adV1, reajuste_pct: 10, motivo: 'Reajuste anual negociado' });
+    const ad1P = ad1.body?.precos ?? ad1.body?.aditivo?.precos;
+    const adP1 = Math.round(adP0 * 1.1 * 100) / 100;
+    check('aditivo de 10% a partir de daqui a 30 dias: preço novo de cada regra coberta; conta aberta depois da vigência atualizada, antes não',
+          ad1.status === 201 && ad1.body.aditivo.situacao === 'agendado' && ad1P.some((p: any) => p.procedimento_id === ONC1 && p.preco_antes === adP0 && p.preco_novo === adP1)
+          && ad1.body.contas.contas_atualizadas_lista.some((c: any) => c.protocolo === adA2.body.protocolo && c.preco_novo === adP1)
+          && (await adVal(adA2.body.id)) === adP1 && (await adVal(adA1.body.id)) === adP0, [ad1.status, ad1.body?.erro, ad1.body?.contas]);
+    const adA3 = await adAg(weekday(72), '17:00');
+    check('agendamento novo depois da vigência já sai no preço novo', adA3.status === 201 && Number(adA3.body.financeiro?.valor_previsto) === adP1, adA3.body?.financeiro ?? adA3.body);
+    const adC1 = await adCob();
+    check('tabela de cobertura: preço de hoje e o próximo reajuste com o aditivo', adC1?.efetiva?.valor_previsto === adP0
+          && adC1.efetiva.proximo_reajuste?.numero === 'AD-98U-1' && adC1.efetiva.proximo_reajuste.valor === adP1 && adC1.efetiva.proximo_reajuste.vigencia === adV1, adC1?.efetiva);
+    check('mudar o preço na tabela de cobertura de regra com aditivo → 422 (use um aditivo)', (await call('faturamento', 'PUT', `/api/v1/insurers/${BRAD}/coverage`,
+          { regras: [{ procedimento_id: ONC1, coberto: true, valor: adP0 + 1 }] })).body?.erro?.codigo === 'PRECO_COM_ADITIVO');
+    check('número repetido → 409; outro aditivo na mesma data para o mesmo preço → 409', (await ad({ numero: 'AD-98U-1', vigencia: addD(today(), 40), reajuste_pct: 1 })).body?.erro?.codigo === 'ADITIVO_JA_EXISTE'
+          && (await ad({ numero: 'AD-98U-X', vigencia: adV1, itens: [{ procedimento_id: ONC1, preco: 1 }] })).body?.erro?.codigo === 'PRECO_JA_REAJUSTADO_NA_DATA');
+    check('item de procedimento sem cobertura no convênio → 422', (await ad({ numero: 'AD-98U-Y', vigencia: adV1, itens: [{ procedimento_id: '00000000-0000-4000-8000-0000000000ab', preco: 1 }] })).body?.erro?.codigo === 'PROCEDIMENTO_SEM_COBERTURA');
+    const ad2 = await ad({ numero: 'AD-98U-2', vigencia: addD(today(), 60), itens: [{ procedimento_id: ONC1, preco: 999 }] });
+    check('aditivo com preço próprio do procedimento: só ele muda, e a conta depois dessa vigência vai para 999', ad2.status === 201 && ad2.body.aditivo.precos.length >= 1
+          && ad2.body.aditivo.precos.every((p: any) => p.procedimento_id === ONC1) && (await adVal(adA2.body.id)) === 999 && (await adVal(adA3.body.id)) === 999, ad2.body?.contas ?? ad2.body);
+    // retroativo: a conta faturada (11o) fica com o preço antigo e entra na cobrança complementar
+    const ad3 = await ad({ numero: 'AD-98U-3', vigencia: addD(today(), -10), itens: [{ procedimento_id: ONC1, reajuste_pct: 5 }] });
+    const adP3 = Math.round(adP0 * 1.05 * 100) / 100;
+    const ad3F = ad3.body?.contas?.faturadas_preco_antigo?.find((c: any) => c.conta_id === contaA?.id);
+    check('aditivo retroativo: conta aberta no período atualizada; faturada listada com a diferença para cobrança complementar', ad3.status === 201 && ad3.body.aditivo.situacao === 'vigente'
+          && (await adVal(adA1.body.id)) === adP3 && ad3F?.preco_novo === adP3 && ad3F.diferenca === Math.round((adP3 - ad3F.valor_conta) * 100) / 100 && ad3.body.contas.complemento >= ad3F.diferenca
+          && (await adVal(adA2.body.id)) === 999, [ad3.body?.contas, ad3.body?.erro]);
+    const adAu = ((await call('faturamento', 'GET', `/api/v1/account-audits?de=${DA}&ate=${DA}&convenio_id=${BRAD}&situacao=todas`)).body?.contas ?? []).find((c: any) => c.id === contaA?.id);
+    check('auditoria de contas compara com o preço vigente na data do atendimento', adAu?.achados?.some((a: any) => a.codigo === 'VALOR_DIVERGENTE' && /vigente na data/.test(a.mensagem) && a.mensagem.includes(adP3.toFixed(2))), adAu?.achados);
+    const ad2C = await call('faturamento', 'POST', `/api/v1/insurers/${BRAD}/amendments/${ad2.body?.aditivo?.id}/cancel`, { motivo: 'Proposta recusada pela operadora' });
+    check('cancelar aditivo agendado: preços saem e as contas voltam ao preço anterior', ad2C.status === 200 && ad2C.body.aditivo.situacao === 'cancelado'
+          && (await adVal(adA2.body.id)) === adP1 && (await adVal(adA3.body.id)) === adP1 && ad2C.body.contas.atualizadas >= 2, ad2C.body);
+    check('cancelar de novo → 422; cancelar aditivo já vigente → 422', (await call('faturamento', 'POST', `/api/v1/insurers/${BRAD}/amendments/${ad2.body?.aditivo?.id}/cancel`, { motivo: 'de novo, teste' })).body?.erro?.codigo === 'ADITIVO_CANCELADO'
+          && (await call('faturamento', 'POST', `/api/v1/insurers/${BRAD}/amendments/${ad3.body?.aditivo?.id}/cancel`, { motivo: 'Erro de digitação' })).body?.erro?.codigo === 'ADITIVO_VIGENTE');
+    const adL = (await call('faturamento', 'GET', `/api/v1/insurers/${BRAD}/amendments`)).body;
+    check('lista de aditivos com a situação de cada um', ['AD-98U-1:agendado', 'AD-98U-2:cancelado', 'AD-98U-3:vigente'].every((x) => adL?.aditivos?.some((a: any) => `${a.numero}:${a.situacao}` === x)), adL?.aditivos);
+    const adH = (await call('faturamento', 'GET', `/api/v1/insurers/${BRAD}/price-history?procedimento_id=${ONC1}`)).body;
+    const adHg = adH?.precos?.find((p: any) => p.plano_id === null);
+    check('histórico de preço: base, o de hoje (retroativo) e o próximo, sem o cancelado', adHg?.preco_base === adP0 && adHg.preco_hoje === adP3
+          && adHg.historico.map((h: any) => h.aditivo).join() === 'AD-98U-3,AD-98U-1' && adHg.proximo?.aditivo === 'AD-98U-1', adHg);
+    const adAud = ((await call('faturamento', 'GET', `/api/v1/audit?entidade_id=${BRAD}`)).body?.eventos ?? []).map((e: any) => e.acao);
+    check('auditoria do convênio: aditivos e cancelamento', adAud.filter((x: string) => x === 'aditivo').length === 3 && adAud.includes('aditivo_cancelado'), adAud);
+    const adVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM coverage_price_history)::int + (SELECT count(*) FROM insurer_price_amendments)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga aditivos nem preços', adVida === 0, adVida);
   }
 
   section('99. Desempenho: consultas por leitura');
