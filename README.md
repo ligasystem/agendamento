@@ -155,6 +155,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Entra o que cada pessoa física pagou de atendimento particular no ano, pela data do pagamento. Estornos saem; convênio e SUS não entram.
   - Quem paga é o responsável financeiro do paciente (pais de menor, cônjuge) ou, sem ele, o próprio paciente. O CPF do responsável fica cifrado como o do paciente.
   - A prévia aponta as pendências (sem CPF do pagador; beneficiário sem CPF e sem nascimento) e o arquivo só sai sem elas. Ver ADR-084.
+- **Cobrança de particulares:** carteira de quem deve atendimento particular já realizado, por idade da dívida (até 30, 31–60, 61–90, mais de 90 dias).
+  - Contatos de cobrança com resultado e promessa de pagamento (em dia ou quebrada); recepção e faturamento registram.
+  - Lembrete pelo WhatsApp (evento `billing.reminder` para o LigaZap), só com valor e datas, no máximo um a cada 3 dias; a régua envia de uma vez, com simulação.
+  - Desconto negociado no atendimento pendente (faturamento até 30%; acima, o admin), com motivo. Ver ADR-085.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

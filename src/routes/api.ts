@@ -55,6 +55,7 @@ import * as hon from '../services/honorarios.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as dmed from '../services/dmed.js';
+import * as cob from '../services/cobranca.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -809,6 +810,30 @@ api.post('/payables/from-order/:id', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = doPedidoSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => lancarDoPedido(db, req.ctx, id, b)));
+}));
+// cobrança de particulares (ADR-085): carteira, contatos e promessas, lembrete pelo LigaZap, régua e desconto
+api.get('/collections', allow('faturamento'), h(async (req, res) => {
+  const q = cob.carteiraSchema.parse(req.query);
+  res.json(await tx(req, (db) => cob.carteira(db, req.ctx, q)));
+}));
+api.post('/collections/reminders', allow('faturamento'), h(async (req, res) => {
+  const b = cob.reguaSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => cob.regua(db, req.ctx, b)));
+}));
+api.get('/collections/patients/:prontuario', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  res.json(await tx(req, (db) => cob.detalhe(db, req.ctx, String(req.params.prontuario))));
+}));
+api.post('/collections/patients/:prontuario/contacts', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  const b = cob.contatoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => cob.registrarContato(db, req.ctx, String(req.params.prontuario), b)));
+}));
+api.post('/collections/patients/:prontuario/reminder', allow('faturamento', 'recepcao'), h(async (req, res) => {
+  res.json(await tx(req, (db) => cob.enviarLembrete(db, req.ctx, String(req.params.prontuario))));
+}));
+api.post('/financial/:id/discount', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = cob.descontoSchema.parse(req.body);
+  res.json(await tx(req, (db) => cob.darDesconto(db, req.ctx, id, b)));
 }));
 // DMED (ADR-084): responsável financeiro do paciente, prévia do ano e arquivo do PGD
 api.get('/patients/by-record/:prontuario/payer', allow('recepcao', 'faturamento'), h(async (req, res) => {
