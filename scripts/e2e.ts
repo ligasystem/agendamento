@@ -5081,6 +5081,96 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT count(*)::int AS n FROM card_advances`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga antecipações', atVida === 0, atVida);
+
+    section('98zc. DMED: responsável financeiro, prévia do ano, pendências e arquivo do PGD');
+    const dmY = Number(crHoje.slice(0, 4)) - 2, dmCur = Number(crHoje.slice(0, 4));
+    const dmCpf = (b9: string) => { const d = (s2: string, n: number) => { let t = 0; for (let i = 0; i < n; i++) t += Number(s2[i]) * (n + 1 - i); const r = (t * 10) % 11; return r === 10 ? 0 : r; };
+      const x = b9 + d(b9, 9); return x + d(x, 10); };
+    const [dmC1, dmC4, dmCQ] = [dmCpf('847261093'), dmCpf('615739284'), dmCpf('902184736')];
+    const dmPac = async (nome: string, cpf: string | null, nasc: string | null, pront: string) =>
+      (await q1(`INSERT INTO patients (tenant_id, name, cpf, birth_date, medical_record) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [T1, nome, cpf, nasc, pront]))[0].id as string;
+    const dmP1 = await dmPac('Ana Titular DMED', dmC1, '1980-03-10', 'DMED-E2E-1');
+    const dmP2 = await dmPac('Bruno Filho DMED', null, '2015-07-01', 'DMED-E2E-2');
+    const dmP3 = await dmPac('Carla Sem Dados DMED', null, null, 'DMED-E2E-3');
+    const dmP4 = await dmPac('Davi Filho DMED', dmC4, '2012-01-20', 'DMED-E2E-4');
+    const dmConta = async (pac: string, valor: number, dia: string, status = 'particular_pago', ins: string | null = null) => {
+      const [a] = await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+                            VALUES ($1, $2, 'consulta', 'primeira_consulta', 'realizado', $3, $4, $5, $6, ($7::date + time '10:00') AT TIME ZONE 'America/Sao_Paulo',
+                                    ($7::date + time '10:30') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id`,
+                         [T1, `HON-E2E-${++hnSeq}`, pac, ONCP, hnProf.id, hnSala.id, dia]);
+      await q1(`INSERT INTO financial_records (tenant_id, appointment_id, patient_id, insurer_id, status, amount_expected, billed_at)
+                VALUES ($1, $2, $3, $4, $5, $6, ($7::date + time '12:00') AT TIME ZONE 'America/Sao_Paulo')`,
+               [T1, a.id, pac, ins, status, valor, status === 'particular_pendente' ? null : dia]);
+    };
+    await dmConta(dmP1, 200, `${dmY}-02-10`); await dmConta(dmP1, 100.5, `${dmY}-12-31`);
+    await dmConta(dmP1, 999, `${dmY}-05-05`, 'particular_pendente');        // estornado: volta a pendente e sai
+    await dmConta(dmP1, 777, `${dmY}-05-06`, 'faturado', BRAD);              // convênio não entra
+    await dmConta(dmP1, 50, `${dmY + 1}-01-01`);                              // outro ano
+    await dmConta(dmP2, 150, `${dmY}-06-01`); await dmConta(dmP3, 80, `${dmY}-08-01`); await dmConta(dmP4, 120.25, `${dmY}-09-01`);
+    const dmPrev = async () => (await call('faturamento', 'GET', `/api/v1/dmed?ano=${dmY}`)).body;
+    check('recepção não vê a DMED → 403', (await call('recepcao', 'GET', `/api/v1/dmed?ano=${dmY}`)).status === 403);
+    const dmx1 = await dmPrev();
+    check('prévia: só particular pago no ano (sem estorno, convênio ou outro ano); sem CPF e sem responsável vira pendência',
+          dmx1?.resumo?.total === 420.75 && dmx1.resumo.responsaveis === 2 && dmx1.resumo.pendencias === 2 && dmx1.resumo.valor_pendente === 230
+          && dmx1.pendencias.every((p: any) => p.codigo === 'SEM_CPF') && dmx1.responsaveis.find((r: any) => r.cpf === `***.${dmC1.slice(3, 6)}.${dmC1.slice(6, 9)}-**`)?.proprio === 300.5, dmx1?.resumo);
+    const dmPut = (pront: string, b: any, key: keyof typeof KEYS = 'recepcao') => call(key, 'PUT', `/api/v1/patients/by-record/${pront}/payer`, b);
+    check('responsável com CPF inválido → 400; CPF do próprio paciente → 422', (await dmPut('DMED-E2E-2', { nome: 'Mãe', cpf: '12345678900' })).status === 400
+          && (await dmPut('DMED-E2E-4', { nome: 'Davi', cpf: dmC4 })).body?.erro?.codigo === 'RESPONSAVEL_E_O_PACIENTE');
+    const dmR2 = await dmPut('DMED-E2E-2', { nome: 'Quitéria Responsável', cpf: dmCQ, parentesco: 'mãe' });
+    await dmPut('DMED-E2E-3', { nome: 'Quitéria Responsável', cpf: dmCQ });
+    await dmPut('DMED-E2E-4', { nome: 'Ana Titular DMED', cpf: dmC1, parentesco: 'mãe' }, 'faturamento');
+    check('responsável salvo pela recepção, com CPF mascarado', dmR2.status === 200 && dmR2.body.responsavel?.cpf === `***.${dmCQ.slice(3, 6)}.${dmCQ.slice(6, 9)}-**`
+          && dmR2.body.responsavel.parentesco === 'mãe', dmR2.body);
+    const [dmCif] = await q1(`SELECT count(*)::int AS n FROM patient_payers WHERE position($1::bytea in cpf_enc) > 0`, [dmCQ]);
+    check('CPF do responsável cifrado no banco', dmCif.n === 0, dmCif);
+    const dmx2 = await dmPrev();
+    check('beneficiário sem CPF e sem nascimento → pendência', dmx2?.pendencias?.length === 1 && dmx2.pendencias[0].codigo === 'BENEFICIARIO_SEM_IDENTIFICACAO', dmx2?.pendencias);
+    const dmFile = async (b: any) => {
+      const r = await fetch(`${BASE}/api/v1/dmed/file`, { method: 'POST', headers: { authorization: `Bearer ${KEYS.faturamento}`, 'content-type': 'application/json' }, body: JSON.stringify(b) });
+      const bytes = Buffer.from(await r.arrayBuffer());
+      return { status: r.status, tipo: r.headers.get('content-type') ?? '', nome: /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? '',
+               texto: bytes.toString('latin1'), json: (() => { try { return JSON.parse(bytes.toString('utf8')); } catch { return null; } })() };
+    };
+    const dmBody = { ano: dmY, responsavel_cnpj_cpf: dmC1, preenchimento: { cpf: dmCQ, nome: 'Contadora Teste', ddd: '11', telefone: '3333-4444', email: 'contabil@exemplo.com' } };
+    const dmF1 = await dmFile(dmBody);
+    check('arquivo com pendência → 422 com a lista', dmF1.json?.erro?.codigo === 'DMED_COM_PENDENCIAS' && dmF1.json.erro.detalhes?.pendencias?.length === 1, dmF1.json);
+    await q1(`UPDATE patients SET birth_date = '1990-04-04' WHERE id = $1`, [dmP3]);
+    const dmx3 = await dmPrev();
+    const dmQ = dmx3?.responsaveis?.find((r: any) => r.nome === 'Quitéria Responsável');
+    check('prévia sem pendências: a mãe paga pelos dois filhos; a titular paga por si e pelo filho', dmx3?.resumo?.pendencias === 0 && dmx3.resumo.total === 650.75
+          && dmQ?.proprio === 0 && dmQ.beneficiarios.length === 2 && dmQ.total === 230
+          && dmx3.responsaveis.find((r: any) => r.nome === 'Ana Titular DMED')?.beneficiarios?.[0]?.valor === 120.25, dmx3);
+    check('ano em curso → 422; retificadora sem recibo → 422', (await dmFile({ ...dmBody, ano: dmCur })).json?.erro?.codigo === 'ANO_INVALIDO'
+          && (await dmFile({ ...dmBody, retificadora: true })).json?.erro?.codigo === 'RECIBO_OBRIGATORIO');
+    const dmF = await dmFile(dmBody);
+    const dmL = dmF.texto.split('\r\n');
+    const dmEsp = [
+      `Dmed|${dmCur}|${dmY}|N|||`, `RESPO|${dmCQ}|Contadora Teste|11|33334444|||contabil@exemplo.com|`,
+      `DECPJ|11222333000181|`, 'PSS|',
+    ];
+    const dmRp = dmL.filter((l) => l.startsWith('RPPSS|')), dmBr = dmL.filter((l) => l.startsWith('BRPPSS|'));
+    const dmOrd = [dmC1, dmCQ].sort();
+    check('arquivo: cabeçalho, declarante prestador (tipo 1), PSS e fim, com CRLF', dmF.status === 200 && /text\/plain/.test(dmF.tipo) && dmF.nome === `DMED-${dmY}-11222333000181.txt`
+          && dmL[0] === dmEsp[0] && dmL[1] === dmEsp[1] && dmL[2].startsWith(dmEsp[2]) && dmL[2].split('|')[3] === '1' && dmL[2].split('|')[6] === dmC1 && dmL[2].split('|')[7] === 'N'
+          && dmL[3] === 'PSS|' && dmL.at(-2) === 'FIMDmed|' && dmL.at(-1) === '', dmL.slice(0, 4));
+    check('RPPSS em ordem de CPF, valor em centavos (próprio só quando há)', dmRp.length === 2 && dmRp.map((l) => l.split('|')[1]).join() === dmOrd.join()
+          && dmRp.includes(`RPPSS|${dmC1}|Ana Titular DMED|30050|`) && dmRp.includes(`RPPSS|${dmCQ}|Quitéria Responsável||`), dmRp);
+    check('BRPPSS: com CPF sem data; sem CPF com a data de nascimento', dmBr.includes(`BRPPSS|${dmC4}||Davi Filho DMED|12025|`)
+          && dmBr.includes('BRPPSS||20150701|Bruno Filho DMED|15000|') && dmBr.includes('BRPPSS||19900404|Carla Sem Dados DMED|8000|')
+          && dmF.texto.includes('Quitéria') && Buffer.from(dmF.texto, 'latin1').includes(Buffer.from([0xe9])), dmBr);
+    const dmBrQ = dmL.slice(dmL.findIndex((l) => l.startsWith(`RPPSS|${dmCQ}|`)) + 1).filter((l, i, arr) => arr.slice(0, i + 1).every((x) => x.startsWith('BRPPSS|')));
+    check('beneficiários sem CPF ordenados pela data de nascimento, logo abaixo do responsável', dmBrQ.map((l) => l.split('|')[2]).join() === '19900404,20150701', dmBrQ);
+    const dmFr = await dmFile({ ...dmBody, retificadora: true, recibo: '123456789012' });
+    check('retificadora com recibo', dmFr.texto.startsWith(`Dmed|${dmCur}|${dmY}|S|123456789012||`) && /retificadora/.test(dmFr.nome), dmFr.texto.slice(0, 40));
+    const dmDel = await call('recepcao', 'DELETE', '/api/v1/patients/by-record/DMED-E2E-3/payer');
+    check('remover o responsável: o paciente volta a ser o pagador (sem CPF → pendência)', dmDel.body?.responsavel === null && (await dmPrev())?.resumo?.pendencias === 1
+          && (await call('recepcao', 'DELETE', '/api/v1/patients/by-record/DMED-E2E-3/payer')).status === 404);
+    const dmAud = (await q1(`SELECT action FROM audit_logs WHERE entity IN ('dmed', 'patient') AND action IN ('arquivo_gerado', 'responsavel_financeiro', 'responsavel_financeiro_removido')`)).map((e: any) => e.action);
+    check('auditoria: arquivo gerado e responsável financeiro', dmAud.includes('arquivo_gerado') && dmAud.includes('responsavel_financeiro') && dmAud.includes('responsavel_financeiro_removido'), dmAud);
+    const dmVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM patient_payers`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga responsáveis financeiros', dmVida === 0, dmVida);
   }
 
   section('99. Desempenho: consultas por leitura');
