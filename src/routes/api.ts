@@ -1076,6 +1076,7 @@ api.post('/chemo/prescriptions/:id/suspend', allow(...STAFF), h(async (req, res)
 api.get('/accounting/dashboard', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => ctb.painel(db, req.ctx))); }));
 api.get('/accounting/accounts', allow('faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => ctb.listarContas(db))); }));
 api.post('/accounting/accounts/default', allow('admin'), h(async (req, res) => { res.status(201).json(await tx(req, (db) => ctb.carregarPlanoPadrao(db, req.ctx))); }));
+api.post('/accounting/accounts/default/complete', allow('admin'), h(async (req, res) => { res.json(await tx(req, (db) => ctb.completarPlanoPadrao(db, req.ctx))); }));
 api.post('/accounting/accounts', allow('admin'), h(async (req, res) => {
   const b = ctb.contaSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => ctb.criarConta(db, req.ctx, b)));
@@ -1120,6 +1121,11 @@ api.post('/accounting/periods/close', allow('faturamento'), h(async (req, res) =
 api.post('/accounting/periods/reopen', allow('admin'), h(async (req, res) => {
   const b = ctb.competenciaSchema.extend({ motivo: z.string().trim().min(5).max(500) }).parse(req.body);
   res.json(await tx(req, (db) => ctb.reabrirPeriodo(db, req.ctx, b)));
+}));
+// retenções na fonte dos repasses de convênio (ADR-070)
+api.get('/accounting/reports/withholdings', allow('faturamento'), h(async (req, res) => {
+  const q = ctb.periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => ctb.retencoes(db, req.ctx, q)));
 }));
 api.get('/accounting/reports/trial-balance', allow('faturamento'), h(async (req, res) => {
   const q = ctb.periodoSchema.parse(req.query);

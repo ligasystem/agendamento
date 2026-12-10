@@ -265,6 +265,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   dobradas com estorno por lançamento inverso, integração por competência com contas a pagar, receitas particulares,
   convênios e depreciação (sem duplicar, com estorno do cancelado), fechamento e reabertura com motivo, balancete, razão,
   DRE e balanço patrimonial. Ver ADR-055.
+  - **Retenções na fonte dos convênios:** a retenção informada ao conciliar o repasse líquido no banco entra na integração (D tributos retidos na fonte a compensar, C bancos).
+    - Desfazer ou refazer a conciliação gera o estorno.
+    - O relatório "Retenções na fonte" mostra, por competência e convênio, IR, PIS/COFINS/CSLL, ISS, bruto e líquido, para conferir com o informe de rendimentos.
+    - "Completar plano padrão" acrescenta as contas novas a um plano já carregado. Ver ADR-070.
 - **SUS APAC:** APAC de quimioterapia e radioterapia, do pedido à autorização do gestor (número e validade de até 3
   competências) e ao encerramento. A produção de cada competência são as sessões realizadas dentro da validade; a lista
   avisa APAC parada no gestor ou perto de vencer. O faturamento exporta um CSV por competência para lançar no SIA
