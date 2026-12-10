@@ -16,6 +16,7 @@ import { margemPorConvenio, margemSchema } from './margemConvenio.js';
 import { bancoContabil, bancoContabilSchema } from './bancoContabil.js';
 import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema, previaIntegracao, listarPeriodos } from './contabilidade.js';
 import { zip } from '../lib/zip.js';
+import { obterApuracao } from './honorarios.js';
 import { AppError } from '../lib/errors.js';
 
 export type Arquivo = { nome: string; csv: string; linhas: number };
@@ -280,4 +281,16 @@ export async function pacoteContador(db: Db, ctx: Ctx, q: z.infer<typeof pacoteS
   await audit(db, ctx, { entity: 'exportacao', entityId: 'contabil_pacote', action: 'exportacao',
     diff: { filtros: { competencia: comp }, arquivos: arquivos.map((a) => a.nome), avisos: avisos.length, bytes: corpo.length } });
   return { nome: `ligasystem-contador-${comp}.zip`, corpo, arquivos: arquivos.length, avisos };
+}
+
+// ---------------------------------------------------------------- extrato de honorários do profissional (ADR-080)
+export async function honorariosCsv(db: Db, ctx: Ctx, id: string): Promise<Arquivo> {
+  const r = await obterApuracao(db, ctx, id);
+  type L = (typeof r.itens)[number];
+  const cols: Coluna<L>[] = [['Data', (i) => i.data], ['Atendimento', (i) => i.protocolo], ['Paciente', (i) => i.paciente], ['Procedimento', (i) => i.procedimento],
+    ['Convênio', (i) => i.convenio ?? 'Particular'], ['Base', (i) => (i.base === 'producao' ? 'Produção (previsto)' : 'Recebido no mês')], ['Valor da base', (i) => i.base_valor],
+    ['Regra', (i) => i.regra], ['Honorário', (i) => i.valor]];
+  await registrar(db, ctx, 'honorarios_extrato', { apuracao: id, profissional: r.profissional, competencia: r.competencia }, r.itens.length);
+  const nome = r.profissional.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+  return { nome: `ligasystem-honorarios-${r.competencia}-${nome}.csv`, csv: paraCsv(cols, r.itens), linhas: r.itens.length };
 }

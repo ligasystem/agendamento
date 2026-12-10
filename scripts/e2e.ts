@@ -4760,6 +4760,120 @@ async function main() {
     const pkZv = lerZip(Buffer.from(await pkVazio.arrayBuffer()));
     check('competência sem movimento: pacote com as planilhas só com o cabeçalho', pkVazio.status === 200 && pkZv.length === 8 && pkZv.every((f) => f.crcOk)
           && /Fatos do operacional a integrar: 0/.test(pkZv.find((f) => f.nome === 'LEIAME.txt')!.dados.toString('utf8')));
+
+    section('98y. Honorários médicos: regras por profissional, prévia, apuração com título em contas a pagar, extrato e cancelamento');
+    const T1 = '10000000-0000-4000-8000-000000000001';
+    const hnM = today().slice(0, 7), [hnA, hnMm] = hnM.split('-').map(Number);
+    const hnP = new Date(Date.UTC(hnA, hnMm - 2, 1)).toISOString().slice(0, 7), hnN = new Date(Date.UTC(hnA, hnMm, 1)).toISOString().slice(0, 7);
+    const ONCP = '70000000-0000-4000-8000-000000000001', ONCRT = '70000000-0000-4000-8000-000000000002';
+    const [hnProf] = await q1(`INSERT INTO professionals (tenant_id, name, council) VALUES ($1, 'Dra. Helena Honorato', 'CRM-SP 98765') RETURNING id`, [T1]);
+    const [hnProf2] = await q1(`INSERT INTO professionals (tenant_id, name) VALUES ($1, 'Dr. Sem Regra Geral') RETURNING id`, [T1]);
+    const [hnPac] = await q1(`SELECT id FROM patients_data WHERE tenant_id = $1 ORDER BY created_at LIMIT 1`, [T1]);
+    const [hnSala] = await q1(`SELECT id FROM rooms WHERE tenant_id = $1 ORDER BY name LIMIT 1`, [T1]);
+    let hnSeq = 0;
+    const hnConta = async (o: { prof?: string; proc: string; dia: string; ins?: string | null; status: string; valor: number; billed?: string }) => {
+      const [a] = await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+                            VALUES ($1, $2, 'consulta', 'primeira_consulta', 'realizado', $3, $4, $5, $6, ($7::date + time '10:00') AT TIME ZONE 'America/Sao_Paulo',
+                                    ($7::date + time '10:30') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+                         [T1, `HON-E2E-${++hnSeq}`, hnPac.id, o.proc, o.prof ?? hnProf.id, hnSala.id, o.dia]);
+      const [f] = await q1(`INSERT INTO financial_records (tenant_id, appointment_id, patient_id, insurer_id, status, amount_expected, billed_at)
+                            VALUES ($1, $2, $3, $4, $5, $6, ($7::date + time '12:00') AT TIME ZONE 'America/Sao_Paulo') RETURNING id`,
+                         [T1, a.id, hnPac.id, o.ins ?? null, o.status, o.valor, o.billed ?? null]);
+      return { id: f.id as string, protocolo: a.protocol as string };
+    };
+    // competência anterior (P): convênio pago parcialmente, particular pago, particular pendente; e um atendimento sem regra de outro profissional
+    const hnA1 = await hnConta({ proc: ONCP, dia: `${hnP}-05`, ins: BRAD, status: 'faturado', valor: 200, billed: `${hnP}-06` });
+    const hnA2 = await hnConta({ proc: ONCP, dia: `${hnP}-06`, status: 'particular_pago', valor: 150, billed: `${hnP}-06` });
+    const hnA3 = await hnConta({ proc: ONCRT, dia: `${hnP}-07`, status: 'particular_pendente', valor: 300 });
+    const hnA5 = await hnConta({ prof: hnProf2.id, proc: ONCP, dia: `${hnP}-08`, status: 'particular_pago', valor: 90, billed: `${hnP}-08` });
+    const [hnPg] = await q1(`INSERT INTO insurer_payments (tenant_id, insurer_id, statement_number, statement_date, credit_date, created_by)
+                             VALUES ($1, $2, 'DEM-HON-E2E', $3, $3, 'e2e') RETURNING id`, [T1, BRAD, `${hnP}-20`]);
+    await q1(`INSERT INTO insurer_payment_items (tenant_id, payment_id, financial_record_id, paid_amount) VALUES ($1, $2, $3, 180)`, [T1, hnPg.id, hnA1.id]);
+
+    const hnRegra = (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/honorarios/regras', b);
+    check('recepção não vê honorários → 403; percentual acima de 100 e valor fixo sobre o recebido → 400',
+          (await call('recepcao', 'GET', '/api/v1/honorarios/regras')).status === 403
+          && (await hnRegra({ profissional_id: hnProf.id, base: 'producao', tipo: 'percentual', valor: 150, vigencia: `${hnP}-01` })).status === 400
+          && (await hnRegra({ profissional_id: hnProf.id, base: 'recebido', tipo: 'fixo', valor: 50, vigencia: `${hnP}-01` })).status === 400);
+    const hnR1 = await hnRegra({ profissional_id: hnProf.id, base: 'producao', tipo: 'percentual', valor: 30, vigencia: `${hnP}-01`, observacao: 'Contrato PJ' });
+    const hnR2 = await hnRegra({ profissional_id: hnProf.id, convenio_id: BRAD, base: 'recebido', tipo: 'percentual', valor: 50, vigencia: `${hnP}-01` });
+    const hnR3 = await hnRegra({ profissional_id: hnProf.id, procedimento_id: ONCRT, base: 'producao', tipo: 'fixo', valor: 40, vigencia: `${hnP}-01` });
+    const hnR4 = await hnRegra({ profissional_id: hnProf.id, base: 'producao', tipo: 'percentual', valor: 20, vigencia: `${hnM}-01` });
+    await hnRegra({ profissional_id: hnProf2.id, procedimento_id: ONCRT, base: 'producao', tipo: 'fixo', valor: 10, vigencia: `${hnP}-01` });
+    check('regras cadastradas com a descrição', hnR1.status === 201 && hnR1.body.descricao === '30% do previsto' && hnR2.body?.descricao?.startsWith('50% do recebido · ')
+          && hnR3.body?.descricao === 'R$ 40,00 por atendimento · Retorno - Oncologia Clínica' && hnR4.status === 201, [hnR1.body, hnR2.body, hnR3.body]);
+    check('mesma regra com a mesma vigência → 409', (await hnRegra({ profissional_id: hnProf.id, base: 'producao', tipo: 'percentual', valor: 25, vigencia: `${hnP}-01` })).body?.erro?.codigo === 'REGRA_JA_EXISTE');
+    const hnR6 = await hnRegra({ profissional_id: hnProf.id, procedimento_id: ONCP, convenio_id: BRAD, base: 'producao', tipo: 'percentual', valor: 99, vigencia: `${hnP}-01` });
+    const hnE = await call('faturamento', 'POST', `/api/v1/honorarios/regras/${hnR6.body?.id}/encerrar`, { motivo: 'Cadastrada por engano' });
+    check('encerrar regra; de novo → 409; encerrada sai da lista de ativas', hnE.status === 200 && hnE.body.ativa === false && /Encerrada: Cadastrada por engano/.test(hnE.body.observacao)
+          && (await call('faturamento', 'POST', `/api/v1/honorarios/regras/${hnR6.body?.id}/encerrar`, { motivo: 'de novo' })).body?.erro?.codigo === 'REGRA_ENCERRADA'
+          && !(await call('faturamento', 'GET', `/api/v1/honorarios/regras?profissional_id=${hnProf.id}`)).body?.regras?.some((r: any) => r.id === hnR6.body?.id)
+          && (await call('faturamento', 'GET', `/api/v1/honorarios/regras?profissional_id=${hnProf.id}&todas=true`)).body?.regras?.length === 5, hnE.body);
+
+    const hnPv = (await call('faturamento', 'GET', `/api/v1/honorarios/previa?competencia=${hnP}`)).body;
+    const hnPp = hnPv?.profissionais?.find((p: any) => p.profissional_id === hnProf.id);
+    const hnIt = (its: any[], c: any) => its?.find((i: any) => i.conta_id === c.id);
+    check('prévia: convênio pela regra do convênio (50% dos R$ 180 recebidos), particular pela geral (30%), procedimento pela fixa (R$ 40)',
+          hnPp?.total === 175 && hnPp.atendimentos === 3 && hnPp.producao === 85 && hnPp.recebido === 90
+          && hnIt(hnPp.itens, hnA1)?.valor === 90 && hnIt(hnPp.itens, hnA1)?.base === 'recebido' && hnIt(hnPp.itens, hnA1)?.base_valor === 180
+          && hnIt(hnPp.itens, hnA2)?.valor === 45 && hnIt(hnPp.itens, hnA3)?.valor === 40 && hnPp.apuracao_do_mes === null, hnPp);
+    check('prévia: atendimento de profissional com regra que não o cobre aparece em "sem regra"', hnPv?.sem_regra?.some((c: any) => c.conta_id === hnA5.id)
+          && !hnPv.profissionais.some((p: any) => p.profissional_id === hnProf2.id), hnPv?.sem_regra);
+
+    const hnAp = (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/honorarios/apuracoes', b);
+    check('competência futura → 422; recepção → 403', (await hnAp({ competencia: hnN, vencimento: `${hnN}-10` })).body?.erro?.codigo === 'COMPETENCIA_FUTURA'
+          && (await hnAp({ competencia: hnP, vencimento: `${hnM}-10` }, 'recepcao')).status === 403);
+    const hnAp1 = await hnAp({ competencia: hnP, vencimento: `${hnM}-10`, profissionais: [hnProf.id] });
+    const hnS1 = hnAp1.body?.apuracoes?.[0];
+    const hnTit = async (id: string) => (await call('faturamento', 'GET', '/api/v1/payables?situacao=todos')).body?.titulos?.find((t: any) => t.id === id);
+    const hnT1 = await hnTit(hnS1?.titulo_id);
+    check('apuração: um título por profissional em contas a pagar (serviços, documento HON-AAAA-MM)', hnAp1.status === 201 && hnAp1.body.apuracoes.length === 1 && hnS1.total === 175
+          && hnT1?.valor === 175 && hnT1.categoria === 'servicos' && hnT1.documento === `HON-${hnP}` && hnT1.vencimento === `${hnM}-10` && hnT1.descricao.includes('Dra. Helena Honorato'), [hnAp1.body, hnT1]);
+    check('apurar de novo o mesmo profissional → 409; sem lista, ele fica de fora como já apurado',
+          (await hnAp({ competencia: hnP, vencimento: `${hnM}-10`, profissionais: [hnProf.id] })).body?.erro?.codigo === 'APURACAO_JA_FECHADA'
+          && (await hnAp({ competencia: hnP, vencimento: `${hnM}-10` })).body?.ja_apurados?.includes('Dra. Helena Honorato'));
+    const hnPv2 = (await call('faturamento', 'GET', `/api/v1/honorarios/previa?competencia=${hnP}&profissional_id=${hnProf.id}`)).body;
+    check('depois de apurado, a prévia do mês fica vazia (nada é pago duas vezes)', hnPv2?.profissionais?.length === 0, hnPv2);
+    const hnX = (await call('faturamento', 'GET', `/api/v1/honorarios/apuracoes/${hnS1?.id}`)).body;
+    check('extrato: itens por atendimento com a regra aplicada', hnX?.situacao === 'a_pagar' && hnX.itens.length === 3 && hnX.conselho === 'CRM-SP 98765'
+          && hnX.itens.map((i: any) => i.protocolo).join() === [hnA1, hnA2, hnA3].map((c) => c.protocolo).join() && hnX.itens[2].regra === 'R$ 40,00 por atendimento · Retorno - Oncologia Clínica', hnX);
+    const hnCsv = await baixar(`/honorarios/apuracoes/${hnS1?.id}/extrato.csv`);
+    check('extrato em CSV (BOM, ;) com o nome do profissional no arquivo', hnCsv.status === 200 && hnCsv.bom && hnCsv.total === 3 && hnCsv.linhas[0][0] === 'Data'
+          && hnCsv.nome === `ligasystem-honorarios-${hnP}-dra-helena-honorato.csv` && hnCsv.linhas[1].at(-1) === '90' && hnCsv.linhas[2].at(-1) === '45', [hnCsv.nome, hnCsv.linhas]);
+    check('lista de apurações da competência', (await call('faturamento', 'GET', `/api/v1/honorarios/apuracoes?competencia=${hnP}`)).body?.apuracoes?.some((a: any) => a.id === hnS1?.id && a.total === 175));
+
+    const hnCan = (id: string, key: keyof typeof KEYS = 'admin') => call(key, 'POST', `/api/v1/honorarios/apuracoes/${id}/cancel`, { motivo: 'Regra revista com o médico' });
+    check('faturamento não cancela apuração → 403', (await hnCan(hnS1?.id, 'faturamento')).status === 403);
+    const hnC = await hnCan(hnS1?.id);
+    check('admin cancela: título cancelado, atendimentos voltam para a prévia; de novo → 409', hnC.status === 200 && hnC.body.situacao === 'cancelada'
+          && (await hnTit(hnS1?.titulo_id))?.situacao === 'cancelado' && (await hnCan(hnS1?.id)).body?.erro?.codigo === 'APURACAO_CANCELADA'
+          && (await call('faturamento', 'GET', `/api/v1/honorarios/previa?competencia=${hnP}&profissional_id=${hnProf.id}`)).body?.profissionais?.[0]?.total === 175, hnC.body);
+    const hnAp2 = await hnAp({ competencia: hnP, vencimento: `${hnM}-15`, profissionais: [hnProf.id] });
+    const hnS2 = hnAp2.body?.apuracoes?.[0];
+    const hnPay = await call('faturamento', 'POST', `/api/v1/payables/${hnS2?.titulo_id}/pay`, { data_pagamento: today(), forma: 'pix' });
+    check('reapurado e pago: situação "paga"; cancelar a paga → 409', hnAp2.status === 201 && hnS2.total === 175 && hnPay.status === 200
+          && (await call('faturamento', 'GET', `/api/v1/honorarios/apuracoes/${hnS2.id}`)).body?.situacao === 'paga'
+          && (await hnCan(hnS2.id)).body?.erro?.codigo === 'HONORARIO_PAGO', [hnAp2.body, hnPay.body]);
+
+    // competência atual (M): estorno do pagamento do convênio vira desconto; nova regra geral (20%) vale a partir de M
+    await q1(`UPDATE insurer_payments SET status = 'estornado', reversal_reason = 'Teste e2e', reversed_by = 'e2e', reversed_at = now() WHERE id = $1`, [hnPg.id]);
+    const hnA4 = await hnConta({ proc: ONCP, dia: `${hnM}-01`, status: 'particular_pago', valor: 1000, billed: `${hnM}-01` });
+    const hnA6 = await hnConta({ proc: ONCRT, dia: `${hnM}-01`, status: 'particular_pendente', valor: 300 });
+    const hnPvM = (await call('faturamento', 'GET', `/api/v1/honorarios/previa?competencia=${hnM}&profissional_id=${hnProf.id}`)).body?.profissionais?.[0];
+    check('mês seguinte: estorno desconta o que já foi pago (−R$ 90), vigência nova (20%) e produção já apurada não volta',
+          hnPvM?.total === 150 && hnPvM.atendimentos === 3 && hnIt(hnPvM.itens, hnA1)?.valor === -90 && hnIt(hnPvM.itens, hnA1)?.base_valor === -180
+          && hnIt(hnPvM.itens, hnA4)?.valor === 200 && hnIt(hnPvM.itens, hnA6)?.valor === 40 && !hnIt(hnPvM.itens, hnA2), hnPvM);
+    const hnAp3 = await hnAp({ competencia: hnM, vencimento: `${hnN}-10` });
+    check('apuração do mês com o desconto', hnAp3.status === 201 && hnAp3.body.apuracoes.some((a: any) => a.profissional_id === hnProf.id && a.total === 150), hnAp3.body);
+
+    const hnAud = (await q1(`SELECT action FROM audit_logs WHERE entity IN ('fee_rule','fee_statement','exportacao')`)).map((e: any) => e.action);
+    check('auditoria: regras, encerramento, apurações, cancelamento e extrato baixado', hnAud.filter((x: string) => x === 'regra_honorario').length >= 5
+          && ['regra_honorario_encerrada', 'apuracao_honorarios', 'apuracao_honorarios_cancelada'].every((x) => hnAud.includes(x)), hnAud);
+    const hnVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM fee_rules)::int + (SELECT count(*) FROM fee_statements)::int + (SELECT count(*) FROM fee_items)::int AS n`);
+      await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga regras nem apurações', hnVida === 0, hnVida);
   }
 
   section('99. Desempenho: consultas por leitura');

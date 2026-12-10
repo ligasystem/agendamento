@@ -135,6 +135,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   efetivamente recebido, à vista ou parcelado, e também contas avulsas (luz, serviços, impostos). Pagamento com data,
   valor pago (juros/desconto), forma e comprovante; cancelamento só pelo admin. Painel com vencido, a vencer em 7 dias e
   pago no mês. Ver ADR-016.
+- **Honorários médicos:** regra por profissional, com procedimento e convênio opcionais e vigência.
+  - Tipos de regra: % do valor previsto (produção), valor fixo por atendimento ou % do que o hospital recebeu, já sem a glosa.
+  - A apuração do mês lança um título por profissional em contas a pagar, com o extrato por atendimento e a planilha.
+  - O que é pago pelo recebido entra só pela diferença, e o estorno vira desconto. Cancelamento só pelo admin. Ver ADR-080.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

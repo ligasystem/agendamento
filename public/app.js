@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5125,6 +5125,94 @@ $('#vsCracha').onkeydown = (e) => { if (e.key === 'Enter') $('#vsSaidaCracha').c
 
 // ------------------------------------------------------------------ Controle bancário
 const BC_AJ = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas', imposto: 'Imposto (IOF etc.)', estorno: 'Estorno', outros: 'Outros' };
+// ------------------------------------------------------------------ honorários médicos (ADR-080)
+const HN_SIT = { a_pagar: 'a pagar', paga: 'paga', cancelada: 'cancelada', titulo_cancelado: 'título cancelado' };
+let hnCache = null;
+const loadFees = run(async () => {
+  if (!$('#hnComp').value) $('#hnComp').value = today().slice(0, 7);
+  const comp = $('#hnComp').value;
+  const [pv, ap, rg] = await Promise.all([api('GET', `/honorarios/previa?competencia=${comp}`), api('GET', `/honorarios/apuracoes?competencia=${comp}`), api('GET', '/honorarios/regras')]);
+  hnCache = { pv, ap, rg };
+  const fechadas = ap.apuracoes.filter((a) => a.situacao !== 'cancelada');
+  $('#hnResumo').innerHTML = `<div><b>${brl(pv.total)}</b>a apurar (${pv.profissionais.filter((p) => !p.apuracao_do_mes).length} profissional(is))</div>
+    <div><b>${brl(fechadas.reduce((s, a) => s + a.total, 0))}</b>apurado no mês (${fechadas.length})</div>
+    <div class="${pv.sem_regra_total ? 'err' : ''}"><b>${pv.sem_regra_total}</b>atendimento(s) sem regra</div><div><b>${rg.regras.length}</b>regra(s) ativa(s)</div>`;
+  $('#hnPrevia').innerHTML = pv.profissionais.length ? table([
+    ['Profissional', (p) => `<b>${esc(p.profissional)}</b>${p.apuracao_do_mes ? `<div class="sub">já apurado no mês: ${brl(p.apuracao_do_mes.total)} — o restante entra no próximo</div>` : ''}`],
+    ['Atendimentos', (p) => p.atendimentos], ['Produção', (p) => brl(p.producao)], ['Recebido', (p) => brl(p.recebido)], ['Total', (p) => `<b>${brl(p.total)}</b>`],
+    ['', (p) => `<button class="sm" data-hn-ver="${p.profissional_id}">Ver itens</button>`],
+  ], pv.profissionais) : '<p class="muted">Nada a apurar na competência.</p>';
+  $('#hnSemRegra').innerHTML = pv.sem_regra_total ? `<details><summary class="small">${pv.sem_regra_total} atendimento(s) do mês de profissionais com regra, mas sem regra que os cubra</summary>${table([
+    ['Data', (c) => diaBR(c.data)], ['Profissional', (c) => esc(c.profissional)], ['Atendimento', (c) => esc(c.protocolo)], ['Procedimento', (c) => esc(c.procedimento)], ['Convênio', (c) => esc(c.convenio ?? 'Particular')],
+  ], pv.sem_regra)}</details>` : '';
+  $('#hnApuracoes').innerHTML = ap.apuracoes.length ? table([
+    ['Profissional', (a) => `<b>${esc(a.profissional)}</b>${a.conselho ? `<div class="sub">${esc(a.conselho)}</div>` : ''}`],
+    ['Atendimentos', (a) => a.atendimentos], ['Total', (a) => `<b>${brl(a.total)}</b>`], ['Vencimento', (a) => diaBR(a.vencimento)],
+    ['Situação', (a) => `${badge(a.situacao)}${a.titulo.pago_em ? `<div class="sub">paga em ${diaBR(a.titulo.pago_em)}</div>` : ''}${a.motivo_cancelamento ? `<div class="sub">${esc(a.motivo_cancelamento)}</div>` : ''}`],
+    ['', (a) => `<div class="actions"><button class="sm" data-hn-ext="${a.id}">Extrato</button><button class="sm" data-hn-csv="${a.id}">CSV</button>${
+      state.me?.papel === 'admin' && a.situacao !== 'cancelada' && a.situacao !== 'paga' ? `<button class="sm" data-hn-can="${a.id}">Cancelar</button>` : ''}</div>`],
+  ], ap.apuracoes) : '<p class="muted">Nenhuma apuração na competência.</p>';
+  $('#hnRegras').innerHTML = rg.regras.length ? table([
+    ['Profissional', (r) => esc(r.profissional)], ['Regra', (r) => esc(r.descricao)], ['Vigência', (r) => `desde ${diaBR(r.vigencia)}`],
+    ['', (r) => `<button class="sm" data-hn-enc="${r.id}">Encerrar</button>`],
+  ], rg.regras) : '<p class="muted">Nenhuma regra: cadastre a primeira em “Nova regra”.</p>';
+
+  const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadFees(); }));
+  const itensHtml = (its) => table([['Data', (i) => diaBR(i.data)], ['Atendimento', (i) => `${esc(i.protocolo)}<div class="sub">${esc(i.paciente)}</div>`],
+    ['Procedimento', (i) => `${esc(i.procedimento)}<div class="sub">${esc(i.convenio ?? 'Particular')}</div>`],
+    ['Base', (i) => `${brl(i.base_valor)}<div class="sub">${i.base === 'producao' ? 'previsto' : 'recebido'}</div>`], ['Regra', (i) => esc(i.regra)], ['Honorário', (i) => `<b>${brl(i.valor)}</b>`]], its);
+  acao('data-hn-ver', async (id) => {
+    const p = hnCache.pv.profissionais.find((x) => x.profissional_id === id);
+    await ask(`${p.profissional} · ${mmaaBR(comp)}`, `<p class="muted">${p.atendimentos} item(ns) · ${brl(p.total)}</p>${itensHtml(p.itens)}`); return false;
+  });
+  acao('data-hn-ext', async (id) => {
+    const a = await api('GET', `/honorarios/apuracoes/${id}`);
+    await ask(`Extrato · ${a.profissional} · ${mmaaBR(a.competencia)}`, `<p class="muted">${brl(a.total)} · vence ${diaBR(a.vencimento)} · ${esc(HN_SIT[a.situacao] ?? a.situacao)} · apurado por ${esc(a.apurada_por)}</p>${itensHtml(a.itens)}`); return false;
+  });
+  acao('data-hn-csv', async (id) => { await baixarCsv(`/honorarios/apuracoes/${id}/extrato.csv`); return false; });
+  acao('data-hn-can', async (id) => {
+    const a = hnCache.ap.apuracoes.find((x) => x.id === id);
+    const f = await ask('Cancelar apuração', `<p class="muted">${esc(a.profissional)} · ${brl(a.total)}. O título em contas a pagar é cancelado e os atendimentos voltam para a próxima apuração.</p>`,
+                        [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return false;
+    await api('POST', `/honorarios/apuracoes/${id}/cancel`, { motivo: f.motivo }); toast('Apuração cancelada'); return true;
+  });
+  acao('data-hn-enc', async (id) => {
+    const r = hnCache.rg.regras.find((x) => x.id === id);
+    const f = await ask('Encerrar regra', `<p class="muted">${esc(r.profissional)} · ${esc(r.descricao)}. Apurações já feitas não mudam.</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return false;
+    await api('POST', `/honorarios/regras/${id}/encerrar`, { motivo: f.motivo }); toast('Regra encerrada'); return true;
+  });
+});
+const mmaaBR = (c) => `${c.slice(5)}/${c.slice(0, 4)}`;
+$('#hnRefresh').onclick = () => loadFees();
+$('#hnComp').onchange = () => loadFees();
+$('#hnNovaRegra').onclick = run(async () => {
+  const c = state.catalog, { convenios } = await api('GET', '/insurers');
+  const f = await ask('Nova regra de honorário', '<p class="muted">Vale a regra mais específica (procedimento e convênio) e, entre iguais, a de vigência mais recente até a data do atendimento.</p>', [
+    { name: 'profissional_id', label: 'Profissional', options: c.profissionais.map((p) => [p.id, p.nome]) },
+    { name: 'procedimento_id', label: 'Procedimento', options: [['', '(todos)'], ...c.procedimentos.map((p) => [p.id, `${p.nome} (${p.codigo})`])] },
+    { name: 'convenio_id', label: 'Convênio', options: [['', '(todos, inclusive particular)'], ...(convenios ?? []).map((i) => [i.id, i.nome])] },
+    { name: 'regra', label: 'Regra', options: [['percentual:producao', '% do valor previsto (produção)'], ['percentual:recebido', '% do valor recebido'], ['fixo:producao', 'Valor fixo por atendimento']] },
+    { name: 'valor', label: 'Percentual ou valor (R$)', type: 'number', step: '0.01', required: true },
+    { name: 'vigencia', label: 'Vigência a partir de', type: 'date', value: `${today().slice(0, 7)}-01`, required: true },
+    { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  const [tipo, base] = f.regra.split(':');
+  await api('POST', '/honorarios/regras', { profissional_id: f.profissional_id, procedimento_id: f.procedimento_id || undefined, convenio_id: f.convenio_id || undefined,
+    tipo, base, valor: Number(f.valor), vigencia: f.vigencia, observacao: f.observacao || undefined });
+  toast('Regra cadastrada'); loadFees();
+});
+$('#hnApurar').onclick = run(async () => {
+  const comp = $('#hnComp').value || today().slice(0, 7);
+  const [a, m] = comp.split('-').map(Number), venc = new Date(Date.UTC(a, m, 10)).toISOString().slice(0, 10);
+  const f = await ask(`Apurar honorários de ${mmaaBR(comp)}`, '<p class="muted">Lança um título em contas a pagar por profissional com valor a receber. Quem já foi apurado no mês fica de fora.</p>',
+                      [{ name: 'vencimento', label: 'Vencimento dos títulos', type: 'date', value: venc, required: true }]);
+  if (!f) return;
+  const r = await api('POST', '/honorarios/apuracoes', { competencia: comp, vencimento: f.vencimento });
+  toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
+});
+
 const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular' };
 const bcData = (d) => d.split('-').reverse().join('/');
 const bcRet = (c) => {
