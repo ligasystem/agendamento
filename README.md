@@ -378,6 +378,11 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
 - **Planilhas (CSV):** o botão "Baixar planilha" exporta os mesmos números da tela, prontos para o Excel em pt-BR (separador ";" e vírgula decimal).
   - Telas: Painel do faturamento, Análise de glosas (por motivo, convênio, procedimento, profissional ou mês), extrato do Banco com a conciliação e as retenções, e Retenções na fonte (por convênio ou crédito a crédito).
   - Cada exportação fica na auditoria. Decisão: ADR-071.
+- **Margem por convênio:** mostra, por convênio e por procedimento, a receita líquida (conta + coparticipação − glosa perdida), o custo e a margem.
+  - O custo é o do procedimento calculado em Custos (ADR-036).
+  - A glosa em disputa aparece à parte, com a margem no pior caso.
+  - A tela destaca os procedimentos com prejuízo e avisa o que deixa o custo menor do que é. Tem planilha (CSV).
+  - Decisão: ADR-074.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):

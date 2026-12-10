@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1341,6 +1341,47 @@ const loadDenialAnalysis = run(async () => {
   $('#gaProc').innerHTML = comGlosa(r.por_procedimento).length ? table(cols('Procedimento', (x) => `${esc(x.nome)}<div class="sub">${esc(x.codigo)}</div>`), comGlosa(r.por_procedimento)) : '<p class="muted">Nenhum procedimento com glosa.</p>';
   $('#gaProf').innerHTML = comGlosa(r.por_profissional).length ? table(cols('Profissional', (x) => esc(x.nome)), comGlosa(r.por_profissional)) : '<p class="muted">Nenhum profissional com glosa.</p>';
   $('#gaMes').innerHTML = table(cols('Mês', (x) => esc(x.mes.split('-').reverse().join('/'))), r.por_mes);
+});
+// ------------------------------------------------------------------ margem por convênio (ADR-074)
+const mgPct = (v) => (v === null ? '—' : `<span class="${v < 0 ? 'fx-neg' : ''}">${v.toLocaleString('pt-BR')}%</span>`);
+const mgCols = (rotulo, nome) => [[rotulo, nome],
+  ['Atend.', (x) => `${x.atendimentos}${x.atendimentos_sem_custo ? `<div class="sub ps-alerta" title="sem custo do procedimento ou sem centro de custo">${x.atendimentos_sem_custo} custo incompleto</div>` : ''}`],
+  ['Receita líquida', (x) => `${brl(x.receita_liquida)}<div class="sub">prevista ${brl(x.receita_prevista)} · glosa perdida ${brl(x.glosa_perdida)}</div>`],
+  ['Custo', (x) => `${brl(x.custo)}${x.custo_por_atendimento !== null ? `<div class="sub">${brl(x.custo_por_atendimento)} por atendimento</div>` : ''}`],
+  ['Margem', (x) => `<b>${fxValor(x.margem)}</b> · ${mgPct(x.margem_pct)}${x.em_disputa ? `<div class="sub">se perder a disputa (${brl(x.em_disputa)}): ${fxValor(x.margem_se_perder_disputa)}</div>` : ''}`],
+  ['Recebido', (x) => brl(x.recebido)]];
+const loadMargin = run(async () => {
+  // ao mudar só uma ponta, a outra acompanha (sem período invertido)
+  if ($('#mgDe').value && $('#mgAte').value && $('#mgDe').value > $('#mgAte').value) $(document.activeElement === $('#mgAte') ? '#mgDe' : '#mgAte').value = document.activeElement === $('#mgAte') ? $('#mgAte').value : $('#mgDe').value;
+  const qs = filtrosDe([['de', '#mgDe'], ['ate', '#mgAte'], ['convenio_id', '#mgConvenio']]);
+  const r = await api('GET', `/faturamento/margem?${qs}`);
+  $('#mgDe').value = r.periodo.de; $('#mgAte').value = r.periodo.ate;
+  if ($('#mgConvenio').options.length === 1) {
+    const cs = (await api('GET', '/insurers')).convenios ?? [];
+    $('#mgConvenio').insertAdjacentHTML('beforeend', cs.filter((c) => c.tipo !== 'particular').map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('') + '<option value="particular">Particular</option>');
+  }
+  const t = r.total, p = r.pendencias;
+  const avisos = [p.sem_centros && 'nenhum centro de custo cadastrado: o custo é só o material padrão',
+    p.contas_sem_rateio && `${p.contas_sem_rateio} conta(s) a pagar sem rateio (${brl(p.valor_sem_rateio)}) fora do custo`,
+    p.itens_sem_preco.length && `${p.itens_sem_preco.length} item(ns) sem preço de compra: ${p.itens_sem_preco.slice(0, 5).map(esc).join(', ')}`,
+    p.atendimentos_sem_custo && `${p.atendimentos_sem_custo} atendimento(s) com custo incompleto (sem centro de custo para a sala)`].filter(Boolean);
+  $('#mgAvisos').innerHTML = avisos.length ? `<div class="warn small"><b>O custo pode estar menor do que é:</b> ${avisos.join(' · ')}. Acerte em Custos.</div>` : '';
+  $('#mgResumo').innerHTML = `<div><b>${brl(t.receita_liquida)}</b>receita líquida (${t.atendimentos} atendimentos)</div><div><b>${brl(t.glosa_perdida)}</b>glosa perdida</div>
+    <div><b>${brl(t.custo)}</b>custo</div><div class="${t.margem < 0 ? 'err' : ''}"><b>${brl(t.margem)}</b>margem (${mgPct(t.margem_pct)})</div>
+    <div class="${t.em_disputa ? 'warn' : ''}"><b>${brl(t.em_disputa)}</b>em disputa · margem no pior caso ${brl(t.margem_se_perder_disputa)}</div><div><b>${brl(t.recebido)}</b>recebido</div>`;
+  $('#mgConv').innerHTML = r.por_convenio.length ? table(mgCols('Convênio', (c) => `<b>${esc(c.nome)}</b>${c.registro_ans ? `<div class="sub">ANS ${esc(c.registro_ans)}</div>` : ''}`), r.por_convenio)
+    : '<p class="muted">Nenhum atendimento realizado nas competências.</p>';
+  $('#mgPrejuizo').innerHTML = r.prejuizo.length ? table(mgCols('Convênio · procedimento', (x) => `${esc(x.convenio)}<div class="sub">${esc(x.nome)}${x.codigo ? ` · ${esc(x.codigo)}` : ''}</div>`), r.prejuizo)
+    : '<p class="muted">Nenhum procedimento com margem negativa.</p>';
+  $('#mgProc').innerHTML = table(mgCols('Procedimento', (x) => `${esc(x.nome)}<div class="sub">${x.codigo ? esc(x.codigo) + ' · ' : ''}${x.convenios.map(esc).join(', ')}</div>`), r.por_procedimento);
+});
+['#mgConvenio', '#mgDe', '#mgAte'].forEach((s) => $(s).onchange = loadMargin); $('#mgRefresh').onclick = loadMargin;
+$('#mgCsv').onclick = run(async () => {
+  const f = await ask('Baixar planilha da margem', '<p class="muted small">Mesmas competências e convênio da tela.</p>', [{ name: 'nivel', label: 'Uma linha por',
+    options: [['convenio', 'Convênio'], ['procedimento', 'Procedimento'], ['convenio_procedimento', 'Convênio e procedimento']] }]);
+  if (!f) return;
+  const qs = filtrosDe([['de', '#mgDe'], ['ate', '#mgAte'], ['convenio_id', '#mgConvenio']]); qs.set('nivel', f.nivel);
+  await baixarCsv(`/faturamento/margem.csv?${qs}`);
 });
 ['#gaConvenio', '#gaDe', '#gaAte'].forEach((s) => $(s).onchange = loadDenialAnalysis); $('#gaRefresh').onclick = loadDenialAnalysis;
 $('#gaCsv').onclick = run(async () => {
