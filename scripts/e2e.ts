@@ -4874,6 +4874,79 @@ async function main() {
       const r = await c.query(`SELECT (SELECT count(*) FROM fee_rules)::int + (SELECT count(*) FROM fee_statements)::int + (SELECT count(*) FROM fee_items)::int AS n`);
       await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga regras nem apurações', hnVida === 0, hnVida);
+
+    section('98z. Retenções na fonte em contas a pagar: nota pelo bruto, título pelo líquido, guias por tributo e competência, contabilidade');
+    const rtP = hnP, rtM = hnM;
+    const [rtForn] = await q1(`INSERT INTO suppliers (tenant_id, name, cnpj) VALUES ($1, 'Limpa Bem Serviços Ltda', '45997418000153') RETURNING id`, [T1]);
+    const rtNota = (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/payables', { categoria: 'servicos', ...b });
+    const rtLista = async (c: string) => (await call('faturamento', 'GET', `/api/v1/payables/withholdings?competencia=${c}`)).body;
+    const rtTrib = (l: any, k: string) => l?.tributos?.find((t: any) => t.tributo === k);
+    check('alíquota acima de 30% → 400; parcelada com retenção → 422; retenções maiores que a nota → 422',
+          (await rtNota({ descricao: 'Teste', valor: 100, vencimento: today(), retencoes: { irrf: 40 } })).status === 400
+          && (await rtNota({ descricao: 'Teste', valor: 1000, vencimento: today(), parcelas: 2, retencoes: { iss: 5 } })).body?.erro?.codigo === 'RETENCAO_PARCELADA'
+          && (await rtNota({ descricao: 'Teste', valor: 100, vencimento: today(), retencoes: { irrf: 30, csrf: 30, inss: 30, iss: 30 } })).body?.erro?.codigo === 'RETENCAO_MAIOR_QUE_VALOR');
+    const rtN1 = await rtNota({ descricao: 'Limpeza e higienização (cessão de mão de obra)', fornecedor_id: rtForn.id, documento: 'NFS-e 1201', valor: 10000,
+                                vencimento: `${rtP}-25`, emissao: `${rtP}-15`, retencoes: { irrf: 1, csrf: 4.65, inss: 11, iss: 5 } });
+    const rtT1 = rtN1.body?.titulos?.[0];
+    check('nota com retenções: título pelo líquido, bruto e retenções por tributo', rtN1.status === 201 && rtT1.valor === 7835 && rtT1.bruto === 10000 && rtT1.emissao === `${rtP}-15`
+          && rtT1.retencoes.map((x: any) => `${x.tributo}:${x.valor}`).join() === 'csrf:465,inss:1100,irrf:100,iss:500' && rtN1.body.retencoes_dispensadas.length === 0, rtN1.body);
+    const rtN2 = await rtNota({ descricao: 'Consultoria tributária', documento: 'NFS-e 88', valor: 500, vencimento: today(), retencoes: { irrf: 1.5, csrf: 4.65, iss: 2 } });
+    const rtT2 = rtN2.body?.titulos?.[0];
+    check('IRRF de até R$ 10 dispensado (R$ 7,50); CSRF R$ 23,25 e ISS R$ 10 retidos; emissão padrão hoje', rtN2.status === 201 && rtT2.valor === 466.75
+          && rtN2.body.retencoes_dispensadas.map((d: any) => `${d.tributo}:${d.valor}`).join() === 'irrf:7.5' && rtT2.retencoes.length === 2 && rtT2.emissao === today(), rtN2.body);
+    const rtL1 = await rtLista(rtP);
+    check('competência da emissão: INSS e ISS da nota de P; IRRF/CSRF só quando paga (aguardando pagamento)', rtTrib(rtL1, 'inss')?.retido === 1100 && rtTrib(rtL1, 'iss')?.retido === 500
+          && rtTrib(rtL1, 'irrf')?.retido === 0 && rtL1.total_pendente === 1600 && rtL1.aguardando_pagamento.valor === 588.25 && rtL1.aguardando_pagamento.notas === 3
+          && rtTrib(rtL1, 'inss').vencimento_padrao.slice(0, 7) === rtM && rtL1.itens.every((i: any) => i.cnpj === '45997418000153'), rtL1);
+    check('recepção não vê retenções → 403; competência futura → 422', (await call('recepcao', 'GET', `/api/v1/payables/withholdings?competencia=${rtP}`)).status === 403
+          && (await call('faturamento', 'POST', '/api/v1/payables/withholdings/guides', { competencia: hnN })).body?.erro?.codigo === 'COMPETENCIA_FUTURA');
+    const rtG1 = await call('faturamento', 'POST', '/api/v1/payables/withholdings/guides', { competencia: rtP, vencimentos: { iss: `${rtM}-08` } });
+    const rtGi = rtG1.body?.guias?.find((g: any) => g.tributo === 'inss'), rtGs = rtG1.body?.guias?.find((g: any) => g.tributo === 'iss');
+    check('guias de P: INSS (dia 20 do mês seguinte, antecipado) e ISS (vencimento informado) lançadas em contas a pagar', rtG1.status === 201 && rtG1.body.guias.length === 2
+          && rtGi?.valor === 1100 && rtGi.documento === `RET-INSS-${rtP}` && rtGi.vencimento === rtTrib(rtL1, 'inss').vencimento_padrao && rtGs?.vencimento === `${rtM}-08`
+          && (await hnTit(rtGi?.id))?.categoria === 'impostos' && (await hnTit(rtGi?.id))?.guia_retencao?.competencia === rtP, rtG1.body);
+    check('gerar de novo: nada pendente; a lista mostra a guia', (await call('faturamento', 'POST', '/api/v1/payables/withholdings/guides', { competencia: rtP })).body?.guias?.length === 0
+          && rtTrib(await rtLista(rtP), 'inss')?.guias?.[0]?.documento === `RET-INSS-${rtP}` && (await rtLista(rtP)).total_pendente === 0);
+    check('cancelar nota com retenção em guia → 409', (await call('admin', 'POST', `/api/v1/payables/${rtT1?.id}/cancel`, { motivo: 'Teste de cancelamento' })).body?.erro?.codigo === 'RETENCAO_EM_GUIA');
+    // pagamento: IRRF e CSRF entram na competência do mês do pagamento
+    await call('faturamento', 'POST', `/api/v1/payables/${rtT1?.id}/pay`, { data_pagamento: today(), forma: 'transferencia' });
+    await call('faturamento', 'POST', `/api/v1/payables/${rtT2?.id}/pay`, { data_pagamento: today(), forma: 'pix' });
+    const rtL2 = await rtLista(rtM);
+    check('pagas no mês: IRRF R$ 100 e CSRF R$ 488,25 na competência do pagamento; ISS da nota emitida no mês', rtTrib(rtL2, 'irrf')?.retido === 100
+          && rtTrib(rtL2, 'csrf')?.retido === 488.25 && rtTrib(rtL2, 'iss')?.retido === 10 && rtL2.aguardando_pagamento.notas === 0, rtL2?.tributos);
+    const rtG2 = await call('faturamento', 'POST', '/api/v1/payables/withholdings/guides', { competencia: rtM, tributos: ['irrf', 'csrf'] });
+    const rtGir = rtG2.body?.guias?.find((g: any) => g.tributo === 'irrf');
+    check('guias federais do mês: DARF 1708 e 5952', rtG2.body?.guias?.length === 2 && rtGir?.descricao?.startsWith('DARF 1708 · IRRF')
+          && rtG2.body.guias.find((g: any) => g.tributo === 'csrf')?.valor === 488.25 && rtTrib(await rtLista(rtM), 'iss')?.pendente === 10, rtG2.body);
+    // guia cancelada devolve as retenções; retenção que chega depois vai em guia complementar
+    const rtCg = await call('admin', 'POST', `/api/v1/payables/${rtGir?.id}/cancel`, { motivo: 'Valor conferido de novo' });
+    check('guia cancelada: IRRF volta a pendente', rtCg.status === 200 && rtTrib(await rtLista(rtM), 'irrf')?.pendente === 100);
+    const rtG3 = await call('faturamento', 'POST', '/api/v1/payables/withholdings/guides', { competencia: rtM, tributos: ['irrf'] });
+    const rtN3 = await rtNota({ descricao: 'Manutenção de autoclave', valor: 2000, vencimento: today(), retencoes: { irrf: 1.5 } });
+    await call('faturamento', 'POST', `/api/v1/payables/${rtN3.body?.titulos?.[0]?.id}/pay`, { data_pagamento: today(), forma: 'pix' });
+    const rtG4 = await call('faturamento', 'POST', '/api/v1/payables/withholdings/guides', { competencia: rtM, tributos: ['irrf'] });
+    check('nova guia de IRRF; retenção posterior em guia complementar', rtG3.body?.guias?.[0]?.documento === `RET-IRRF-${rtM}` && rtG3.body.guias[0].valor === 100
+          && rtG4.body?.guias?.[0]?.documento === `RET-IRRF-${rtM}-C1` && rtG4.body.guias[0].complementar === true && rtG4.body.guias[0].valor === 30, [rtG3.body, rtG4.body]);
+    const rtCsv = await baixar(`/payables/withholdings.csv?competencia=${rtM}`);
+    check('planilha das retenções do mês com CNPJ e guia', rtCsv.status === 200 && rtCsv.bom && rtCsv.total === 5 && rtCsv.linhas[0].includes('CNPJ')
+          && rtCsv.linhas.some((l) => l[0] === 'IRRF' && l[3] === '45997418000153' && l.includes(`RET-IRRF-${rtM}`)), rtCsv.linhas);
+    // contabilidade: provisão pelo bruto com o retido a recolher; a guia baixa o a recolher
+    const rtInt = await call('faturamento', 'POST', '/api/v1/accounting/integration/run', { competencia: rtP });
+    const rtLin = async (ref: string) => (await q1(`SELECT a.integration_key AS k, l.debit::float AS d, l.credit::float AS c FROM accounting_entries e
+        JOIN accounting_entry_lines l ON l.entry_id = e.id JOIN accounting_accounts a ON a.id = l.account_id
+       WHERE e.origin = 'contas_pagar_provisao' AND e.source_ref = $1 AND e.status = 'lancado' ORDER BY l.debit DESC, l.credit DESC`, [ref])).map((x: any) => `${x.k}:${x.d || -x.c}`).join();
+    check('provisão da nota: despesa de serviços pelo bruto, fornecedor pelo líquido, retido a recolher', rtInt.status === 200
+          && (await rtLin(rtT1?.id)) === 'despesa_servicos:10000,fornecedores:-7835,retencoes_recolher:-2165', [rtInt.body?.erro ?? rtInt.status, await rtLin(rtT1?.id)]);
+    const rtCt = (await call('faturamento', 'GET', `/api/v1/costs/payables?competencia=${rtP}`)).body?.contas;
+    const rtCtM = (await call('faturamento', 'GET', `/api/v1/costs/payables?competencia=${rtM}`)).body?.contas;
+    check('custos (rateio): a nota entra pelo bruto e a guia de retenção não é custo', rtCt?.find((c: any) => c.id === rtT1?.id)?.valor === 10000
+          && rtCtM?.some((c: any) => c.id === rtT2?.id && c.valor === 500) && !rtCtM.some((c: any) => [rtGi?.id, rtG3.body?.guias?.[0]?.id].includes(c.id)), rtCt?.find((c: any) => c.id === rtT1?.id));
+    const rtAud = (await q1(`SELECT action FROM audit_logs WHERE entity = 'payable' AND action = 'guia_retencao'`)).length;
+    check('auditoria: uma por guia gerada', rtAud === 6, rtAud);
+    const rtVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM payable_withholdings`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga retenções', rtVida === 0, rtVida);
   }
 
   section('99. Desempenho: consultas por leitura');

@@ -17,6 +17,7 @@ import { bancoContabil, bancoContabilSchema } from './bancoContabil.js';
 import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema, previaIntegracao, listarPeriodos } from './contabilidade.js';
 import { zip } from '../lib/zip.js';
 import { obterApuracao } from './honorarios.js';
+import { listarRetencoes, TRIBUTOS } from './retencoes.js';
 import { AppError } from '../lib/errors.js';
 
 export type Arquivo = { nome: string; csv: string; linhas: number };
@@ -293,4 +294,16 @@ export async function honorariosCsv(db: Db, ctx: Ctx, id: string): Promise<Arqui
   await registrar(db, ctx, 'honorarios_extrato', { apuracao: id, profissional: r.profissional, competencia: r.competencia }, r.itens.length);
   const nome = r.profissional.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
   return { nome: `ligasystem-honorarios-${r.competencia}-${nome}.csv`, csv: paraCsv(cols, r.itens), linhas: r.itens.length };
+}
+
+// ---------------------------------------------------------------- retenções na fonte de contas a pagar (ADR-081)
+export async function retencoesPagarCsv(db: Db, ctx: Ctx, competencia: string): Promise<Arquivo> {
+  const r = await listarRetencoes(db, ctx, { competencia });
+  type L = (typeof r.itens)[number];
+  const cols: Coluna<L>[] = [['Tributo', (i) => TRIBUTOS[i.tributo as keyof typeof TRIBUTOS].nome], ['Código', (i) => TRIBUTOS[i.tributo as keyof typeof TRIBUTOS].codigo, 'texto'],
+    ['Fornecedor', (i) => i.fornecedor], ['CNPJ', (i) => i.cnpj, 'texto'], ['Nota', (i) => i.titulo.documento, 'texto'], ['Descrição', (i) => i.titulo.descricao],
+    ['Emissão', (i) => i.titulo.emissao], ['Pagamento', (i) => i.titulo.pago_em], ['Base', (i) => i.base], ['Alíquota (%)', (i) => i.aliquota], ['Retido', (i) => i.valor],
+    ['Guia', (i) => i.guia && i.guia.situacao !== 'cancelado' ? i.guia.documento : '', 'texto'], ['Situação da guia', (i) => (i.guia && i.guia.situacao !== 'cancelado' ? i.guia.situacao : 'pendente')]];
+  await registrar(db, ctx, 'retencoes_pagar', { competencia }, r.itens.length);
+  return { nome: `ligasystem-retencoes-pagar-${competencia}.csv`, csv: paraCsv(cols, r.itens), linhas: r.itens.length };
 }

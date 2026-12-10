@@ -15,7 +15,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
-import { cancelarTitulo, lancarTitulo } from './contasPagar.js';
+import { cancelarTitulo, lancarTitulo, retencoesSchema } from './contasPagar.js';
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
@@ -43,6 +43,7 @@ export const previaSchema = z.object({ competencia, profissional_id: z.string().
 export const apurarSchema = z.object({
   competencia, vencimento: dia,
   profissionais: z.array(z.string().uuid()).min(1).max(500).optional(),   // sem a lista: todos com valor a pagar
+  retencoes: retencoesSchema.optional(),                                  // médico PJ: IRRF, CSRF, ISS… sobre o bruto (ADR-081)
 });
 export const listaApuracoesSchema = z.object({ competencia: competencia.optional(), profissional_id: z.string().uuid().optional() });
 export const cancelarApuracaoSchema = z.object({ motivo: z.string().trim().min(5).max(300) });
@@ -192,7 +193,8 @@ export async function apurar(db: Db, ctx: Ctx, b: z.infer<typeof apurarSchema>) 
     if (jaApurados.has(p.profissional_id)) continue;
     if (p.total <= 0) { semValor.push({ profissional_id: p.profissional_id, profissional: p.profissional, total: p.total }); continue; }
     const t = await lancarTitulo(db, ctx, { descricao: `Honorários ${mmaa(b.competencia)} · ${p.profissional}`, categoria: 'servicos',
-                                            documento: `HON-${b.competencia}`, valor: p.total, vencimento: b.vencimento, parcelas: 1 });
+                                            documento: `HON-${b.competencia}`, valor: p.total, vencimento: b.vencimento, parcelas: 1,
+                                            retencoes: b.retencoes });
     const payable = t.titulos[0].id;
     const { rows: [s] } = await db.query(
       `INSERT INTO fee_statements (tenant_id, professional_id, competence, total, item_count, due_date, payable_id, created_by)
@@ -205,7 +207,8 @@ export async function apurar(db: Db, ctx: Ctx, b: z.infer<typeof apurarSchema>) 
       [ctx.tenantId, s.id, JSON.stringify(p.itens.map((i) => ({ conta: i.conta_id, regra: i.regra_id, base: i.base, base_valor: i.base_valor, valor: i.valor })))]);
     await audit(db, ctx, { entity: 'fee_statement', entityId: s.id, action: 'apuracao_honorarios', newStatus: 'fechado',
                            diff: { profissional: p.profissional, competencia: b.competencia, atendimentos: p.itens.length, total: p.total.toFixed(2), titulo: payable } });
-    criadas.push({ id: s.id, profissional_id: p.profissional_id, profissional: p.profissional, atendimentos: p.itens.length, total: p.total, titulo_id: payable });
+    criadas.push({ id: s.id, profissional_id: p.profissional_id, profissional: p.profissional, atendimentos: p.itens.length, total: p.total, titulo_id: payable,
+                  liquido: t.titulos[0].valor, retencoes: t.titulos[0].retencoes });
   }
   return { competencia: b.competencia, apuracoes: criadas, total: r2(criadas.reduce((s, c) => s + c.total, 0)), sem_valor: semValor,
            ja_apurados: ja.map((x: any) => x.name) };

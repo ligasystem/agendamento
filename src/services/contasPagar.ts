@@ -13,6 +13,12 @@ const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
 const valor = z.number().positive().max(100_000_000).multipleOf(0.01);
 export const CATEGORIAS = ['materiais', 'medicamentos', 'servicos', 'utilidades', 'impostos', 'pessoal', 'outros'] as const;
 
+const pct = z.number().positive().max(30).multipleOf(0.01);
+export const retencoesSchema = z.object({ irrf: pct.optional(), csrf: pct.optional(), inss: pct.optional(), iss: pct.optional() });
+export type Tributo = keyof z.infer<typeof retencoesSchema>;
+/** IRRF e CSRF de até R$ 10 não são retidos (Lei 9.430/96, art. 67; Lei 10.833/03, art. 31, § 3º). */
+export const DISPENSA_ATE = 10;
+
 export const tituloSchema = z.object({
   descricao: z.string().trim().min(3).max(200),
   categoria: z.enum(CATEGORIAS),
@@ -21,6 +27,8 @@ export const tituloSchema = z.object({
   valor,
   vencimento: dia,
   parcelas: z.number().int().min(1).max(24).default(1),         // valor = total; parcelas mensais a partir do vencimento
+  emissao: dia.optional(),                                         // emissão da nota (competência do INSS e do ISS retidos)
+  retencoes: retencoesSchema.optional(),                           // % sobre o valor (bruto); o título sai pelo líquido (ADR-081)
 });
 export const doPedidoSchema = z.object({
   parcelas: z.number().int().min(1).max(24).default(1),
@@ -56,7 +64,9 @@ export function parcelar(total: number, n: number) {
 
 const SELECT = `
   SELECT t.*, to_char(t.due_date, 'YYYY-MM-DD') AS venc, to_char(t.paid_on, 'YYYY-MM-DD') AS pago_em,
-         s.name AS fornecedor, o.code AS pedido
+         s.name AS fornecedor, o.code AS pedido, to_char(t.issued_on, 'YYYY-MM-DD') AS emissao_d,
+         (SELECT json_agg(json_build_object('tributo', w.tax, 'aliquota', w.rate::float, 'base', w.base::float, 'valor', w.amount::float, 'guia_id', w.guide_id) ORDER BY w.tax)
+            FROM payable_withholdings w WHERE w.payable_id = t.id AND w.active) AS retencoes_j
     FROM payables t LEFT JOIN suppliers s ON s.id = t.supplier_id LEFT JOIN purchase_orders o ON o.id = t.purchase_order_id`;
 
 function visao(t: any, hoje: string) {
@@ -69,6 +79,8 @@ function visao(t: any, hoje: string) {
     vencido: t.status === 'aberto' && dias < 0, dias_para_vencer: t.status === 'aberto' ? dias : null,
     pagamento: t.status === 'pago' ? { data: t.pago_em, valor: Number(t.paid_amount), forma: t.payment_method, comprovante: t.payment_ref, por: t.paid_by } : null,
     motivo_cancelamento: t.cancel_reason, lancado_por: t.created_by,
+    bruto: t.gross_amount === null || t.gross_amount === undefined ? null : Number(t.gross_amount), emissao: t.emissao_d ?? null, retencoes: t.retencoes_j ?? [],
+    guia_retencao: t.withholding_tax ? { tributo: t.withholding_tax, competencia: t.withholding_competence } : null,
   };
 }
 
@@ -136,12 +148,37 @@ async function devolver(db: Db, ctx: Ctx, ids: string[]) {
   return { titulos: rows.map((t: any) => visao(t, hojeLocal(ctx))) };
 }
 
-export async function lancarTitulo(db: Db, ctx: Ctx, b: z.infer<typeof tituloSchema>) {
+/** Retenções da nota: valor por tributo (centavos arredondados), com IRRF e CSRF de até R$ 10 dispensados. */
+export function calcularRetencoes(bruto: number, r: z.infer<typeof retencoesSchema> = {}) {
+  const retidas: { tributo: Tributo; aliquota: number; base: number; valor: number }[] = [], dispensadas: typeof retidas = [];
+  for (const k of ['irrf', 'csrf', 'inss', 'iss'] as Tributo[]) {
+    const aliq = r[k];
+    if (!aliq) continue;
+    const item = { tributo: k, aliquota: aliq, base: bruto, valor: Math.round(bruto * aliq) / 100 };
+    if (item.valor <= 0 || ((k === 'irrf' || k === 'csrf') && item.valor <= DISPENSA_ATE)) dispensadas.push(item); else retidas.push(item);
+  }
+  return { retidas, dispensadas, total: Math.round(retidas.reduce((s, x) => s + x.valor * 100, 0)) / 100 };
+}
+
+export async function lancarTitulo(db: Db, ctx: Ctx, b: z.input<typeof tituloSchema>) {
   if (b.fornecedor_id && !(await db.query(`SELECT 1 FROM suppliers WHERE id = $1`, [b.fornecedor_id])).rowCount) throw notFound('Fornecedor');
+  const parcelas = b.parcelas ?? 1;
+  const ret = calcularRetencoes(b.valor, b.retencoes);
+  if (ret.retidas.length && parcelas > 1) throw new AppError(422, 'RETENCAO_PARCELADA', 'Nota com retenção na fonte é lançada em parcela única');
+  const liquido = Math.round((b.valor - ret.total) * 100) / 100;
+  if (liquido <= 0) throw new AppError(422, 'RETENCAO_MAIOR_QUE_VALOR', 'As retenções não podem consumir o valor da nota');
   const ids = await inserirParcelas(db, ctx, { fornecedor: b.fornecedor_id ?? null, pedido: null, categoria: b.categoria, descricao: b.descricao,
-    documento: b.documento ?? null, total: b.valor, vencimento: b.vencimento, parcelas: b.parcelas });
-  await audit(db, ctx, { entity: 'payable', entityId: ids[0], action: 'lancamento', newStatus: 'aberto', diff: { ...b, titulos: ids.length } });
-  return devolver(db, ctx, ids);
+    documento: b.documento ?? null, total: liquido, vencimento: b.vencimento, parcelas });
+  const emissao = b.emissao ?? (ret.retidas.length ? hojeLocal(ctx) : null);
+  if (emissao || ret.retidas.length)
+    await db.query(`UPDATE payables SET issued_on = $2, gross_amount = $3 WHERE id = ANY($1)`, [ids, emissao, ret.retidas.length ? b.valor : null]);
+  if (ret.retidas.length)
+    await db.query(`INSERT INTO payable_withholdings (tenant_id, payable_id, tax, rate, base, amount)
+                    SELECT $1, $2, x.tributo, x.aliquota, x.base, x.valor FROM jsonb_to_recordset($3::jsonb) AS x(tributo text, aliquota numeric, base numeric, valor numeric)`,
+                   [ctx.tenantId, ids[0], JSON.stringify(ret.retidas)]);
+  await audit(db, ctx, { entity: 'payable', entityId: ids[0], action: 'lancamento', newStatus: 'aberto',
+                         diff: { ...b, titulos: ids.length, ...(ret.retidas.length ? { liquido, retido: ret.total } : {}) } });
+  return { ...(await devolver(db, ctx, ids)), retencoes_dispensadas: ret.dispensadas };
 }
 
 export async function lancarDoPedido(db: Db, ctx: Ctx, orderId: string, b: z.infer<typeof doPedidoSchema>) {
@@ -181,6 +218,15 @@ export async function pagarTitulo(db: Db, ctx: Ctx, id: string, b: z.infer<typeo
 export async function cancelarTitulo(db: Db, ctx: Ctx, id: string, b: z.infer<typeof cancelarTituloSchema>) {
   const t = await obter(db, id, true);
   if (t.status !== 'aberto') throw new AppError(409, 'TITULO_NAO_ABERTO', `O título já está ${t.status}`);
+  if (t.withholding_tax) {
+    // guia de retenção cancelada: as retenções voltam a pendentes, para a próxima guia
+    await db.query(`UPDATE payable_withholdings SET guide_id = NULL WHERE guide_id = $1`, [id]);
+  } else {
+    const { rows: emGuia } = await db.query(
+      `SELECT g.document FROM payable_withholdings w JOIN payables g ON g.id = w.guide_id WHERE w.payable_id = $1 AND w.active AND g.status <> 'cancelado'`, [id]);
+    if (emGuia.length) throw new AppError(409, 'RETENCAO_EM_GUIA', `A retenção desta nota já está na guia ${emGuia.map((g: any) => g.document).join(', ')}: cancele a guia antes`);
+    await db.query(`UPDATE payable_withholdings SET active = false WHERE payable_id = $1`, [id]);
+  }
   await db.query(`UPDATE payables SET status = 'cancelado', cancel_reason = $2 WHERE id = $1`, [id, b.motivo]);
   await audit(db, ctx, { entity: 'payable', entityId: id, action: 'cancelamento', oldStatus: 'aberto', newStatus: 'cancelado', reason: b.motivo });
   return visao(await obter(db, id), hojeLocal(ctx));

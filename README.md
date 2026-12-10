@@ -139,6 +139,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Tipos de regra: % do valor previsto (produção), valor fixo por atendimento ou % do que o hospital recebeu, já sem a glosa.
   - A apuração do mês lança um título por profissional em contas a pagar, com o extrato por atendimento e a planilha.
   - O que é pago pelo recebido entra só pela diferença, e o estorno vira desconto. Cancelamento só pelo admin. Ver ADR-080.
+- **Retenções na fonte:** a nota de serviço PJ entra pelo bruto, com IRRF, PIS/COFINS/CSLL, INSS e ISS retidos, e o título sai pelo líquido.
+  - IRRF e CSRF de até R$ 10 são dispensados.
+  - "Gerar guias" lança um título de impostos por tributo e competência: IRRF e CSRF pelo mês do pagamento, INSS e ISS pelo mês da emissão.
+  - Relatório e planilha com o CNPJ do fornecedor, e a contabilidade com o "retido a recolher". Ver ADR-081.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
