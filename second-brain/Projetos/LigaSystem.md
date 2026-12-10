@@ -216,6 +216,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] DMED: responsável financeiro do paciente (CPF cifrado), prévia do ano com pendências e arquivo no leiaute do PGD Dmed → [[ADR-084 DMED]]
 - [x] Cobrança de particulares: carteira por idade, contatos e promessas, lembrete pelo LigaZap, régua e desconto negociado → [[ADR-085 Cobrança de particulares]]
 - [ ] LigaZap: assinar o evento `billing.reminder` e enviar a `mensagem_whatsapp` ao paciente
+- [x] LGPD: pedidos do titular com prazo e identidade, resposta do encarregado, guarda do prontuário, consentimentos e relatório do titular → [[ADR-086 LGPD - pedidos do titular e consentimentos]]
+- [ ] Em produção, nomear o encarregado (DPO), publicar o canal de atendimento ao titular e treinar a recepção para registrar os pedidos na aba LGPD
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

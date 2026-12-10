@@ -56,6 +56,7 @@ import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as dmed from '../services/dmed.js';
 import * as cob from '../services/cobranca.js';
+import * as lgpd from '../services/lgpd.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -810,6 +811,36 @@ api.post('/payables/from-order/:id', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = doPedidoSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => lancarDoPedido(db, req.ctx, id, b)));
+}));
+// LGPD (ADR-086): pedidos do titular (recepção registra, admin responde), consentimentos e relatório do titular
+api.get('/privacy/requests', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const q = lgpd.listaPedidosSchema.parse(req.query);
+  res.json(await tx(req, (db) => lgpd.listarPedidos(db, req.ctx, q)));
+}));
+api.post('/privacy/requests', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const b = lgpd.pedidoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lgpd.registrarPedido(db, req.ctx, b)));
+}));
+api.get('/privacy/requests/:id', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => lgpd.verPedido(db, req.ctx, id)));
+}));
+api.post('/privacy/requests/:id/answer', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = lgpd.respostaSchema.parse(req.body);
+  res.json(await tx(req, (db) => lgpd.responderPedido(db, req.ctx, id, b)));
+}));
+api.get('/privacy/patients/:prontuario/consents', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  res.json(await tx(req, (db) => lgpd.consentimentos(db, String(req.params.prontuario))));
+}));
+api.post('/privacy/patients/:prontuario/consents', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const b = lgpd.consentimentoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => lgpd.registrarConsentimento(db, req.ctx, String(req.params.prontuario), b)));
+}));
+api.get('/privacy/patients/:prontuario/report', allow('admin'), h(async (req, res) => {
+  const r = await tx(req, (db) => lgpd.relatorioTitular(db, req.ctx, String(req.params.prontuario)));
+  if (req.query.download) res.set('content-disposition', `attachment; filename="dados-titular-${String(req.params.prontuario).replace(/[^\w-]/g, '')}.json"`);
+  res.json(r);
 }));
 // cobrança de particulares (ADR-085): carteira, contatos e promessas, lembrete pelo LigaZap, régua e desconto
 api.get('/collections', allow('faturamento'), h(async (req, res) => {

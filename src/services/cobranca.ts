@@ -6,7 +6,8 @@
  *    vencida com saldo em aberto aparece como "promessa quebrada".
  *  - Lembrete pelo LigaZap (`billing.reminder`, com `mensagem_whatsapp`): sem nome de procedimento nem diagnóstico (só
  *    valor e datas), no máximo um a cada 3 dias por paciente. A régua envia de uma vez para quem deve há N dias ou mais,
- *    sem lembrete no intervalo, sem promessa em dia e sem contestação; com `simular`, só lista.
+ *    sem lembrete no intervalo, sem promessa em dia e sem contestação; com `simular`, só lista. Quem se opôs a mensagens
+ *    não essenciais pelo WhatsApp (LGPD, ADR-086) não recebe lembrete.
  *  - Desconto negociado no atendimento pendente (faturamento até 30% do valor; acima, só o admin), com motivo.
  */
 import { z } from 'zod';
@@ -15,6 +16,7 @@ import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
 import { enqueue } from './outbox.js';
+import { semConsentimento } from './lgpd.js';
 
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
 const hojeDe = (ctx: Ctx) => new Date().toLocaleDateString('sv-SE', { timeZone: ctx.timezone });
@@ -169,6 +171,8 @@ export async function enviarLembrete(db: Db, ctx: Ctx, prontuario: string) {
   const [d] = await devedores(db, ctx, p.id);
   if (!d) throw new AppError(422, 'SEM_DIVIDA', 'O paciente não tem atendimento particular em aberto');
   if (!p.phone_whatsapp) throw new AppError(422, 'SEM_WHATSAPP', 'Paciente sem WhatsApp cadastrado');
+  if ((await semConsentimento(db, [p.id], 'whatsapp_nao_essencial')).size)
+    throw new AppError(422, 'OPOSICAO_WHATSAPP', 'O paciente se opôs a mensagens não essenciais pelo WhatsApp (LGPD): cobre por outro canal');
   if (d.ultimo_lembrete && Date.now() - new Date(d.ultimo_lembrete).getTime() < INTERVALO_LEMBRETE_DIAS * 864e5)
     throw new AppError(409, 'LEMBRETE_RECENTE', `Já houve lembrete nos últimos ${INTERVALO_LEMBRETE_DIAS} dias`);
   const msg = await lembrar(db, ctx, d, p.phone_whatsapp);
@@ -180,7 +184,8 @@ export async function regua(db: Db, ctx: Ctx, b: z.infer<typeof reguaSchema>) {
   if (!b.simular) await db.query(`SELECT pg_advisory_xact_lock(hashtext('cobranca:regua:' || $1))`, [ctx.tenantId]);
   const todos = await devedores(db, ctx);
   const corte = Date.now() - b.intervalo_dias * 864e5;
-  const motivo = (d: (typeof todos)[number]) => (d.dias < b.dias_minimos ? 'recente' : !d.tem_whatsapp ? 'sem_whatsapp' : d.contestacao ? 'contestacao'
+  const oposicao = await semConsentimento(db, todos.map((d) => d.paciente_id), 'whatsapp_nao_essencial');
+  const motivo = (d: (typeof todos)[number]) => (d.dias < b.dias_minimos ? 'recente' : !d.tem_whatsapp ? 'sem_whatsapp' : oposicao.has(d.paciente_id) ? 'oposicao_lgpd' : d.contestacao ? 'contestacao'
     : d.promessa?.situacao === 'em_dia' ? 'promessa_em_dia' : d.ultimo_lembrete && new Date(d.ultimo_lembrete).getTime() > corte ? 'lembrete_recente' : null);
   const alvo = todos.filter((d) => !motivo(d));
   const fora: Record<string, number> = {};

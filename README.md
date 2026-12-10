@@ -159,6 +159,11 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Contatos de cobrança com resultado e promessa de pagamento (em dia ou quebrada); recepção e faturamento registram.
   - Lembrete pelo WhatsApp (evento `billing.reminder` para o LigaZap), só com valor e datas, no máximo um a cada 3 dias; a régua envia de uma vez, com simulação.
   - Desconto negociado no atendimento pendente (faturamento até 30%; acima, o admin), com motivo. Ver ADR-085.
+- **LGPD:** pedidos do titular (confirmação, acesso, correção, eliminação, portabilidade, revogação, oposição…) com protocolo e prazo de 15 dias.
+  - A recepção registra e confere a identidade (titular, responsável legal ou procurador); o encarregado (admin) responde, e negar exige o fundamento.
+  - Eliminação mostra a guarda obrigatória do prontuário (20 anos desde o último registro, Lei 13.787/2018); o sistema não apaga dados clínicos.
+  - Consentimentos por finalidade não essencial; a oposição ao WhatsApp não essencial tira o paciente dos lembretes de cobrança.
+  - Relatório do titular (JSON) com cadastro, atendimentos, compartilhamentos e histórico de acesso e alteração. Ver ADR-086.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
