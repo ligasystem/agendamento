@@ -60,6 +60,7 @@
         <button data-tab="bpa" data-apac-fat>SUS BPA</button>
         <button data-tab="fatpainel" data-apac-fat>Painel do faturamento</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
+        <button data-tab="glanalise" data-apac-fat>Análise de glosas</button>
         <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
@@ -551,6 +552,27 @@
         <div id="fpAlertas"></div>
         <h3 class="mn-h">Por convênio</h3>
         <div id="fpConv"></div>
+      </section>
+      <!-- ANÁLISE DE GLOSAS (ADR-068) -->
+      <section id="tab-glanalise" class="tab" hidden>
+        <div class="toolbar">
+          <select id="gaConvenio" aria-label="Convênio"><option value="">Todos os convênios</option></select>
+          <label class="inline">Faturado de <input type="date" id="gaDe"></label>
+          <label class="inline">até <input type="date" id="gaAte"></label>
+          <button id="gaRefresh">Atualizar</button>
+        </div>
+        <div id="gaResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Motivos de glosa (Tabela 38 da TUSS), do maior valor ao menor</h3>
+        <p class="muted small">Os motivos marcados com ★ somam 80% do valor glosado: comece por eles.</p>
+        <div id="gaMotivos"></div>
+        <h3 class="mn-h">Por convênio</h3>
+        <div id="gaConv"></div>
+        <h3 class="mn-h">Por procedimento</h3>
+        <div id="gaProc"></div>
+        <h3 class="mn-h">Por profissional</h3>
+        <div id="gaProf"></div>
+        <h3 class="mn-h">Por mês de faturamento</h3>
+        <div id="gaMes"></div>
       </section>
       <section id="tab-glosas" class="tab" hidden>
         <div class="toolbar">

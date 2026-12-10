@@ -4211,6 +4211,51 @@ async function main() {
           Array.isArray(pn.body?.alertas?.lotes_sem_protocolo) && Array.isArray(pn.body.alertas.recursos_sem_protocolo) && Array.isArray(pn.body.alertas.travados_autorizacao.itens));
     const pf = await call('faturamento', 'GET', `/api/v1/faturamento/painel?convenio_id=${uni.id}`);
     check('filtro por convênio', pf.body?.por_convenio?.length === 1 && pf.body.por_convenio[0].id === uni.id && pf.body.total.faturado === pf.body.por_convenio[0].faturado, pf.body?.por_convenio?.map((c: any) => c.nome));
+
+    section('98m. Análise de glosas: motivo (Tabela 38), convênio, procedimento, profissional e mês, com sugestões');
+    check('recepção não vê a análise de glosas → 403', (await call('recepcao', 'GET', '/api/v1/faturamento/glosas/analise')).status === 403);
+    check('análise: período invertido → 422', (await call('faturamento', 'GET', '/api/v1/faturamento/glosas/analise?de=2026-12-31&ate=2026-01-01')).body?.erro?.codigo === 'PERIODO_INVALIDO');
+    // uma conta de convênio com saldo: 4 glosas de 1801 (3 revertidas, 1 aberta), 3 de 1806 (mantidas) e 3 de 1001 (administrativa, aceitas)
+    const alvo = (await q1(`SELECT a.protocol, f.insurer_id, a.procedure_id, a.professional_id FROM financial_records f
+         JOIN appointments a ON a.id = f.appointment_id JOIN insurers i ON i.id = f.insurer_id AND i.kind = 'convenio'
+        WHERE f.status = 'faturado' AND f.amount_expected - coalesce((SELECT sum(x.paid_amount) FROM insurer_payment_items x WHERE x.financial_record_id = f.id), 0)
+              - coalesce((SELECT sum(d.amount) FROM claim_denials d WHERE d.financial_record_id = f.id), 0) >= 10
+          AND f.billed_at > now() - interval '300 days' LIMIT 1`))[0];
+    const novaGlosa = async (codigo: string, categoria: string) => (await call('faturamento', 'POST', '/api/v1/denials',
+      { atendimento: alvo.protocol, categoria, codigo_tiss: codigo, motivo: `Teste ${codigo}`, valor: 1 })).body;
+    const decidir = async (id: string, resultado: string) => {
+      await call('faturamento', 'POST', `/api/v1/denials/${id}/appeal`, { justificativa: 'Recurso de teste da análise de glosas' });
+      return call('faturamento', 'POST', `/api/v1/denials/${id}/decision`, { resultado });
+    };
+    for (let k = 0; k < 3; k++) { const g = await novaGlosa('1801', 'tecnica'); await decidir(g.id, 'revertida'); }
+    await novaGlosa('1801', 'tecnica');
+    for (let k = 0; k < 3; k++) { const g = await novaGlosa('1806', 'tecnica'); await decidir(g.id, 'mantida'); }
+    for (let k = 0; k < 3; k++) { const g = await novaGlosa('1001', 'administrativa'); await call('faturamento', 'POST', `/api/v1/denials/${g.id}/accept`, { motivo: 'carteira errada' }); }
+    const an = await call('faturamento', 'GET', `/api/v1/faturamento/glosas/analise?convenio_id=${alvo.insurer_id}`);
+    const mot = (c: string) => an.body?.motivos?.find((m: any) => m.codigo === c);
+    const m1801 = mot('1801'), m1806 = mot('1806'), m1001 = mot('1001');
+    check('motivo com a descrição oficial da Tabela 38, glosado, recorridas e taxa de reversão',
+          an.status === 200 && m1801?.descricao === 'PROCEDIMENTO INVÁLIDO' && m1801.glosas === 4 && m1801.glosado === 4 && m1801.recorridas === 3
+          && m1801.decididas === 3 && m1801.taxa_reversao === 100 && m1801.recuperado === 3 && m1801.em_disputa === 1, m1801);
+    check('sugestão: recorrer o motivo que costuma ser revertido e tem glosa em aberto', m1801?.sugestoes?.some((x: any) => x.tipo === 'recorrer'), m1801?.sugestoes);
+    check('sugestão: não insistir no motivo que os recursos não revertem', m1806?.taxa_reversao === 0 && m1806.perdido === 3
+          && m1806.sugestoes.some((x: any) => x.tipo === 'nao_insistir') && !m1806.sugestoes.some((x: any) => x.tipo === 'recorrer'), m1806);
+    check('sugestão: corrigir na origem o motivo administrativo recorrente; aceitas sem recurso contadas',
+          m1001?.categoria === 'administrativa' && m1001.aceitas_sem_recurso.glosas === 3 && m1001.perdido === 3
+          && m1001.sugestoes.some((x: any) => x.tipo === 'corrigir_na_origem'), m1001);
+    const somaMot = Math.round(an.body.motivos.reduce((s: number, m: any) => s + m.glosado, 0) * 100) / 100;
+    check('motivos somam o glosado total, do maior ao menor, e o primeiro entra no Pareto',
+          somaMot === an.body.total.glosado && an.body.motivos.every((m: any, k: number, xs: any[]) => k === 0 || xs[k - 1].glosado >= m.glosado)
+          && an.body.motivos[0].pareto === true && an.body.total.taxa_glosa > 0, [somaMot, an.body?.total]);
+    const proc = an.body?.por_procedimento?.find((x: any) => x.id === alvo.procedure_id);
+    check('por procedimento: faturado, glosado, taxa de glosa e motivo principal', proc && proc.glosado >= 10 && proc.faturado > 0
+          && proc.taxa_glosa === Math.round((proc.glosado / proc.faturado) * 10000) / 100 && proc.motivo_principal?.codigo && proc.motivo_principal.descricao, proc);
+    check('por profissional e por mês somam o mesmo glosado do total',
+          Math.round(an.body.por_profissional.reduce((s: number, x: any) => s + x.glosado, 0) * 100) / 100 === an.body.total.glosado
+          && Math.round(an.body.por_mes.reduce((s: number, x: any) => s + x.glosado, 0) * 100) / 100 === an.body.total.glosado
+          && an.body.por_mes.every((x: any, k: number, xs: any[]) => k === 0 || xs[k - 1].mes < x.mes), [an.body?.por_mes, an.body?.total?.glosado]);
+    check('por convênio: só o filtrado', an.body?.por_convenio?.length === 1 && an.body.por_convenio[0].id === alvo.insurer_id
+          && an.body.por_convenio[0].glosado === an.body.total.glosado, an.body?.por_convenio);
   }
 
   section('99. Desempenho: consultas por leitura');
