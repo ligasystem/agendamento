@@ -202,6 +202,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Retenções na fonte na contabilidade (lançamento, estorno ao refazer, plano completado) e relatório por convênio → [[ADR-070 Retenções na fonte na contabilidade]]
 - [x] Planilhas (CSV) do painel do faturamento, análise de glosas, extrato conciliado e retenções, com auditoria → [[ADR-071 Planilhas das telas financeiras]]
 - [x] Planilhas da contabilidade (diário, balancete, razão, DRE e balanço) para o contador → [[ADR-072 Planilhas da contabilidade]]
+- [x] Fluxo de caixa pelo banco: saldo inicial do extrato, crédito na data do banco e prazo pela mediana de 12 meses → [[ADR-073 Fluxo de caixa pelo banco]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]

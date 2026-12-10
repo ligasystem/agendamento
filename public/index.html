@@ -488,10 +488,10 @@
         <div class="toolbar">
           <label class="inline">De <input type="date" id="fxDe"></label>
           <label class="inline">até <input type="date" id="fxAte"></label>
-          <label class="inline">Saldo inicial (R$) <input type="text" id="fxSaldo" inputmode="decimal" placeholder="0,00" style="width:8rem"></label>
+          <label class="inline">Saldo inicial (R$) <input type="text" id="fxSaldo" inputmode="decimal" placeholder="do banco" title="Em branco: o saldo das contas bancárias no início do período" style="width:8rem"></label>
           <button id="fxRefresh" class="primary">Atualizar</button>
         </div>
-        <p class="muted small">Realizado até hoje; daqui em diante, previsto: contas a pagar pelo vencimento e convênio pelo prazo médio que ele leva para pagar. O que já está atrasado fica fora da curva.</p>
+        <p class="muted small">Realizado até hoje; daqui em diante, previsto: contas a pagar pelo vencimento e convênio pelo prazo que ele leva para pagar (mediana dos últimos 12 meses, pela data em que o crédito caiu no banco quando o repasse está conciliado). Saldo inicial em branco: o das contas bancárias. O que já está atrasado fica fora da curva.</p>
         <div id="fxResumo" class="ld-resumo"></div>
         <div id="fxGrafico" class="fx-grafico"></div>
         <div class="fx-col">

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError } from '../lib/errors.js';
+import { DATA_CREDITO } from './fluxoCaixa.js';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
 export const painelSchema = z.object({ de: dia.optional(), ate: dia.optional(), convenio_id: z.string().uuid().optional() });
@@ -86,12 +87,12 @@ export async function painel(db: Db, ctx: Ctx, q: z.infer<typeof painelSchema>) 
     etapas: Object.fromEntries(ETAPAS.map((e) => [e, { contas: x.etapas[e].contas, valor: r2(x.etapas[e].valor) }])),
   });
 
-  // prazo médio de recebimento (faturamento → crédito), pelas contas pagas no período
+  // prazo médio de recebimento (faturamento → crédito, pela data do banco quando conciliado), pelas contas pagas no período
   const { rows: prazos } = await db.query(
-    `SELECT f.insurer_id, round(avg(ip.credit_date - (f.billed_at AT TIME ZONE $1)::date))::int AS dias, count(DISTINCT f.id)::int AS contas
+    `SELECT f.insurer_id, round(avg(${DATA_CREDITO()} - (f.billed_at AT TIME ZONE $1)::date))::int AS dias, count(DISTINCT f.id)::int AS contas
        FROM insurer_payment_items pi JOIN insurer_payments ip ON ip.id = pi.payment_id AND ip.status = 'registrado'
        JOIN financial_records f ON f.id = pi.financial_record_id JOIN insurers i ON i.id = f.insurer_id AND i.kind = 'convenio'
-      WHERE ip.credit_date BETWEEN $2::date AND $3::date AND ($4::uuid IS NULL OR f.insurer_id = $4)
+      WHERE ${DATA_CREDITO()} BETWEEN $2::date AND $3::date AND ($4::uuid IS NULL OR f.insurer_id = $4)
       GROUP BY ROLLUP (f.insurer_id)`, [ctx.timezone, de, ate, conv]);
   const prazo = new Map(prazos.map((p) => [p.insurer_id ?? 'total', { dias: p.dias, contas: p.contas }]));
 

@@ -1433,7 +1433,8 @@ $('#glNova').onclick = run(async () => {
 const CATEGORIA_CONTA = { materiais: 'Materiais', medicamentos: 'Medicamentos', servicos: 'Serviços', utilidades: 'Água, luz, telefone',
                           impostos: 'Impostos e taxas', pessoal: 'Pessoal', outros: 'Outros' };
 const FORMA_PAG = [['pix', 'Pix'], ['boleto', 'Boleto'], ['transferencia', 'Transferência'], ['cartao', 'Cartão'], ['dinheiro', 'Dinheiro']];
-const reaisCampo = (v) => Number(String(v).replace(',', '.'));
+// valor digitado em reais: aceita 1234,56, 1.234,56 e 1234.56 (com vírgula, o ponto é separador de milhar)
+const reaisCampo = (v) => { const t = String(v).trim().replace(/^R\$\s*/, ''); return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); };
 let cpCache = null;
 const loadPayables = run(async () => {
   const qs = new URLSearchParams({ situacao: $('#cpSituacao').value });
@@ -2338,11 +2339,15 @@ const loadCashFlow = run(async () => {
   if ($('#fxDe').value) qs.set('de', $('#fxDe').value);
   if ($('#fxAte').value) qs.set('ate', $('#fxAte').value);
   const saldo = $('#fxSaldo').value.trim();
-  if (saldo) qs.set('saldo_inicial', String(reaisCampo(saldo)));
+  if (saldo) { const v = reaisCampo(saldo); if (!Number.isFinite(v)) throw new Error('Saldo inicial inválido: use 1.234,56'); qs.set('saldo_inicial', String(v)); }
   const r = await api('GET', `/cash-flow?${qs}`);
   $('#fxDe').value = r.periodo.de; $('#fxAte').value = r.periodo.ate;
   const s = r.resumo, at = s.atrasado;
-  $('#fxResumo').innerHTML = `<div><b>${brl(s.realizado.entradas)}</b>entradas realizadas</div><div><b>${brl(s.realizado.saidas)}</b>saídas realizadas</div>
+  const so = r.saldo_inicial_origem;
+  const soTxt = so.origem === 'informado' ? 'informado' : so.origem === 'nenhum' ? 'sem conta bancária: informe o saldo'
+    : `${so.contas.map((c) => `${esc(c.apelido)}${c.extrato_ate ? ` (extrato até ${diaBR(c.extrato_ate)})` : ''}`).join(', ')}${so.contas_abertas_depois.length ? ` · fora: ${so.contas_abertas_depois.map(esc).join(', ')} (aberta depois)` : ''}`;
+  $('#fxResumo').innerHTML = `<div class="${so.origem === 'nenhum' ? 'warn' : ''}"><b>${brl(r.saldo_inicial)}</b>saldo inicial em ${diaBR(r.periodo.de)} · ${soTxt}</div>
+    <div><b>${brl(s.realizado.entradas)}</b>entradas realizadas</div><div><b>${brl(s.realizado.saidas)}</b>saídas realizadas</div>
     <div><b>${brl(s.previsto.entradas)}</b>entradas previstas</div><div><b>${brl(s.previsto.saidas)}</b>saídas previstas</div>
     <div class="${s.saldo_final_previsto < 0 ? 'err' : ''}"><b>${brl(s.saldo_final_previsto)}</b>saldo previsto em ${diaBR(r.periodo.ate)}</div>
     <div class="${s.menor_saldo.valor < 0 ? 'err' : ''}"><b>${brl(s.menor_saldo.valor)}</b>menor saldo (${diaBR(s.menor_saldo.data)})</div>
@@ -2361,7 +2366,8 @@ const loadCashFlow = run(async () => {
     ['Saldo do dia', (d) => fxValor(Math.round((d.entradas_realizadas + d.entradas_previstas - d.saidas_realizadas - d.saidas_previstas) * 100) / 100)],
     ['Saldo acumulado', (d) => `<b>${fxValor(d.saldo_acumulado)}</b>`],
   ], mov);
-  $('#fxPrazos').innerHTML = table([['Convênio', (p) => esc(p.convenio)], ['Prazo médio', (p) => `${p.prazo_dias} dia(s)`], ['Base', (p) => `<span class="muted">${esc(p.base)}</span>`]], r.prazos_convenio);
+  $('#fxPrazos').innerHTML = table([['Convênio', (p) => esc(p.convenio)], ['Prazo (mediana)', (p) => `<b>${p.prazo_dias} dia(s)</b>`],
+    ['Média', (p) => (p.media_dias == null ? '—' : `${p.media_dias} dia(s)`)], ['Base', (p) => `<span class="muted">${esc(p.base)}</span>`]], r.prazos_convenio);
 });
 // saldo acumulado: uma linha, cheia no realizado e tracejada no previsto, com a linha do zero e dica ao passar o mouse
 function fxGrafico(r) {
