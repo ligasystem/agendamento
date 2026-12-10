@@ -214,7 +214,10 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Recebíveis de cartão: maquininha com taxa e prazo, recebível por parcela, conciliação do crédito, fluxo pelo líquido e contabilidade → [[ADR-082 Recebíveis de cartão]]
 - [x] Antecipação de recebíveis de cartão: simulação, desconto em reais ou taxa ao mês, crédito único conciliado, cancelamento e despesa de antecipação → [[ADR-083 Antecipação de recebíveis de cartão]]
 - [x] DMED: responsável financeiro do paciente (CPF cifrado), prévia do ano com pendências e arquivo no leiaute do PGD Dmed → [[ADR-084 DMED]]
+- [x] Cobrança de particulares: carteira por idade, contatos e promessas, lembrete pelo LigaZap, régua e desconto negociado → [[ADR-085 Cobrança de particulares]]
+- [ ] LigaZap: assinar o evento `billing.reminder` e enviar a `mensagem_whatsapp` ao paciente
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
+- [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]

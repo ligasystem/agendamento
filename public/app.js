@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, cobranca: loadCollections, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5252,6 +5252,82 @@ async function crForm(m) {
   toast(m ? 'Maquininha atualizada' : 'Maquininha cadastrada'); return true;
 }
 $('#crRefresh').onclick = () => loadCards();
+
+// ------------------------------------------------------------------ cobrança de particulares (ADR-085)
+const CB_FAIXA = { ate_30: 'até 30 dias', '31_60': '31 a 60 dias', '61_90': '61 a 90 dias', acima_90: 'mais de 90 dias' };
+const CB_CANAL = { telefone: 'Telefone', whatsapp: 'WhatsApp', email: 'E-mail', presencial: 'Presencial', carta: 'Carta' };
+const CB_RES = { sem_resposta: 'Sem resposta', promessa: 'Promessa de pagamento', recusa: 'Recusa', contestacao: 'Contestação', pago_informado: 'Diz que já pagou', outros: 'Outros', lembrete: 'Lembrete automático' };
+const loadCollections = run(async () => {
+  const qs = new URLSearchParams({ faixa: $('#cbFaixa').value, situacao: $('#cbSit').value });
+  if ($('#cbBusca').value.trim()) qs.set('busca', $('#cbBusca').value.trim());
+  const c = await api('GET', `/collections?${qs}`), s = c.resumo;
+  $('#cbResumo').innerHTML = `<div><b>${brl(s.total)}</b>em aberto (${s.pacientes} paciente(s))</div>${Object.entries(CB_FAIXA).map(([k, v]) => `<div class="${k === 'acima_90' && s.faixas[k] ? 'err' : ''}"><b>${brl(s.faixas[k])}</b>${v}</div>`).join('')}
+    <div><b>${s.sem_contato}</b>sem contato</div><div><b>${s.promessas_em_dia}</b>promessa(s) em dia</div><div class="${s.promessas_quebradas ? 'err' : ''}"><b>${s.promessas_quebradas}</b>promessa(s) quebrada(s)</div><div><b>${s.contestacoes}</b>contestação(ões)</div>`;
+  $('#cbList').innerHTML = c.devedores.length ? table([
+    ['Paciente', (d) => `<b>${esc(d.paciente)}</b><div class="sub">prontuário ${esc(d.prontuario ?? '')}${d.tem_whatsapp ? '' : ' · sem WhatsApp'}</div>`],
+    ['Em aberto', (d) => `<b>${brl(d.total)}</b><div class="sub">${d.atendimentos} atendimento(s)</div>`],
+    ['Desde', (d) => `${diaBR(d.desde)}<div class="sub">${d.dias} dia(s) · ${CB_FAIXA[d.faixa]}</div>`],
+    ['Último contato', (d) => (d.ultimo_contato ? `${CB_RES[d.ultimo_contato.resultado]}<div class="sub">${CB_CANAL[d.ultimo_contato.canal]} · ${new Date(d.ultimo_contato.em).toLocaleDateString('pt-BR')}</div>` : '<span class="muted">nenhum</span>')
+      + (d.ultimo_lembrete ? `<div class="sub">lembrete em ${new Date(d.ultimo_lembrete).toLocaleDateString('pt-BR')}</div>` : '')],
+    ['Promessa', (d) => (d.promessa ? `${badge(d.promessa.situacao === 'em_dia' ? 'em dia' : 'quebrada')}<div class="sub">${diaBR(d.promessa.data)}${d.promessa.valor ? ` · ${brl(d.promessa.valor)}` : ''}</div>` : (d.contestacao ? badge('contestação') : '—'))],
+    ['', (d) => `<div class="actions"><button class="sm" data-cb-ver="${esc(d.prontuario)}">Abrir</button><button class="sm" data-cb-ct="${esc(d.prontuario)}">Registrar contato</button>${d.tem_whatsapp ? `<button class="sm" data-cb-lb="${esc(d.prontuario)}">Lembrete</button>` : ''}</div>`],
+  ], c.devedores) : '<p class="muted">Ninguém em aberto nesse filtro.</p>';
+  document.querySelectorAll('[data-cb-ver]').forEach((b) => b.onclick = () => cbAbrir(b.dataset.cbVer));
+  document.querySelectorAll('[data-cb-ct]').forEach((b) => b.onclick = () => cbContato(b.dataset.cbCt));
+  document.querySelectorAll('[data-cb-lb]').forEach((b) => b.onclick = run(async () => {
+    const r = await api('POST', `/collections/patients/${encodeURIComponent(b.dataset.cbLb)}/reminder`); toast('Lembrete enviado ao LigaZap'); loadCollections(); return r;
+  }));
+});
+const cbContato = run(async (prontuario) => {
+  const f = await ask('Registrar contato de cobrança', '<p class="muted small">Promessa de pagamento exige a data; o valor é opcional (padrão: o saldo todo).</p>', [
+    { name: 'canal', label: 'Canal', options: Object.entries(CB_CANAL) },
+    { name: 'resultado', label: 'Resultado', options: Object.entries(CB_RES).filter(([k]) => k !== 'lembrete') },
+    { name: 'promessa_data', label: 'Data prometida (só na promessa)', type: 'date' },
+    { name: 'promessa_valor', label: 'Valor prometido (opcional)', type: 'number', step: '0.01' },
+    { name: 'observacao', label: 'Observação', type: 'textarea', rows: 3 }]);
+  if (!f) return;
+  await api('POST', `/collections/patients/${encodeURIComponent(prontuario)}/contacts`, { canal: f.canal, resultado: f.resultado,
+    promessa_data: f.resultado === 'promessa' ? f.promessa_data || undefined : undefined,
+    promessa_valor: f.resultado === 'promessa' && f.promessa_valor ? Number(String(f.promessa_valor).replace(',', '.')) : undefined, observacao: f.observacao || undefined });
+  toast('Contato registrado'); if (!$('#tab-cobranca').hidden) loadCollections();
+});
+const cbAbrir = run(async (prontuario) => {
+  const d = await api('GET', `/collections/patients/${encodeURIComponent(prontuario)}`);
+  const fat = ['faturamento', 'admin'].includes(state.me?.papel);
+  const html = `<p>${d.situacao ? `Em aberto: <b>${brl(d.situacao.total)}</b> desde ${diaBR(d.situacao.desde)} (${d.situacao.dias} dia(s))` : 'Sem dívida em aberto.'}</p>
+    ${d.contas.length ? table([['Atendimento', (c) => `${esc(c.atendimento)}<div class="sub">${diaBR(c.data)} · ${esc(c.procedimento)}</div>`],
+      ['Valor', (c) => `${brl(c.valor)}${c.desconto ? `<div class="sub">desconto ${brl(c.desconto)}: ${esc(c.motivo_desconto)}</div>` : ''}`],
+      ['', (c) => (fat ? `<button class="sm" data-cb-desc="${c.id}">Desconto</button>` : '')]], d.contas) : ''}
+    <h3 class="mn-h">Contatos</h3>${d.contatos.length ? table([['Quando', (c) => `${new Date(c.em).toLocaleString('pt-BR')}<div class="sub">${esc(c.por)}</div>`],
+      ['Contato', (c) => `${CB_RES[c.resultado]}<div class="sub">${CB_CANAL[c.canal]}${c.promessa_data ? ` · para ${diaBR(c.promessa_data)}${c.promessa_valor ? ` (${brl(c.promessa_valor)})` : ''}` : ''}</div>`],
+      ['Saldo', (c) => brl(c.saldo)], ['Observação', (c) => esc(c.observacao ?? '')]], d.contatos) : '<p class="muted">Nenhum contato.</p>'}`;
+  const p = ask(`Cobrança: ${d.paciente.nome}`, html, []);
+  $('#modalBody').querySelectorAll('[data-cb-desc]').forEach((b) => b.onclick = run(async () => {
+    $('#modal').close(); await p;
+    const f = await ask('Desconto negociado', `<p class="muted small">Até 30% do valor do atendimento pelo faturamento; acima disso, só o administrador.</p>`, [
+      { name: 'valor', label: 'Desconto (R$)', type: 'number', step: '0.01', required: true }, { name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const r = await api('POST', `/financial/${b.dataset.cbDesc}/discount`, { valor: Number(String(f.valor).replace(',', '.')), motivo: f.motivo });
+    toast(`Desconto aplicado: agora ${brl(r.valor)} (${String(r.percentual).replace('.', ',')}% de desconto)`); loadCollections();
+  }));
+  await p;
+});
+$('#cbRefresh').onclick = () => loadCollections();
+$('#cbFaixa').onchange = () => loadCollections();
+$('#cbSit').onchange = () => loadCollections();
+$('#cbBusca').onkeydown = (e) => { if (e.key === 'Enter') loadCollections(); };
+$('#cbRegua').onclick = run(async () => {
+  const f = await ask('Régua de cobrança', '<p class="muted small">Lembrete pelo WhatsApp para quem deve há N dias ou mais, sem lembrete no intervalo, sem promessa em dia e sem contestação.</p>', [
+    { name: 'dias_minimos', label: 'Dívida com pelo menos (dias)', type: 'number', value: '7', required: true },
+    { name: 'intervalo_dias', label: 'Sem lembrete há (dias)', type: 'number', value: '7', required: true }]);
+  if (!f) return;
+  const b = { dias_minimos: Number(f.dias_minimos), intervalo_dias: Number(f.intervalo_dias) };
+  const s = await api('POST', '/collections/reminders', { ...b, simular: true });
+  if (!s.alvo) return toast('Ninguém na régua agora');
+  const ok = await ask('Confirmar envio', `<p>Enviar lembrete a <b>${s.alvo}</b> paciente(s), somando ${brl(s.valor)} em aberto?</p>${table([['Paciente', (x) => esc(x.paciente)], ['Em aberto', (x) => brl(x.total)], ['Dias', (x) => x.dias]], s.pacientes.slice(0, 20))}`, []);
+  if (!ok) return;
+  const r = await api('POST', '/collections/reminders', b); toast(`${r.enviados} lembrete(s) enviado(s) ao LigaZap`); loadCollections();
+});
 
 // ------------------------------------------------------------------ DMED (ADR-084)
 const loadDmed = run(async () => {

@@ -5171,6 +5171,83 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT count(*)::int AS n FROM patient_payers`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga responsáveis financeiros', dmVida === 0, dmVida);
+
+    section('98zd. Cobrança de particulares: carteira por idade, contatos e promessas, lembrete pelo LigaZap, régua e desconto');
+    const cbPac = async (nome: string, fone: string | null, pront: string) =>
+      (await q1(`INSERT INTO patients (tenant_id, name, phone_whatsapp, medical_record) VALUES ($1, $2, $3, $4) RETURNING id`, [T1, nome, fone, pront]))[0].id as string;
+    const cbA = await cbPac('Paciente Cobrança E2E Alfa', '+5511988887701', 'COB-E2E-A');
+    const cbB = await cbPac('Paciente Cobrança E2E Beta', null, 'COB-E2E-B');
+    const cbC = await cbPac('Paciente Cobrança E2E Gama', '+5511988887703', 'COB-E2E-C');
+    const cbConta = async (pac: string, valor: number, dias: number, status = 'particular_pendente', ast = 'realizado') => {
+      const dia = addD(crHoje, -dias);
+      const [a] = await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+                            VALUES ($1, $2, 'consulta', 'primeira_consulta', $8, $3, $4, $5, $6, ($7::date + time '10:00') AT TIME ZONE 'America/Sao_Paulo',
+                                    ($7::date + time '10:30') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id`,
+                         [T1, `HON-E2E-${++hnSeq}`, pac, ONCP, hnProf.id, hnSala.id, dia, ast]);
+      const [f] = await q1(`INSERT INTO financial_records (tenant_id, appointment_id, patient_id, status, amount_expected, billed_at)
+                            VALUES ($1, $2, $3, $4, $5, ($6::date + time '12:00') AT TIME ZONE 'America/Sao_Paulo') RETURNING id`,
+                           [T1, a.id, pac, status, valor, status === 'particular_pago' ? dia : null]);
+      return f.id as string;
+    };
+    const cbF1 = await cbConta(cbA, 100, 10); await cbConta(cbA, 50, 95);
+    await cbConta(cbA, 999, 5, 'particular_pago');                  // pago não entra
+    await cbConta(cbA, 888, -3, 'particular_pendente', 'agendado'); // ainda não realizado não é dívida
+    await cbConta(cbB, 200, 40); await cbConta(cbC, 80, 2);
+    const cbCart = async (qs = '') => (await call('faturamento', 'GET', `/api/v1/collections?busca=${encodeURIComponent('cobrança e2e')}${qs}`)).body;
+    check('recepção não vê a carteira → 403, mas abre o paciente', (await call('recepcao', 'GET', '/api/v1/collections')).status === 403
+          && (await call('recepcao', 'GET', '/api/v1/collections/patients/COB-E2E-A')).status === 200);
+    const cb1 = await cbCart();
+    const cbDa = cb1?.devedores?.find((d: any) => d.prontuario === 'COB-E2E-A');
+    check('carteira: só realizado e não pago, idade pelo atendimento mais antigo', cb1?.devedores?.length === 3 && cbDa?.total === 150 && cbDa.atendimentos === 2
+          && cbDa.dias === 95 && cbDa.faixa === 'acima_90' && cb1.devedores.find((d: any) => d.prontuario === 'COB-E2E-B')?.faixa === '31_60'
+          && cb1.resumo.faixas.acima_90 >= 50 && cb1.devedores[0].prontuario === 'COB-E2E-A', cb1?.devedores);
+    const cbCt = (pront: string, b: any, key: keyof typeof KEYS = 'recepcao') => call(key, 'POST', `/api/v1/collections/patients/${pront}/contacts`, b);
+    check('promessa sem data → 400; data passada → 422; acima do saldo → 422', (await cbCt('COB-E2E-A', { canal: 'telefone', resultado: 'promessa' })).status === 400
+          && (await cbCt('COB-E2E-A', { canal: 'telefone', resultado: 'promessa', promessa_data: addD(crHoje, -1) })).body?.erro?.codigo === 'PROMESSA_NO_PASSADO'
+          && (await cbCt('COB-E2E-A', { canal: 'telefone', resultado: 'promessa', promessa_data: addD(crHoje, 5), promessa_valor: 151 })).body?.erro?.codigo === 'PROMESSA_ACIMA_DO_SALDO');
+    const cbP = await cbCt('COB-E2E-A', { canal: 'telefone', resultado: 'promessa', promessa_data: addD(crHoje, 5), promessa_valor: 150, observacao: 'Paga na sexta' });
+    check('promessa registrada pela recepção, com o saldo do momento', cbP.status === 201 && cbP.body.contatos[0].resultado === 'promessa' && cbP.body.contatos[0].saldo === 150
+          && (await cbCart('&situacao=promessa_em_dia'))?.devedores?.map((d: any) => d.prontuario).join() === 'COB-E2E-A', cbP.body?.contatos);
+    await q1(`INSERT INTO collection_contacts (tenant_id, patient_id, channel, outcome, promised_on, debt_amount, created_by) VALUES ($1, $2, 'whatsapp', 'promessa', $3, 200, 'e2e')`,
+             [T1, cbB, addD(crHoje, -2)]);
+    check('promessa vencida com saldo → quebrada; paciente sem contato no filtro', (await cbCart('&situacao=promessa_quebrada'))?.devedores?.map((d: any) => d.prontuario).join() === 'COB-E2E-B'
+          && (await cbCart('&situacao=sem_contato'))?.devedores?.map((d: any) => d.prontuario).join() === 'COB-E2E-C'
+          && (await cbCt('COB-E2E-NAO', { canal: 'telefone', resultado: 'recusa' })).status === 404);
+    const cbLb = (pront: string) => call('recepcao', 'POST', `/api/v1/collections/patients/${pront}/reminder`);
+    const cbL1 = await cbLb('COB-E2E-A');
+    const cbOut = async () => q1(`SELECT payload->>'mensagem_whatsapp' AS msg, payload->'paciente'->>'telefone' AS tel FROM webhook_outbox WHERE event_type = 'billing.reminder' ORDER BY created_at`);
+    const cbO1 = await cbOut();
+    check('lembrete: evento billing.reminder com valor e datas, sem o procedimento', cbL1.status === 200 && /R\$ 150,00/.test(cbL1.body.mensagem_whatsapp)
+          && cbO1.length >= 1 && cbO1.some((o: any) => o.tel === '+5511988887701' && /Pagamento em aberto/.test(o.msg) && !/consulta/i.test(o.msg)), { msg: cbL1.body, cbO1 });
+    check('sem WhatsApp → 422; lembrete de novo em menos de 3 dias → 409', (await cbLb('COB-E2E-B')).body?.erro?.codigo === 'SEM_WHATSAPP'
+          && (await cbLb('COB-E2E-A')).body?.erro?.codigo === 'LEMBRETE_RECENTE');
+    const cbRg = (b: any) => call('faturamento', 'POST', '/api/v1/collections/reminders', b);
+    const cbS = await cbRg({ dias_minimos: 1, intervalo_dias: 7, simular: true });
+    const cbAlvo = (cbS.body?.pacientes ?? []).map((x: any) => x.prontuario).filter((x: string) => x.startsWith('COB-E2E'));
+    check('régua (simulação): fora quem tem promessa em dia, lembrete recente ou não tem WhatsApp', cbS.status === 200 && cbS.body.simulacao === true
+          && cbAlvo.join() === 'COB-E2E-C' && cbS.body.fora_da_regua.sem_whatsapp >= 1 && cbS.body.enviados === 0, cbS.body);
+    const cbAntes = (await cbOut()).length;
+    const cbR = await cbRg({ dias_minimos: 1, intervalo_dias: 7 });
+    const cbDepois = (await cbOut()).length;
+    check('régua enviada: um evento por paciente na régua, e a régua de novo não repete', cbR.body?.enviados === cbR.body?.alvo && cbDepois - cbAntes === cbR.body.enviados
+          && (await cbRg({ dias_minimos: 1, intervalo_dias: 7, simular: true })).body?.alvo === 0, { r: cbR.body, cbAntes, cbDepois });
+    check('recepção não dispara a régua → 403', (await call('recepcao', 'POST', '/api/v1/collections/reminders', { simular: true })).status === 403);
+    const cbDs = (id: string, b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', `/api/v1/financial/${id}/discount`, b);
+    check('desconto acima de 30% pelo faturamento → 403; desconto ≥ valor → 422; recepção → 403', (await cbDs(cbF1, { valor: 40, motivo: 'Negociação' })).body?.erro?.codigo === 'DESCONTO_ACIMA_DO_LIMITE'
+          && (await cbDs(cbF1, { valor: 100, motivo: 'Negociação' }, 'admin')).body?.erro?.codigo === 'DESCONTO_INVALIDO'
+          && (await cbDs(cbF1, { valor: 10, motivo: 'Negociação' }, 'recepcao')).status === 403);
+    const cbD1 = await cbDs(cbF1, { valor: 20, motivo: 'Pagamento à vista combinado' });
+    const cbD2 = await cbDs(cbF1, { valor: 15, motivo: 'Autorizado pela diretoria' }, 'admin');
+    const cbDet = (await call('faturamento', 'GET', '/api/v1/collections/patients/COB-E2E-A')).body;
+    check('desconto de 20% e depois +15% pelo admin: valor 65, motivos acumulados, saldo da carteira cai', cbD1.body?.valor === 80 && cbD1.body.percentual === 20
+          && cbD2.body?.valor === 65 && cbD2.body.desconto === 35 && cbDet?.situacao?.total === 115
+          && /à vista.*diretoria/.test(cbDet.contas.find((c: any) => c.id === cbF1)?.motivo_desconto ?? ''), { cbD1: cbD1.body, cbD2: cbD2.body });
+    const cbAud = (await q1(`SELECT action FROM audit_logs WHERE action IN ('contato_cobranca', 'desconto', 'regua_cobranca')`)).map((e: any) => e.action);
+    check('auditoria: contato, desconto e régua', cbAud.includes('contato_cobranca') && cbAud.includes('desconto') && cbAud.includes('regua_cobranca'), cbAud);
+    const cbVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM collection_contacts`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga contatos de cobrança', cbVida === 0, cbVida);
   }
 
   section('99. Desempenho: consultas por leitura');
