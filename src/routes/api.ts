@@ -75,6 +75,7 @@ import { demonstrativoSchema, importarDemonstrativo } from '../services/tissDemo
 import * as tissRecursos from '../services/tissRecursos.js';
 import { painel as painelFaturamento, painelSchema as painelFaturamentoSchema } from '../services/painelFaturamento.js';
 import { analiseGlosas, analiseSchema as analiseGlosasSchema } from '../services/analiseGlosas.js';
+import * as exp from '../services/exportacoes.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -909,6 +910,27 @@ api.post('/tiss/lotes/:id/cancelar', allow('faturamento'), h(async (req, res) =>
 api.get('/faturamento/painel', allow('faturamento'), h(async (req, res) => {
   const q = painelFaturamentoSchema.parse(req.query);
   res.json(await tx(req, (db) => painelFaturamento(db, req.ctx, q)));
+}));
+// exportação em planilha (CSV) das telas financeiras (ADR-071)
+const enviarCsv = (res: any, a: { nome: string; csv: string; linhas: number }) =>
+  res.set('content-type', 'text/csv; charset=utf-8').set('content-disposition', `attachment; filename="${a.nome}"`)
+     .set('cache-control', 'no-store').set('x-total-linhas', String(a.linhas)).send(a.csv);
+api.get('/faturamento/painel.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.painelCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.painelCsv(db, req.ctx, q)));
+}));
+api.get('/faturamento/glosas/analise.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.analiseCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.analiseCsv(db, req.ctx, q)));
+}));
+api.get('/bank/accounts/:id/statement.csv', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const q = exp.extratoCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.extratoCsv(db, req.ctx, id, q)));
+}));
+api.get('/accounting/reports/withholdings.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.retencoesCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.retencoesCsv(db, req.ctx, q)));
 }));
 // análise de glosas por motivo, convênio, procedimento e profissional (ADR-068)
 api.get('/faturamento/glosas/analise', allow('faturamento'), h(async (req, res) => {

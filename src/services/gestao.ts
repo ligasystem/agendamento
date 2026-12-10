@@ -228,13 +228,8 @@ const SQL: Record<(typeof RELATORIOS)[number], string> = {
 };
 
 /** Célula CSV (separador ";", padrão do Excel em pt-BR). Neutraliza fórmulas (=, +, -, @) contra CSV injection. */
-export function celula(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  let s = v instanceof Date ? v.toISOString() : typeof v === 'number' ? String(v).replace('.', ',') : String(v);
-  if (typeof v === 'string' && /^\d+\.\d+$/.test(s)) s = s.replace('.', ',');   // numeric do pg chega como texto
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+export { celula } from '../lib/csv.js';
+import { celula } from '../lib/csv.js';
 
 export async function relatorioCsv(db: Db, ctx: Ctx, tipo: string, p: z.infer<typeof relatorioSchema>) {
   if (!(RELATORIOS as readonly string[]).includes(tipo)) throw new AppError(404, 'NAO_ENCONTRADO', `Relatório desconhecido: ${tipo}`);
