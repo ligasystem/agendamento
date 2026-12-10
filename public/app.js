@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5502,6 +5502,49 @@ $('#nfConfig').onclick = run(async () => {
     aliquota_iss: Number(f.aliquota_iss), codigo_servico: f.codigo_servico, nbs: f.nbs || null, serie: f.serie, discriminacao: f.discriminacao,
     convenio: { iss_retido: f.iss_retido === 'sim', irrf: Number(f.irrf), csrf: Number(f.csrf) } });
   toast('Configuração da NFS-e salva'); loadNfse();
+});
+
+// ------------------------------------------------------------------ Portal do paciente (ADR-090)
+const ptPode = () => ['recepcao', 'admin'].includes(state.me?.papel);
+const ptQuando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: state.tz }) : '—');
+const loadPortal = run(async () => {
+  $('#ptGerar').hidden = !ptPode();
+  const pr = $('#ptBusca').value.trim();
+  const r = await api('GET', `/portal/links${pr ? `?prontuario=${encodeURIComponent(pr)}` : ''}`);
+  $('#ptList').innerHTML = r.links.length ? table([
+    ['Paciente', (l) => `${esc(l.paciente.nome)}<div class="sub">${esc(l.paciente.prontuario)}</div>`],
+    ['Gerado', (l) => `${ptQuando(l.criado_em)}<div class="sub">${esc(l.criado_por)}${l.enviado_em ? ' · enviado pelo WhatsApp' : ''}</div>`],
+    ['Vence', (l) => ptQuando(l.vence_em)],
+    ['Acessos', (l) => `${l.acessos}<div class="sub">${l.ultimo_acesso_em ? `último ${ptQuando(l.ultimo_acesso_em)}` : 'nunca acessou'}${l.tentativas_erradas ? ` · ${l.tentativas_erradas} erro(s) de data` : ''}</div>`],
+    ['Situação', (l) => `${badge(l.situacao)}${l.revogado ? `<div class="sub">${esc(l.revogado.por)}</div>` : ''}`],
+    ['', (l) => (ptPode() && l.situacao === 'ativo' ? `<button class="sm" data-pt-rv="${l.id}">Revogar</button>` : '')],
+  ], r.links) : `<p class="muted">${pr ? 'Nenhum link para esse prontuário.' : 'Nenhum link gerado ainda.'}</p>`;
+  document.querySelectorAll('#ptList [data-pt-rv]').forEach((b) => b.onclick = run(async () => {
+    const l = r.links.find((x) => x.id === b.dataset.ptRv);
+    const f = await ask('Revogar link do portal', `<p class="small">${esc(l.paciente.nome)} · ${esc(l.paciente.prontuario)}. O link e a sessão aberta deixam de funcionar na hora.</p>`,
+      [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    await api('POST', `/portal/links/${l.id}/revoke`, f); toast('Link revogado'); loadPortal();
+  }));
+});
+$('#ptRefresh').onclick = () => loadPortal();
+$('#ptBusca').onkeydown = (e) => { if (e.key === 'Enter') loadPortal(); };
+$('#ptGerar').onclick = run(async () => {
+  const f = await ask('Gerar link do portal', '<p class="muted small">O link anterior do paciente, se houver, deixa de valer. O portal pede a data de nascimento do cadastro.</p>', [
+    { name: 'prontuario', label: 'Prontuário', value: $('#ptBusca').value.trim(), required: true },
+    { name: 'enviar_link', label: 'Enviar pelo WhatsApp', options: [['sim', 'Sim'], ['nao', 'Não: vou copiar e enviar']] }]);
+  if (!f) return;
+  const l = await api('POST', '/portal/links', { prontuario: f.prontuario, enviar_link: f.enviar_link === 'sim' });
+  $('#modal').close();
+  await ask('Link do portal', `<p class="small">${esc(l.paciente.nome)} · ${esc(l.paciente.prontuario)} · vale até ${ptQuando(l.vence_em)}</p>
+    <p class="small">${l.link_enviado ? '✅ Link enviado ao paciente pelo WhatsApp.' : 'O link <b>não</b> foi enviado pelo WhatsApp: copie e envie por outro canal.'}</p>
+    <p><input id="ptLinkPac" readonly value="${esc(l.link)}" style="width:100%"></p><p><button type="button" id="ptCopiar" class="sm">Copiar link</button></p>
+    ${(l.avisos ?? []).map((a) => `<p class="small warn">⚠ ${esc(a)}</p>`).join('')}<p class="muted small">O link é pessoal: entregue só ao paciente ou ao responsável.</p>`);
+  $('#ptBusca').value = l.paciente.prontuario; loadPortal();
+});
+document.addEventListener('click', (ev) => {
+  if (ev.target?.id !== 'ptCopiar') return;
+  navigator.clipboard?.writeText($('#ptLinkPac').value).then(() => toast('Link copiado'));
 });
 
 // ------------------------------------------------------------------ Teleconsulta (ADR-089)

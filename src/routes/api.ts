@@ -58,6 +58,7 @@ import * as dmed from '../services/dmed.js';
 import * as nfse from '../services/nfse.js';
 import * as esc from '../services/escala.js';
 import * as tele from '../services/teleconsulta.js';
+import * as portalSvc from '../services/portal.js';
 import * as cob from '../services/cobranca.js';
 import * as lgpd from '../services/lgpd.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
@@ -1029,6 +1030,21 @@ api.post('/telehealth/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = tele.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => tele.cancelar(db, req.ctx, id, b)));
+}));
+
+// Portal do paciente (ADR-090): link pessoal sem senha; a recepção gera pelo prontuário e o agente pelo telefone da conversa
+api.post('/portal/links', allow(...BOT_AND_STAFF), h(async (req, res) => {
+  const b = portalSvc.linkSchema.parse(req.body ?? {});
+  res.status(201).json(await tx(req, (db) => portalSvc.gerarLink(db, req.ctx, b, baseLink(req))));
+}));
+api.get('/portal/links', allow(...STAFF), h(async (req, res) => {
+  const q = portalSvc.listaLinksSchema.parse(req.query);
+  res.json(await tx(req, (db) => portalSvc.listarLinks(db, q)));
+}));
+api.post('/portal/links/:id/revoke', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = portalSvc.revogarSchema.parse(req.body);
+  res.json(await tx(req, (db) => portalSvc.revogarLink(db, req.ctx, id, b)));
 }));
 // recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
 api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));

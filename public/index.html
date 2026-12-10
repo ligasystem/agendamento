@@ -111,6 +111,7 @@
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
         <button data-tab="teleconsulta">Teleconsulta</button>
+        <button data-tab="portal">Portal do paciente</button>
         <button data-tab="escala">Escala de plantão</button>
         <button data-tab="higienizacao">Higienização</button>
         <button data-tab="cme">CME</button>
@@ -587,6 +588,16 @@
         <div id="nfAviso"></div>
         <div id="nfResumo" class="ld-resumo"></div>
         <div id="nfList"></div>
+      </section>
+
+      <section id="tab-portal" class="tab" hidden>
+        <div class="toolbar">
+          <input id="ptBusca" placeholder="Prontuário (vazio = últimos links)">
+          <button id="ptRefresh">Buscar</button>
+          <button id="ptGerar" class="primary">Gerar link do portal</button>
+        </div>
+        <p class="muted small">O paciente acessa sem senha, por um link pessoal que vale 7 dias e pede a data de nascimento (5 erros bloqueiam o link). No portal ele vê os próximos agendamentos com o preparo, confirma presença ou cancela (mesmo prazo do WhatsApp), acompanha os laudos e o que está em aberto, e registra preferências e pedidos LGPD. Gerar outro link revoga o anterior; o agente do WhatsApp também gera pelo telefone da conversa.</p>
+        <div id="ptList"></div>
       </section>
 
       <section id="tab-teleconsulta" class="tab" hidden>

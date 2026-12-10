@@ -483,7 +483,7 @@ export async function confirmAppointment(db: Db, ctx: Ctx, id: string, o: z.infe
   if (new Date(dto.inicio) < new Date()) throw new AppError(422, 'HORARIO_PASSADO', 'Agendamento já passou');
   await setStatus(db, id, 'confirmado', { confirmed_at: new Date() });
   await audit(db, ctx, { entity: 'appointment', entityId: id, action: 'confirmacao', oldStatus: dto.status, newStatus: 'confirmado',
-                         reason: ctx.isBot ? 'Paciente confirmou presença via WhatsApp' : 'Confirmado pela recepção' });
+                         reason: (ctx.role as string) === 'paciente' ? 'Paciente confirmou presença pelo portal' : ctx.isBot ? 'Paciente confirmou presença via WhatsApp' : 'Confirmado pela recepção' });
   const out = await getAppointment(db, ctx, id);
   await enqueue(db, ctx.tenantId, 'appointment.confirmed', webhookData(out));
   return publicView(out);
