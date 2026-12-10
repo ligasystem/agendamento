@@ -65,6 +65,7 @@
         <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
+        <button data-tab="honorarios" data-apac-fat>Honorários médicos</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="contabilidade" data-apac-fat>Contabilidade</button>
@@ -528,6 +529,24 @@
         <div id="cpResumo" class="ld-resumo"></div>
         <div id="cpPendentes"></div>
         <div id="cpList"></div>
+      </section>
+
+      <section id="tab-honorarios" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">Competência <input type="month" id="hnComp"></label>
+          <button id="hnRefresh">Atualizar</button>
+          <button id="hnApurar" class="primary">Apurar o mês</button>
+          <button id="hnNovaRegra">Nova regra</button>
+        </div>
+        <div id="hnResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Prévia da competência</h3>
+        <p class="muted small">Produção: % do previsto (ou valor fixo) de cada atendimento realizado, uma vez só. Recebido: % do que entrou até o fim do mês, já sem a glosa; cada apuração paga só a diferença.</p>
+        <div id="hnPrevia"></div>
+        <div id="hnSemRegra"></div>
+        <h3 class="mn-h">Apurações</h3>
+        <div id="hnApuracoes"></div>
+        <h3 class="mn-h">Regras ativas</h3>
+        <div id="hnRegras"></div>
       </section>
 
       <section id="tab-compras" class="tab" hidden>

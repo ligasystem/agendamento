@@ -209,6 +209,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Cobrança complementar de reajuste: complemento da conta em lote, lote TISS complementar, absorção no relote, demonstrativo somando as guias → [[ADR-077 Cobrança complementar de reajuste]]
 - [x] Banco × contabilidade: saldo do extrato contra a conta de Bancos, com o que explica a diferença do mês e planilha → [[ADR-078 Banco × contabilidade]]
 - [x] Pacote do contador: ZIP da competência com diário, balancete, DRE, balanço, retenções, banco × contabilidade e LEIAME das pendências → [[ADR-079 Pacote do contador]]
+- [x] Honorários médicos: regras por profissional (produção, fixo ou recebido, com vigência), apuração mensal com título em contas a pagar, extrato e planilha → [[ADR-080 Honorários médicos]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]

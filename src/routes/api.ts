@@ -51,6 +51,7 @@ import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
 import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } from '../services/margemConvenio.js';
 import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, listaComplementosSchema, listarComplementos, registrarComplementos } from '../services/complementos.js';
 import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
+import * as hon from '../services/honorarios.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -962,6 +963,45 @@ api.get('/accounting/package.zip', allow('faturamento'), h(async (req, res) => {
   const p = await tx(req, (db) => exp.pacoteContador(db, req.ctx, q));
   res.set('content-type', 'application/zip').set('content-disposition', `attachment; filename="${p.nome}"`).set('cache-control', 'no-store')
      .set('x-total-arquivos', String(p.arquivos)).set('x-avisos', String(p.avisos.length)).send(p.corpo);
+}));
+// honorários médicos: regras, prévia, apuração com título em contas a pagar e extrato do profissional (ADR-080)
+api.get('/honorarios/regras', allow('faturamento'), h(async (req, res) => {
+  const q = hon.listaRegrasSchema.parse(req.query);
+  res.json(await tx(req, (db) => hon.listarRegras(db, q)));
+}));
+api.post('/honorarios/regras', allow('faturamento'), h(async (req, res) => {
+  const b = hon.regraSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hon.criarRegra(db, req.ctx, b)));
+}));
+api.post('/honorarios/regras/:id/encerrar', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = hon.encerrarRegraSchema.parse(req.body);
+  res.json(await tx(req, (db) => hon.encerrarRegra(db, req.ctx, id, b)));
+}));
+api.get('/honorarios/previa', allow('faturamento'), h(async (req, res) => {
+  const q = hon.previaSchema.parse(req.query);
+  res.json(await tx(req, (db) => hon.previa(db, req.ctx, q)));
+}));
+api.get('/honorarios/apuracoes', allow('faturamento'), h(async (req, res) => {
+  const q = hon.listaApuracoesSchema.parse(req.query);
+  res.json(await tx(req, (db) => hon.listarApuracoes(db, q)));
+}));
+api.post('/honorarios/apuracoes', allow('faturamento'), h(async (req, res) => {
+  const b = hon.apurarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => hon.apurar(db, req.ctx, b)));
+}));
+api.get('/honorarios/apuracoes/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => hon.obterApuracao(db, req.ctx, id)));
+}));
+api.get('/honorarios/apuracoes/:id/extrato.csv', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  enviarCsv(res, await tx(req, (db) => exp.honorariosCsv(db, req.ctx, id)));
+}));
+api.post('/honorarios/apuracoes/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = hon.cancelarApuracaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => hon.cancelarApuracao(db, req.ctx, id, b)));
 }));
 // banco × contabilidade: extrato contra a conta contábil de Bancos, com o que explica a diferença (ADR-078)
 api.get('/accounting/reports/bank-reconciliation', allow('faturamento'), h(async (req, res) => {
