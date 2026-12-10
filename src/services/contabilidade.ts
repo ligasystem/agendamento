@@ -11,6 +11,9 @@
  *      particulares pagos: D caixa, C receita de particulares;
  *      repasses de convênio (demonstrativo registrado): D bancos, C receita de convênios; demonstrativo estornado é estornado;
  *      depreciação do patrimônio (ADR-038): D despesa de depreciação, C depreciação acumulada;
+ *      retenção na fonte do repasse (ADR-070), na data do crédito conciliado: D tributos retidos a compensar, C bancos
+ *      (o demonstrativo entrou bruto em bancos; o banco recebeu o líquido); conciliação desfeita ou refeita é estornada;
+ *  - relatório das retenções na fonte por competência e convênio (fonte pagadora), para compensar na apuração;
  *  - fechamento da competência com a integração em dia; reabertura pelo admin com motivo;
  *  - relatórios: balancete (saldo anterior, débitos, créditos, saldo atual, somando nas sintéticas), razão de uma conta,
  *    DRE e balanço patrimonial (com o resultado do exercício no patrimônio líquido).
@@ -35,18 +38,20 @@ export const CHAVES = {
   despesa_utilidades: 'Despesa: água, luz e telefone', despesa_impostos: 'Despesa: impostos e taxas', despesa_pessoal: 'Despesa: pessoal',
   despesa_outros: 'Despesa: outros', despesas_financeiras: 'Despesas financeiras (juros)', receitas_financeiras: 'Receitas financeiras (descontos)',
   depreciacao_despesa: 'Despesa de depreciação', depreciacao_acumulada: 'Depreciação acumulada',
+  tributos_retidos: 'Tributos retidos na fonte a compensar',
 } as const;
 type Chave = keyof typeof CHAVES;
 const GRUPOS: Record<string, string> = { 1: 'Ativo', 2: 'Passivo', 3: 'Patrimônio líquido', 4: 'Receitas', 5: 'Custos e despesas' };
 const naturezaDoGrupo = (code: string) => (['1', '5'].includes(code[0]) ? 'devedora' : 'credora');
 const ORIGENS: Record<string, string> = { manual: 'Manual', contas_pagar_provisao: 'Contas a pagar (provisão)', contas_pagar_pagamento: 'Contas a pagar (pagamento)',
-  particular: 'Particular', convenio: 'Convênio', depreciacao: 'Depreciação', estorno: 'Estorno' };
+  particular: 'Particular', convenio: 'Convênio', depreciacao: 'Depreciação', retencao_convenio: 'Retenção na fonte (convênio)', estorno: 'Estorno' };
 
 /** Plano padrão: [código, nome, chave de integração?, natureza invertida?]. Sintética = tem filhas. */
 const PLANO_PADRAO: [string, string, Chave?, boolean?][] = [
   ['1', 'Ativo'], ['1.1', 'Ativo circulante'], ['1.1.01', 'Disponibilidades'], ['1.1.01.001', 'Caixa', 'caixa'], ['1.1.01.002', 'Bancos conta movimento', 'bancos'],
   ['1.1.02', 'Créditos a receber'], ['1.1.02.001', 'Convênios a receber'], ['1.1.02.002', 'Pacientes particulares a receber'],
   ['1.1.03', 'Estoques'], ['1.1.03.001', 'Materiais e medicamentos'],
+  ['1.1.04', 'Tributos a recuperar'], ['1.1.04.001', 'Tributos retidos na fonte a compensar', 'tributos_retidos'],
   ['1.2', 'Ativo não circulante'], ['1.2.01', 'Imobilizado'], ['1.2.01.001', 'Equipamentos médico-hospitalares'], ['1.2.01.002', 'Móveis e utensílios'],
   ['1.2.01.003', '(-) Depreciação acumulada', 'depreciacao_acumulada', true],
   ['2', 'Passivo'], ['2.1', 'Passivo circulante'], ['2.1.01', 'Fornecedores'], ['2.1.01.001', 'Fornecedores', 'fornecedores'],
@@ -127,6 +132,77 @@ export async function carregarPlanoPadrao(db: Db, ctx: Ctx) {
   }
   await audit(db, ctx, { entity: 'accounting_plan', entityId: 'padrao', action: 'carga', diff: { contas: PLANO_PADRAO.length } });
   return listarContas(db);
+}
+
+/** Acrescenta ao plano as contas do padrão que faltam (pelo código), com a conta-mãe, e liga as chaves de integração livres. */
+export async function completarPlanoPadrao(db: Db, ctx: Ctx) {
+  const { rows } = await db.query(`SELECT id, code, integration_key FROM accounting_accounts`);
+  if (!rows.length) throw new AppError(409, 'PLANO_VAZIO', 'O plano está vazio: carregue o plano padrão');
+  const ids = new Map<string, string>(rows.map((r: any) => [r.code, r.id]));
+  const usadas = new Set(rows.map((r: any) => r.integration_key).filter(Boolean));
+  const criadas: string[] = [], ligadas: string[] = [];
+  for (const [code, name, chave, redutora] of PLANO_PADRAO) {
+    if (ids.has(code)) {
+      if (chave && !usadas.has(chave)) {
+        const { rowCount } = await db.query(`UPDATE accounting_accounts SET integration_key = $2 WHERE id = $1 AND kind = 'analitica' AND active AND integration_key IS NULL`, [ids.get(code), chave]);
+        if (rowCount) { usadas.add(chave); ligadas.push(code); }
+      }
+      continue;
+    }
+    const paiCod = code.includes('.') ? code.slice(0, code.lastIndexOf('.')) : null;
+    if (paiCod && !ids.has(paiCod)) continue;
+    const { rows: [pai] } = paiCod ? await db.query(`SELECT kind, (SELECT count(*) FROM accounting_entry_lines x WHERE x.account_id = a.id)::int AS usos FROM accounting_accounts a WHERE id = $1`, [ids.get(paiCod)]) : { rows: [null] };
+    if (pai && pai.kind === 'analitica' && pai.usos > 0) continue;      // a conta-mãe já recebeu lançamentos: não vira sintética
+    if (pai?.kind === 'analitica') await db.query(`UPDATE accounting_accounts SET kind = 'sintetica' WHERE id = $1`, [ids.get(paiCod!)]);
+    const temFilhas = PLANO_PADRAO.some(([c]) => c.startsWith(code + '.'));
+    const nat = naturezaDoGrupo(code);
+    const k = chave && !usadas.has(chave) ? chave : null;
+    const { rows: [c] } = await db.query(
+      `INSERT INTO accounting_accounts (tenant_id, code, name, kind, nature, parent_id, integration_key, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [ctx.tenantId, code, name, temFilhas ? 'sintetica' : 'analitica', redutora ? (nat === 'devedora' ? 'credora' : 'devedora') : nat, paiCod ? ids.get(paiCod) : null, k, ator(ctx)]);
+    ids.set(code, c.id); criadas.push(code);
+    if (k) { usadas.add(k); ligadas.push(code); }
+  }
+  if (criadas.length || ligadas.length) await audit(db, ctx, { entity: 'accounting_plan', entityId: 'padrao', action: 'complemento', diff: { criadas, ligadas } });
+  return { criadas, integracoes_ligadas: ligadas, ...(await listarContas(db)) };
+}
+
+/** Retenções na fonte dos repasses de convênio conciliados, por competência e convênio (fonte pagadora). */
+export async function retencoes(db: Db, _ctx: Ctx, q: z.infer<typeof periodoSchema>) {
+  const de = `${q.de}-01`, ate = fimDoMes(q.ate);
+  const { rows } = await db.query(
+    `SELECT l.id, l.posted_on::text AS data, to_char(l.posted_on, 'YYYY-MM') AS competencia, l.amount::float AS liquido, b.nickname AS conta,
+            l.withheld_ir::float AS ir, l.withheld_pcc::float AS pcc, l.withheld_iss::float AS iss, l.withheld_other::float AS outras,
+            r.insurer_id, r.convenio, r.registro_ans, r.demonstrativos, r.bruto
+       FROM bank_statement_lines l JOIN bank_accounts b ON b.id = l.account_id
+       JOIN LATERAL (SELECT min(i.id::text)::uuid AS insurer_id, string_agg(DISTINCT i.name, ', ') AS convenio,
+                            string_agg(DISTINCT i.ans_code, ', ') AS registro_ans,
+                            string_agg(ip.statement_number, ', ' ORDER BY ip.statement_number) AS demonstrativos,
+                            sum((SELECT coalesce(sum(x.paid_amount), 0) FROM insurer_payment_items x WHERE x.payment_id = ip.id))::float AS bruto
+                       FROM bank_line_insurer_payments v JOIN insurer_payments ip ON ip.id = v.insurer_payment_id JOIN insurers i ON i.id = ip.insurer_id
+                      WHERE v.line_id = l.id) r ON true
+      WHERE l.match_kind = 'repasse_convenio' AND l.posted_on BETWEEN $1 AND $2
+        AND l.withheld_ir + l.withheld_pcc + l.withheld_iss + l.withheld_other > 0
+      ORDER BY l.posted_on, r.convenio`, [de, ate]);
+  const zero = () => ({ creditos: 0, bruto: 0, ir: 0, pis_cofins_csll: 0, iss: 0, outras: 0, total_retido: 0, liquido: 0 });
+  const somar = (a: ReturnType<typeof zero>, r: any) => {
+    a.creditos++; a.bruto += r.bruto; a.ir += r.ir; a.pis_cofins_csll += r.pcc; a.iss += r.iss; a.outras += r.outras;
+    a.total_retido += r.ir + r.pcc + r.iss + r.outras; a.liquido += r.liquido;
+  };
+  const fechar = (a: ReturnType<typeof zero>) => Object.fromEntries(Object.keys(zero()).map((k) => [k, k === 'creditos' ? (a as any)[k] : r2((a as any)[k])])) as ReturnType<typeof zero>;
+  const total = zero(), grupos = new Map<string, any>();
+  for (const r of rows) {
+    somar(total, r);
+    const k = `${r.competencia}|${r.insurer_id}`;
+    const g = grupos.get(k) ?? grupos.set(k, { competencia: r.competencia, convenio: { id: r.insurer_id, nome: r.convenio, registro_ans: r.registro_ans }, ...zero() }).get(k);
+    somar(g, r);
+  }
+  return {
+    periodo: { de: q.de, ate: q.ate }, total: fechar(total),
+    por_competencia_convenio: [...grupos.values()].map((g) => ({ ...g, ...fechar(g) })),
+    creditos: rows.map((r: any) => ({ id: r.id, data: r.data, conta: r.conta, convenio: r.convenio, demonstrativos: r.demonstrativos, bruto: r2(r.bruto),
+      ir: r.ir, pis_cofins_csll: r.pcc, iss: r.iss, outras: r.outras, total_retido: r2(r.ir + r.pcc + r.iss + r.outras), liquido: r.liquido })),
+  };
 }
 
 export async function criarConta(db: Db, ctx: Ctx, b: z.infer<typeof contaSchema>) {
@@ -290,6 +366,9 @@ async function contasIntegracao(db: Db) {
   return Object.fromEntries(rows.map((r: any) => [r.integration_key, r.id])) as Partial<Record<Chave, string>>;
 }
 
+/** Referência do fato de retenção: o lançamento do extrato e o instante (ms) da conciliação. */
+const REF_RETENCAO = `l.id::text || '@' || (extract(epoch FROM l.matched_at) * 1000)::bigint::text`;
+
 type Fato = { origem: string; ref: string; data: string; historico: string; partidas: [Chave, number, 'D' | 'C'][] };
 type Estorno = { id: string; codigo: string; motivo: string };
 
@@ -336,6 +415,18 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
     if (c.v <= 0) continue;
     fatos.push({ origem: 'convenio', ref: c.id, data: c.d, historico: `Repasse ${c.name}: demonstrativo ${c.statement_number}`, partidas: [['bancos', r2(c.v), 'D'], ['receita_convenios', r2(c.v), 'C']] });
   }
+  // retenção na fonte do repasse: a referência é o lançamento do extrato + o instante da conciliação (refeita = outro fato)
+  const { rows: ret } = await db.query(
+    `SELECT ${REF_RETENCAO} AS ref, l.posted_on::text AS d, (l.withheld_ir + l.withheld_pcc + l.withheld_iss + l.withheld_other)::float AS v,
+            (SELECT string_agg(DISTINCT i.name, ', ') FROM bank_line_insurer_payments x JOIN insurer_payments ip ON ip.id = x.insurer_payment_id
+               JOIN insurers i ON i.id = ip.insurer_id WHERE x.line_id = l.id) AS convenio
+       FROM bank_statement_lines l
+      WHERE l.match_kind = 'repasse_convenio' AND l.posted_on BETWEEN $1 AND $2
+        AND l.withheld_ir + l.withheld_pcc + l.withheld_iss + l.withheld_other > 0`, [ini, fim]);
+  for (const r of ret) {
+    fatos.push({ origem: 'retencao_convenio', ref: r.ref, data: r.d, historico: `Retenção na fonte: repasse ${r.convenio ?? ''} de ${r.d.split('-').reverse().join('/')}`,
+      partidas: [['tributos_retidos', r2(r.v), 'D'], ['bancos', r2(r.v), 'C']] });
+  }
   const deps = await depreciacaoCompetencias(db, ord);
   for (const comp of ord) {
     const dep = deps.get(comp)!;
@@ -357,9 +448,13 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
     `SELECT e.id, e.code, e.origin, e.competence FROM accounting_entries e
       WHERE e.status = 'lancado' AND e.competence = ANY($1::text[]) AND (
         (e.origin = 'contas_pagar_provisao' AND EXISTS (SELECT 1 FROM payables p WHERE p.id::text = e.source_ref AND p.status = 'cancelado'))
-        OR (e.origin = 'convenio' AND EXISTS (SELECT 1 FROM insurer_payments ip WHERE ip.id::text = e.source_ref AND ip.status = 'estornado')))`, [ord]);
+        OR (e.origin = 'convenio' AND EXISTS (SELECT 1 FROM insurer_payments ip WHERE ip.id::text = e.source_ref AND ip.status = 'estornado'))
+        OR (e.origin = 'retencao_convenio' AND NOT EXISTS (SELECT 1 FROM bank_statement_lines l WHERE ${REF_RETENCAO} = e.source_ref
+              AND l.match_kind = 'repasse_convenio' AND l.withheld_ir + l.withheld_pcc + l.withheld_iss + l.withheld_other > 0)))`, [ord]);
+  const MOTIVO: Record<string, string> = { convenio: 'Demonstrativo de convênio estornado', retencao_convenio: 'Conciliação do repasse desfeita ou refeita',
+                                           contas_pagar_provisao: 'Conta a pagar cancelada' };
   for (const d of desfeitos)
-    out.get(d.competence)?.estornos.push({ id: d.id, codigo: d.code, motivo: d.origin === 'convenio' ? 'Demonstrativo de convênio estornado' : 'Conta a pagar cancelada' });
+    out.get(d.competence)?.estornos.push({ id: d.id, codigo: d.code, motivo: MOTIVO[d.origin] });
   return out;
 }
 

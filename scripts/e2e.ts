@@ -4305,6 +4305,41 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT count(*)::int AS n FROM bank_line_insurer_payments`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga os vínculos de repasse', rpVida === 0, rpVida);
+
+    section('98o. Retenções na fonte na contabilidade: lançamento da retenção, plano completado, estorno ao refazer e relatório por convênio');
+    const rtComp = rpL2.data.slice(0, 7);
+    // um plano carregado antes da conta de tributos retidos: tira a conta e a integração
+    await q1(`UPDATE accounting_accounts SET code = replace(code, '1.1.04', '1.1.09'), name = 'Outros créditos', integration_key = NULL WHERE code IN ('1.1.04.001', '1.1.04')`);
+    check('painel: integração sem a conta de tributos retidos', (await ct_get('/dashboard')).body?.integracao_sem_conta?.some((x: any) => x.chave === 'tributos_retidos'));
+    const rtPv = (await ct_get(`/integration/preview?competencia=${rtComp}`)).body;
+    check('prévia: retenção do repasse conciliado (D tributos retidos, C bancos) entre os fatos', rtPv?.fatos?.some((f: any) => f.origem === 'retencao_convenio' && f.valor === 52.28 && /Unimed/.test(f.historico)), rtPv?.fatos?.filter((f: any) => f.origem === 'retencao_convenio'));
+    const rtSem = await ct_post('/integration/run', { competencia: rtComp });
+    check('integrar sem a conta → 422 pedindo a conta de tributos retidos', rtSem.body?.erro?.codigo === 'INTEGRACAO_SEM_CONTA' && rtSem.body.erro.detalhes?.chaves?.includes('tributos_retidos'), rtSem.body);
+    check('completar o plano: faturamento → 403', (await ct_post('/accounts/default/complete', {})).status === 403);
+    const rtCp = await ct_post('/accounts/default/complete', {}, 'admin');
+    check('completar o plano cria 1.1.04 e 1.1.04.001 ligada aos tributos retidos, sem mexer no resto', rtCp.status === 200
+          && rtCp.body.criadas.join() === '1.1.04,1.1.04.001' && rtCp.body.contas.find((c: any) => c.codigo === '1.1.04.001')?.integracao === 'tributos_retidos'
+          && rtCp.body.contas.find((c: any) => c.codigo === '1.1.04')?.tipo === 'sintetica' && rtCp.body.integracao_pendente.length === 0, rtCp.body?.criadas);
+    check('completar de novo não cria nada', (await ct_post('/accounts/default/complete', {}, 'admin')).body?.criadas?.length === 0);
+    const rtIn = await ct_post('/integration/run', { competencia: rtComp });
+    const rtLc = ((await ct_get(`/entries?competencia=${rtComp}&origem=retencao_convenio`)).body?.lancamentos ?? []);
+    check('lançamento da retenção: D 1.1.04.001 e C bancos de 52,28', rtIn.body?.por_origem?.retencao_convenio === 1 && rtLc.length === 1
+          && rtLc[0].partidas.some((x: any) => x.conta.codigo === '1.1.04.001' && x.debito === 52.28) && rtLc[0].partidas.some((x: any) => x.conta.codigo === '1.1.01.002' && x.credito === 52.28), rtLc);
+    // refazer a conciliação: a retenção antiga é estornada e a nova entra
+    await call('faturamento', 'POST', `/api/v1/bank/lines/${rpL2.id}/unmatch`, { motivo: 'Informe corrigido pela operadora' });
+    const rtPv2 = (await ct_get(`/integration/preview?competencia=${rtComp}`)).body;
+    check('conciliação desfeita: estorno pendente da retenção', rtPv2?.estornos?.some((e: any) => e.motivo === 'Conciliação do repasse desfeita ou refeita'), rtPv2?.estornos);
+    await bc_m(rpL2.id, { tipo: 'repasse_convenio', ids: [rpP3], retencoes: { ir: 12.75, pis_cofins_csll: 30, iss: 9.53 } });
+    const rtIn2 = await ct_post('/integration/run', { competencia: rtComp });
+    const rtBl = (await ct_get(`/reports/trial-balance?de=${rtComp}&ate=${rtComp}`)).body;
+    check('integração estorna a antiga e lança a nova; tributos a compensar continua em 52,28', rtIn2.body?.estornados?.length === 1 && rtIn2.body.por_origem?.retencao_convenio === 1
+          && rtBl?.contas?.find((c: any) => c.codigo === '1.1.04.001')?.saldo_atual === 52.28 && rtBl.totais.fechado === true, [rtIn2.body, rtBl?.contas?.find((c: any) => c.codigo === '1.1.04.001')]);
+    check('recepção não vê o relatório de retenções → 403', (await ct_get(`/reports/withholdings?de=${rtComp}&ate=${rtComp}`, 'recepcao')).status === 403);
+    const rtRel = (await ct_get(`/reports/withholdings?de=${rtComp}&ate=${rtComp}`)).body;
+    const rtUni = rtRel?.por_competencia_convenio?.find((g: any) => g.convenio.id === uni.id);
+    check('relatório: IR, PIS/COFINS/CSLL e ISS retidos por convênio, bruto e líquido', rtRel?.total?.ir === 12.75 && rtRel.total.pis_cofins_csll === 30 && rtRel.total.iss === 9.53
+          && rtRel.total.total_retido === 52.28 && rtRel.total.bruto === 850 && rtRel.total.liquido === 797.72 && rtUni?.creditos === 1 && rtUni.competencia === rtComp
+          && rtRel.creditos.length === 1 && rtRel.creditos[0].demonstrativos === 'DP-98N-3', rtRel);
   }
 
   section('99. Desempenho: consultas por leitura');

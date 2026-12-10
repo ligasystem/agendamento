@@ -2776,7 +2776,7 @@ $('#qtProtocolos').onclick = run(() => qtProtocolos());
 
 // ------------------------------------------------------------------ Contabilidade
 const CT_ORIGEM = { manual: 'manual', contas_pagar_provisao: 'provisão de conta a pagar', contas_pagar_pagamento: 'pagamento de conta a pagar', particular: 'receita particular',
-  convenio: 'recebimento de convênio', depreciacao: 'depreciação', estorno: 'estorno' };
+  convenio: 'recebimento de convênio', depreciacao: 'depreciação', retencao_convenio: 'retenção na fonte (convênio)', estorno: 'estorno' };
 const ctMoeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const ctAdm = () => state.me.papel === 'admin';
 const ctState = { contas: [] };
@@ -2786,6 +2786,7 @@ const loadAccounting = run(async () => {
   const [p, pl] = await Promise.all([api('GET', '/accounting/dashboard'), api('GET', '/accounting/accounts')]);
   ctState.contas = pl.contas;
   $('#ctPlano').hidden = !(ctAdm() && p.plano_vazio);
+  $('#ctCompletar').hidden = !(ctAdm() && !p.plano_vazio && p.integracao_sem_conta.length);
   for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar']) $(id).hidden = p.plano_vazio;
   $('#ctReabrir').hidden = !ctAdm() || p.plano_vazio; $('#ctNovaConta').hidden = !ctAdm() || p.plano_vazio;
   if (p.plano_vazio) {
@@ -2869,6 +2870,23 @@ const loadAccounting = run(async () => {
     alvo.querySelectorAll('[data-ct-at]').forEach((b) => b.onclick = run(async () => {
       await api('PATCH', `/accounting/accounts/${b.dataset.ctAt}`, { ativa: b.dataset.ativa !== 'true' }); toast(b.dataset.ativa === 'true' ? 'Conta inativada' : 'Conta reativada'); loadAccounting();
     }));
+  } else if (vis === 'retencoes') {
+    // ano até a competência escolhida: o informe de rendimentos e a compensação são anuais
+    const r = await api('GET', `/accounting/reports/withholdings?de=${comp.slice(0, 4)}-01&ate=${comp}`);
+    const t = r.total;
+    alvo.innerHTML = `<p class="small muted">Impostos retidos na fonte pelos convênios nos repasses conciliados no banco, de ${fmtComp(r.periodo.de)} a ${fmtComp(r.periodo.ate)}.
+        Confira com o informe de rendimentos de cada fonte pagadora e compense na apuração.</p>
+      <div class="ld-resumo"><div><b>${ctMoeda(t.total_retido)}</b>retido em ${t.creditos} crédito(s)</div><div><b>${ctMoeda(t.ir)}</b>IR</div>
+        <div><b>${ctMoeda(t.pis_cofins_csll)}</b>PIS/COFINS/CSLL</div><div><b>${ctMoeda(t.iss)}</b>ISS</div><div><b>${ctMoeda(t.outras)}</b>outras</div>
+        <div><b>${ctMoeda(t.bruto)}</b>bruto · líquido ${ctMoeda(t.liquido)}</div></div>` + (r.creditos.length ? `<h3 class="mn-h">Por competência e convênio</h3>` + table([
+      ['Competência', (g) => `<b>${fmtComp(g.competencia)}</b>`], ['Convênio', (g) => `${esc(g.convenio.nome)}${g.convenio.registro_ans ? `<div class="sub">registro ANS ${esc(g.convenio.registro_ans)}</div>` : ''}`],
+      ['Bruto', (g) => `${ctMoeda(g.bruto)}<div class="sub">${g.creditos} crédito(s)</div>`], ['IR', (g) => ctMoeda(g.ir)], ['PIS/COFINS/CSLL', (g) => ctMoeda(g.pis_cofins_csll)],
+      ['ISS', (g) => ctMoeda(g.iss)], ['Outras', (g) => ctMoeda(g.outras)], ['Total retido', (g) => `<b>${ctMoeda(g.total_retido)}</b>`], ['Líquido', (g) => ctMoeda(g.liquido)],
+    ], r.por_competencia_convenio) + `<h3 class="mn-h">Créditos</h3>` + table([
+      ['Data', (c) => c.data.split('-').reverse().join('/')], ['Convênio', (c) => `${esc(c.convenio)}<div class="sub">demonstrativos ${esc(c.demonstrativos)} · ${esc(c.conta)}</div>`],
+      ['Bruto', (c) => ctMoeda(c.bruto)], ['Retido', (c) => `<b>${ctMoeda(c.total_retido)}</b><div class="sub">${[['IR', c.ir], ['PCC', c.pis_cofins_csll], ['ISS', c.iss], ['outras', c.outras]].filter(([, v]) => v).map(([n, v]) => `${n} ${ctMoeda(v)}`).join(' · ')}</div>`],
+      ['Líquido', (c) => ctMoeda(c.liquido)],
+    ], r.creditos) : '<p class="muted small">Nenhum repasse conciliado com retenção no período. Na aba Banco, ao conciliar um crédito líquido de convênio, informe as retenções.</p>');
   } else {
     const r = await api('GET', '/accounting/periods');
     alvo.innerHTML = r.periodos.length ? table([
@@ -2880,6 +2898,11 @@ const loadAccounting = run(async () => {
 });
 $('#ctRefresh').onclick = loadAccounting;
 $('#ctComp').onchange = loadAccounting; $('#ctVisao').onchange = () => { $('#ctOrigem').hidden = $('#ctVisao').value !== 'lancamentos'; loadAccounting(); }; $('#ctOrigem').onchange = loadAccounting;
+$('#ctCompletar').onclick = run(async () => {
+  const r = await api('POST', '/accounting/accounts/default/complete', {});
+  toast(r.criadas.length || r.integracoes_ligadas.length ? `Plano completado: ${r.criadas.length} conta(s) criada(s), ${r.integracoes_ligadas.length} integração(ões) ligada(s)` : 'O plano já tem as contas do padrão');
+  loadAccounting();
+});
 $('#ctPlano').onclick = run(async () => { const r = await api('POST', '/accounting/accounts/default', {}); toast(`Plano padrão carregado: ${r.contas.length} contas`); loadAccounting(); });
 $('#ctNovaConta').onclick = run(async () => {
   const f = await ask('Nova conta', '<p class="muted small">O código segue o pai (ex.: 1.1.01.003 abaixo de 1.1.01). A natureza vem do pai; só a analítica recebe lançamentos.</p>', [
