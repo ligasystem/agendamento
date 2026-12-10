@@ -11,6 +11,8 @@ import { pool, withTenantTx } from '../db.js';
 import { AppError } from '../lib/errors.js';
 import * as portal from '../services/portal.js';
 import { TIPOS } from '../services/lgpd.js';
+import * as ass from '../services/assinatura.js';
+import { corpoDocumento, corpoFechado } from './assinar.js';
 
 export const portalRouter = express.Router();
 portalRouter.use(express.urlencoded({ extended: false, limit: '8kb' }));
@@ -27,6 +29,9 @@ const MSG: Record<string, [string, boolean]> = {
   cancelado: ['Agendamento cancelado. Se quiser remarcar, fale com a recepção ou pelo WhatsApp.', false],
   consentimento: ['Preferência de privacidade registrada.', false],
   pedido: ['Pedido registrado. O hospital responde em até 15 dias.', false],
+  assinado: ['Documento assinado. Obrigado!', false],
+  recusado: ['Documento recusado. A recepção foi avisada.', false],
+  DOCUMENTO_FECHADO: ['Esse documento não está mais disponível para assinatura.', true],
   CANCELAMENTO_FORA_DO_PRAZO: ['Esse agendamento está perto demais para cancelar pelo portal. Fale com a recepção.', true],
   HORARIO_PASSADO: ['Esse horário já passou.', true],
   TRANSICAO_INVALIDA: ['Esse agendamento não pode mais ser alterado pelo portal.', true],
@@ -169,7 +174,8 @@ ${f('consentimento', `<input type="hidden" name="finalidade" value="${esc(c.fina
   const tipos = Object.entries(TIPOS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
   pagina(res, 200, 'Portal do paciente', `<div class="topo"><div><p class="muted">${esc(s.ctx.tenantName)}</p><h1>Olá, ${esc(s.paciente.nome.split(' ')[0])}</h1>
 <p class="muted">Prontuário ${esc(s.paciente.prontuario)} · link válido até ${esc(dia(s.vence_em, tz))}</p></div>${f('sair', '<button type="submit" class="sec">Sair</button>')}</div>
-${msg}<h2>Próximos agendamentos</h2>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}<h2>Financeiro</h2>${fin}
+${msg}${p.documentos.length ? `<h2>Documentos para assinar</h2>${p.documentos.map((d) => `<div class="card aviso"><div class="topo"><div><b>${esc(d.titulo)}</b>
+<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}<h2>Próximos agendamentos</h2>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}<h2>Financeiro</h2>${fin}
 <h2>Privacidade (LGPD)</h2><p class="muted">Avisos essenciais (confirmação, preparo, laudo) chegam sempre. Aqui você escolhe o resto.</p>${cons}${peds}
 <details class="card"><summary>Fazer um pedido sobre os meus dados</summary>${f('pedido', `<label>Pedido</label><select name="tipo">${tipos}</select>
 <label>Detalhes</label><textarea name="detalhes" rows="4" required minlength="5" maxlength="2000"></textarea><button type="submit">Enviar pedido</button>`)}</details>`);
@@ -197,6 +203,41 @@ acao('/confirmar/:id', async (db, s, req) => { await portal.confirmar(db, s, Str
 acao('/cancelar/:id', async (db, s, req) => { await portal.cancelar(db, s, String(req.params.id), portal.cancelarSchema.parse(req.body)); return 'cancelado'; });
 acao('/consentimento', async (db, s, req) => { await portal.consentir(db, s, portal.consentSchema.parse(req.body)); return 'consentimento'; });
 acao('/pedido', async (db, s, req) => { await portal.pedir(db, s, portal.pedidoSchema.parse(req.body)); return 'pedido'; });
+
+// Documento para assinar (ADR-091): a sessão do portal já conferiu a data de nascimento
+async function docDoPaciente(db: any, s: portal.Sessao, id: string) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return null;
+  const d = await ass.documento(db, id, s.ctx.tenantId).catch(() => null);
+  return d && d.patient_id === s.paciente.id ? d : null;
+}
+const voltar = '<p><a href="/portal/">← Voltar ao portal</a></p>';
+portalRouter.get('/documento/:id', (req, res) => comSessao(req, res, async (db, s, tok) => {
+  const d = await docDoPaciente(db, s, String(req.params.id));
+  if (!d) return void simples(res, 404, 'Documento', 'Documento não encontrado.');
+  if (d.situacao !== 'pendente') return void pagina(res, 200, d.titulo, voltar + corpoFechado(d));
+  pagina(res, 200, d.titulo, voltar + corpoDocumento(d, `/portal/documento/${d.id}`, `<input type="hidden" name="csrf" value="${csrfDe(tok)}">`));
+}));
+portalRouter.post('/documento/:id', (req, res) => comSessao(req, res, async (db, s, tok) => {
+  if (req.body?.csrf !== csrfDe(tok)) return void simples(res, 403, 'Ação recusada', 'Abra o portal de novo e repita a ação.');
+  const d = await docDoPaciente(db, s, String(req.params.id));
+  if (!d) return void simples(res, 404, 'Documento', 'Documento não encontrado.');
+  const ocultos = `<input type="hidden" name="csrf" value="${csrfDe(tok)}">`;
+  try {
+    if (req.body?.etapa === 'recusar') {
+      const b = ass.recusarSchema.safeParse(req.body);
+      if (!b.success) return void pagina(res, 422, d.titulo, voltar + corpoDocumento(d, `/portal/documento/${d.id}`, ocultos, 'Informe o motivo da recusa.'));
+      await ass.recusar(db, d.id, s.ctx.tenantId, b.data, s.ctx.ip);
+      return void res.redirect(303, '/portal/?m=recusado');
+    }
+    const b = ass.assinarSchema.safeParse(req.body);
+    if (!b.success) return void pagina(res, 422, d.titulo, voltar + corpoDocumento(d, `/portal/documento/${d.id}`, ocultos, 'Informe o nome completo e marque que leu e concorda.'));
+    await ass.assinar(db, d.id, s.ctx.tenantId, b.data, 'portal', s.ctx.ip, req.header('user-agent') ?? '');
+    res.redirect(303, '/portal/?m=assinado');
+  } catch (e) {
+    if (e instanceof AppError && e.code === 'DOCUMENTO_FECHADO') return void res.redirect(303, '/portal/?m=DOCUMENTO_FECHADO');
+    throw e;
+  }
+}));
 
 portalRouter.post('/sair', (req, res) => comSessao(req, res, async (db, s, tok) => {
   if (req.body?.csrf !== csrfDe(tok)) return void simples(res, 403, 'Ação recusada', 'Abra o portal de novo e repita a ação.');

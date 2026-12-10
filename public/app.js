@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5502,6 +5502,105 @@ $('#nfConfig').onclick = run(async () => {
     aliquota_iss: Number(f.aliquota_iss), codigo_servico: f.codigo_servico, nbs: f.nbs || null, serie: f.serie, discriminacao: f.discriminacao,
     convenio: { iss_retido: f.iss_retido === 'sim', irrf: Number(f.irrf), csrf: Number(f.csrf) } });
   toast('Configuração da NFS-e salva'); loadNfse();
+});
+
+// ------------------------------------------------------------------ Assinatura eletrônica (ADR-091)
+const asPode = () => ['recepcao', 'admin'].includes(state.me?.papel);
+const asQuando = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: state.tz }) : '—');
+const AS_VINC = { titular: 'titular', responsavel_legal: 'responsável legal' };
+async function asMostrarLink(d, titulo) {
+  await ask(titulo, `<p class="small">${esc(d.codigo)} · ${esc(d.titulo)} · ${esc(d.paciente.nome)} · vale até ${asQuando(d.vence_em)}</p>
+    <p class="small">${d.link_enviado ? '✅ Link enviado ao paciente pelo WhatsApp.' : 'O link <b>não</b> foi enviado pelo WhatsApp: copie e envie, ou abra num tablet na recepção para o paciente assinar.'}</p>
+    <p><input id="asLinkPac" readonly value="${esc(d.link)}" style="width:100%"></p><p><button type="button" id="asCopiar" class="sm">Copiar link</button></p>
+    ${(d.avisos ?? []).map((a) => `<p class="small warn">⚠ ${esc(a)}</p>`).join('')}`);
+}
+const loadSignatures = run(async () => {
+  $('#asNovo').hidden = !asPode();
+  const pr = $('#asBusca').value.trim();
+  const r = await api('GET', `/signatures?situacao=${$('#asSit').value}${pr ? `&prontuario=${encodeURIComponent(pr)}` : ''}`);
+  $('#asResumo').innerHTML = `<div><b>${r.documentos.length}</b>documento(s)</div><div class="${r.resumo.vencidos_ou_bloqueados ? 'warn' : ''}"><b>${r.resumo.vencidos_ou_bloqueados}</b>vencido(s) ou bloqueado(s)</div>`;
+  $('#asList').innerHTML = r.documentos.length ? table([
+    ['Documento', (d) => `<b>${esc(d.titulo)}</b><div class="sub">${esc(d.codigo)} · v${d.modelo.versao}</div>`],
+    ['Paciente', (d) => `${esc(d.paciente.nome)}<div class="sub">${esc(d.paciente.prontuario)}${d.agendamento ? ` · ${esc(d.agendamento)}` : ''}</div>`],
+    ['Solicitado', (d) => `${asQuando(d.criado_em)}<div class="sub">${esc(d.criado_por)}</div>`],
+    ['Situação', (d) => `${badge(d.situacao)}${d.assinatura ? `<div class="sub">${esc(d.assinatura.nome)} (${AS_VINC[d.assinatura.vinculo]}) · ${asQuando(d.assinatura.em)} · ${d.assinatura.canal}</div>` : ''}
+      ${d.recusa ? `<div class="sub">${esc(d.recusa.motivo)}</div>` : ''}${d.cancelamento ? `<div class="sub">${esc(d.cancelamento.motivo)}</div>` : ''}
+      ${d.situacao === 'pendente' ? `<div class="sub">${d.lido_em ? 'aberto pelo paciente' : 'ainda não aberto'} · vence ${asQuando(d.vence_em)}</div>` : ''}`],
+    ['', (d) => `<div class="actions"><button class="sm" data-as-ver="${d.id}">Ver</button><button class="sm" data-as-cp="${d.id}">Comprovante</button>
+      ${asPode() && ['pendente', 'vencido', 'bloqueado'].includes(d.situacao) ? `<button class="sm" data-as-lk="${d.id}">Novo link</button><button class="sm" data-as-cn="${d.id}">Cancelar</button>` : ''}</div>`],
+  ], r.documentos) : '<p class="muted">Nenhum documento.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#asList [${attr}]`).forEach((b) => b.onclick = run(async () => { await fn(b.getAttribute(attr)); }));
+  acao('data-as-ver', async (id) => {
+    const d = await api('GET', `/signatures/${id}`);
+    await ask(`${d.codigo} · ${d.titulo}`, `<p class="small">${esc(d.paciente.nome)} · ${badge(d.situacao)}</p>
+      <div class="small" style="white-space:pre-line;border:1px solid #dde;padding:10px;border-radius:8px;max-height:320px;overflow:auto">${esc(d.texto)}</div>
+      <p class="small muted">SHA-256 do texto: <code>${esc(d.hash_texto)}</code></p>
+      ${d.assinatura ? `<p class="small">Assinado por <b>${esc(d.assinatura.nome)}</b> (${AS_VINC[d.assinatura.vinculo]}) em ${asQuando(d.assinatura.em)}, pelo ${d.assinatura.canal === 'portal' ? 'portal' : 'link'} · IP ${esc(d.assinatura.ip ?? '—')}</p>
+        <p class="small muted">Navegador: ${esc(d.assinatura.navegador ?? '—')}<br>SHA-256 da assinatura: <code>${esc(d.assinatura.hash)}</code></p>` : ''}`);
+  });
+  acao('data-as-cp', async (id) => { await baixarArquivo(`/signatures/${id}/receipt`, 'comprovante.html'); });
+  acao('data-as-lk', async (id) => {
+    if (!(await ask('Gerar novo link', '<p class="small">O link anterior deixa de funcionar; o prazo volta a 7 dias e as tentativas erradas são zeradas.</p>'))) return;
+    const d = await api('POST', `/signatures/${id}/link`); $('#modal').close(); await asMostrarLink(d, 'Novo link de assinatura'); loadSignatures();
+  });
+  acao('data-as-cn', async (id) => {
+    const d = r.documentos.find((x) => x.id === id);
+    const f = await ask('Cancelar documento', `<p class="small">${esc(d.codigo)} · ${esc(d.titulo)} · ${esc(d.paciente.nome)}</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/signatures/${id}/cancel`, f); toast('Documento cancelado'); loadSignatures(); }
+  });
+});
+$('#asRefresh').onclick = () => loadSignatures();
+$('#asSit').onchange = () => loadSignatures();
+$('#asBusca').onkeydown = (e) => { if (e.key === 'Enter') loadSignatures(); };
+document.addEventListener('click', (ev) => {
+  if (ev.target?.id !== 'asCopiar') return;
+  navigator.clipboard?.writeText($('#asLinkPac').value).then(() => toast('Link copiado'));
+});
+$('#asNovo').onclick = run(async () => {
+  const m = await api('GET', '/signature/templates');
+  if (!m.modelos.length) return toast(state.me?.papel === 'admin' ? 'Cadastre um modelo primeiro (botão Modelos)' : 'Nenhum modelo cadastrado: peça ao admin', true);
+  const f = await ask('Novo documento para assinar', '<p class="muted small">O texto é preenchido com os dados do paciente (e do agendamento, quando o modelo pede) e fica congelado.</p>', [
+    { name: 'prontuario', label: 'Prontuário', value: $('#asBusca').value.trim(), required: true },
+    { name: 'modelo_id', label: 'Modelo', options: m.modelos.map((x) => [x.id, `${x.titulo}${x.pede_agendamento ? ' (pede agendamento)' : ''}`]) },
+    { name: 'protocolo', label: 'Protocolo do agendamento (se o modelo pede)' },
+    { name: 'enviar_link', label: 'Enviar pelo WhatsApp', options: [['sim', 'Sim'], ['nao', 'Não: vou copiar ou abrir no tablet']] }]);
+  if (!f) return;
+  const d = await api('POST', '/signatures', { prontuario: f.prontuario, modelo_id: f.modelo_id, ...(f.protocolo ? { protocolo: f.protocolo.toUpperCase() } : {}), enviar_link: f.enviar_link === 'sim' });
+  $('#modal').close(); await asMostrarLink(d, 'Documento criado'); $('#asBusca').value = d.paciente.prontuario; loadSignatures();
+});
+$('#asModelos').onclick = run(async () => {
+  const m = await api('GET', '/signature/templates?todos=sim');
+  await ask('Modelos de documento', `${m.modelos.length ? table([['Modelo', (x) => `${esc(x.titulo)}<div class="sub">${esc(m.categorias[x.categoria])} · v${x.versao}${x.ativo ? '' : ' · inativo'}</div>`],
+    ['', (x) => `<div class="actions"><button type="button" class="sm" data-as-me="${x.id}">Editar</button><button type="button" class="sm" data-as-ma="${x.id}">${x.ativo ? 'Desativar' : 'Ativar'}</button></div>`]], m.modelos)
+    : '<p class="muted">Nenhum modelo.</p>'}<p><button type="button" class="sm primary" id="asModNovo">Novo modelo</button></p>`);
+});
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (!(t instanceof HTMLElement) || !$('#modal').open) return;
+  if (t.id === 'asModNovo' || t.dataset.asMe || t.dataset.asMa) run(async () => {
+    const m = await api('GET', '/signature/templates?todos=sim');
+    if (t.dataset.asMa) {
+      const x = m.modelos.find((y) => y.id === t.dataset.asMa);
+      await api('PATCH', `/signature/templates/${x.id}`, { ativo: !x.ativo }); $('#modal').close(); toast(x.ativo ? 'Modelo desativado' : 'Modelo ativado'); return;
+    }
+    const campos = Object.entries(m.campos).map(([k, v]) => `<code>{{${esc(k)}}}</code> ${esc(v)}`).join(' · ');
+    let x = t.dataset.asMe ? m.modelos.find((y) => y.id === t.dataset.asMe) : null, texto = x?.texto ?? '';
+    // o modal da lista está aberto: espera o evento close dele antes de abrir o próximo
+    await new Promise((ok) => { $('#modal').addEventListener('close', () => setTimeout(ok, 0), { once: true }); $('#modal').close(); });
+    if (!x) {
+      const b = await ask('Novo modelo', '', [{ name: 'base', label: 'Começar de', options: [['', 'Texto em branco'], ...Object.entries(m.padroes).map(([k, v]) => [k, v.titulo])] }]);
+      if (!b) return;
+      texto = b.base ? m.padroes[b.base].texto : '';
+      x = b.base ? { titulo: m.padroes[b.base].titulo, categoria: b.base } : null;
+    }
+    const f = await ask(x?.id ? `Editar modelo (versão ${x.versao})` : 'Novo modelo', `<p class="muted small">Campos: ${campos}.${x?.id ? ' Mudar o texto cria a versão seguinte; os documentos já gerados não mudam.' : ''}</p>`, [
+      { name: 'titulo', label: 'Título', value: x?.titulo ?? '', required: true },
+      { name: 'categoria', label: 'Categoria', options: Object.entries(m.categorias), value: x?.categoria },
+      { name: 'texto', label: 'Texto', type: 'textarea', rows: 12, value: texto, required: true }]);
+    if (!f) return;
+    if (x?.id) await api('PATCH', `/signature/templates/${x.id}`, f); else await api('POST', '/signature/templates', f);
+    toast('Modelo salvo');
+  })();
 });
 
 // ------------------------------------------------------------------ Portal do paciente (ADR-090)

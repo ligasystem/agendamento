@@ -178,6 +178,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Portal do paciente:** sem senha, por link pessoal (7 dias, só o hash no banco) gerado pela recepção ou pelo agente do WhatsApp; abre depois de conferir a data de nascimento (5 erros bloqueiam) e mantém uma sessão de 30 min em cookie HttpOnly.
   - O paciente vê os próximos agendamentos com o preparo, confirma presença ou cancela (mesmo prazo do WhatsApp), acompanha laudos e atendimentos de 12 meses e o que está em aberto (particular).
   - Privacidade: registra as preferências de consentimento e abre pedidos LGPD (o encarregado confere a identidade). Páginas sem script, ações com token anti-CSRF; a recepção acompanha acessos e revoga. Ver ADR-090.
+- **Assinatura eletrônica:** modelos de documento por hospital (TCLE e contrato particular prontos para adaptar; campos como `{{paciente.nome}}` e `{{procedimento}}`; editar o texto sobe a versão).
+  - A recepção gera o documento para um paciente (e um agendamento, quando o modelo pede): o texto é preenchido e congelado com SHA-256, e o link pessoal vai pelo WhatsApp ou abre num tablet.
+  - O paciente confere a data de nascimento, lê, digita o nome, diz se é o titular ou o responsável legal e assina (ou recusa com motivo); também pelo portal. Ficam data, IP, navegador e o hash da assinatura (assinatura eletrônica simples, Lei 14.063/2020); documento fechado não muda (gatilho). Comprovante em HTML. Ver ADR-091.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

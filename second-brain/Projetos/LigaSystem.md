@@ -229,6 +229,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Portal do paciente: link pessoal sem senha com data de nascimento, agendamentos e preparo, confirmar e cancelar, laudos, financeiro, consentimentos e pedidos LGPD → [[ADR-090 Portal do paciente]]
 - [ ] LigaZap: assinar o evento `patient.portal` e oferecer o portal na conversa ("meus agendamentos", "meus dados") chamando `POST /api/v1/portal/links` com o telefone
 - [ ] Em produção, completar a data de nascimento dos pacientes (o portal exige) e divulgar o portal na recepção
+- [x] Assinatura eletrônica: modelos com versão, documento congelado com SHA-256, link com data de nascimento ou portal, assinatura e recusa com evidências, comprovante → [[ADR-091 Assinatura eletrônica]]
+- [ ] Em produção, o admin cadastra os modelos (revisar TCLE e contrato com o jurídico) e o LigaZap assina o evento `document.signature_requested`
+- [ ] Avaliar assinatura avançada (ICP-Brasil, gov.br) para documentos do médico, quando algum cliente pedir
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

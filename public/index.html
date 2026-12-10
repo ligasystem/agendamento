@@ -112,6 +112,7 @@
         <button data-tab="leitos">Leitos</button>
         <button data-tab="teleconsulta">Teleconsulta</button>
         <button data-tab="portal">Portal do paciente</button>
+        <button data-tab="assinaturas">Assinaturas</button>
         <button data-tab="escala">Escala de plantão</button>
         <button data-tab="higienizacao">Higienização</button>
         <button data-tab="cme">CME</button>
@@ -588,6 +589,19 @@
         <div id="nfAviso"></div>
         <div id="nfResumo" class="ld-resumo"></div>
         <div id="nfList"></div>
+      </section>
+
+      <section id="tab-assinaturas" class="tab" hidden>
+        <div class="toolbar">
+          <select id="asSit"><option value="pendentes">Pendentes</option><option value="assinados">Assinados</option><option value="recusados">Recusados</option><option value="cancelados">Cancelados</option><option value="todos">Todos</option></select>
+          <input id="asBusca" placeholder="Prontuário">
+          <button id="asRefresh">Atualizar</button>
+          <button id="asNovo" class="primary">Novo documento</button>
+          <button id="asModelos" data-admin>Modelos</button>
+        </div>
+        <p class="muted small">O paciente assina pelo link pessoal (pede a data de nascimento) ou pelo portal: lê o texto, digita o nome, diz se é o titular ou o responsável legal e marca o aceite. Ficam data, IP, navegador e o hash do texto e da assinatura (assinatura eletrônica simples, Lei 14.063/2020). Documento assinado não muda; o comprovante sai em HTML para imprimir ou arquivar.</p>
+        <div id="asResumo" class="ld-resumo"></div>
+        <div id="asList"></div>
       </section>
 
       <section id="tab-portal" class="tab" hidden>
