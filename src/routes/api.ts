@@ -73,6 +73,7 @@ import * as tiss from '../services/tiss.js';
 import * as tissLotes from '../services/tissLotes.js';
 import { demonstrativoSchema, importarDemonstrativo } from '../services/tissDemonstrativo.js';
 import * as tissRecursos from '../services/tissRecursos.js';
+import { painel as painelFaturamento, painelSchema as painelFaturamentoSchema } from '../services/painelFaturamento.js';
 import * as ccih from '../services/ccih.js';
 import * as imu from '../services/imunizacao.js';
 import * as nut from '../services/nutricao.js';
@@ -902,6 +903,11 @@ api.post('/tiss/lotes/:id/cancelar', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = tissLotes.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => tissLotes.cancelarLote(db, req.ctx, id, b)));
+}));
+// painel do faturamento de convênios (ADR-067)
+api.get('/faturamento/painel', allow('faturamento'), h(async (req, res) => {
+  const q = painelFaturamentoSchema.parse(req.query);
+  res.json(await tx(req, (db) => painelFaturamento(db, req.ctx, q)));
 }));
 // recurso de glosa TISS (ADR-066)
 api.get('/tiss/recursos/glosas', allow('faturamento'), h(async (req, res) => {

@@ -268,3 +268,13 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; pad
 .b-gerado { background: var(--warn-bg); color: var(--warn); }
 .b-protocolado { background: var(--ok-bg); color: var(--ok); }
 .b-recusado { background: var(--err-bg); color: var(--err); }
+/* painel do faturamento: funil em barras horizontais (uma série, cor da marca) */
+.fp-funil { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin-bottom: .8rem; }
+.fp-linha { display: grid; grid-template-columns: 17rem 1fr 13rem; align-items: center; gap: .8rem; padding: .3rem 0; }
+.fp-rot { color: var(--muted); font-size: 13px; }
+.fp-trilho { height: 14px; display: block; }
+.fp-barra { display: block; height: 100%; background: var(--brand); border-radius: 0 4px 4px 0; }
+.fp-val { font-size: 13px; text-align: right; white-space: nowrap; }
+.fp-alerta { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; margin-bottom: .4rem; }
+.fp-alerta summary { cursor: pointer; } .fp-alerta ul { margin: .4rem 0 0; padding-left: 1.2rem; }
+@media (max-width: 760px) { .fp-linha { grid-template-columns: 1fr; gap: .2rem; } .fp-val { text-align: left; } }

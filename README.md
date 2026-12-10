@@ -354,6 +354,10 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
 - **Recurso de glosa:** em **Glosas → Recurso de glosa TISS**, as glosas abertas de um lote protocolado viram uma guia de recurso `RECURSO_GLOSA`, com uma justificativa por glosa.
   - As glosas passam a "recorrida".
   - O recibo da operadora traz o protocolo; cancelar devolve as glosas. Decisão: ADR-066.
+- **Painel do faturamento:** a aba **Painel do faturamento** mostra o funil das contas (sem lote, em lote, protocolada, com retorno, quitada) e os valores por convênio.
+  - Valores: faturado, pago, glosado, recuperado e a receber, e o prazo médio de recebimento.
+  - Também lista o que está parado: autorização pendente, prazo de recurso, lote ou recurso sem protocolo, conta sem demonstrativo.
+  - Decisão: ADR-067.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):

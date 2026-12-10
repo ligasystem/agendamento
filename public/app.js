@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1254,6 +1254,48 @@ const loadDenials = run(async () => {
     toast('Decisão registrada'); return true;
   });
 });
+// ------------------------------------------------------------------ painel do faturamento (ADR-067)
+const ETAPA_FAT = { sem_lote: 'Faturada, sem lote', em_lote: 'Em lote (sem protocolo)', protocolado: 'Protocolada (aguarda retorno)',
+  com_retorno: 'Com retorno (a receber ou em disputa)', quitada: 'Quitada' };
+const loadBillingPanel = run(async () => {
+  const qs = new URLSearchParams();
+  for (const [k, id] of [['de', '#fpDe'], ['ate', '#fpAte'], ['convenio_id', '#fpConvenio']]) if ($(id).value) qs.set(k, $(id).value);
+  const r = await api('GET', `/faturamento/painel?${qs}`);
+  if (!$('#fpDe').value) { $('#fpDe').value = r.periodo.de; $('#fpAte').value = r.periodo.ate; }
+  if ($('#fpConvenio').options.length === 1) $('#fpConvenio').insertAdjacentHTML('beforeend', r.por_convenio.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join(''));
+  const t = r.total, pct = (v) => (v === null ? '—' : `${v.toLocaleString('pt-BR')}%`);
+  $('#fpResumo').innerHTML = `<div><b>${brl(t.faturado)}</b>faturado (${t.contas})</div><div><b>${brl(t.pago)}</b>pago</div><div><b>${brl(t.a_receber)}</b>a receber</div>
+    <div><b>${brl(t.glosado)}</b>glosado (${pct(t.taxa_glosa)})</div><div><b>${brl(t.recuperado)}</b>recuperado em recurso</div><div><b>${brl(t.em_disputa)}</b>em disputa</div>
+    <div><b>${t.prazo_medio_recebimento ? `${t.prazo_medio_recebimento.dias} dias` : '—'}</b>prazo médio de recebimento</div>`;
+  // funil: uma barra por etapa, comprimento = valor faturado na etapa (uma série, sem legenda; valor e contas escritos ao lado)
+  const max = Math.max(...Object.values(t.etapas).map((e) => e.valor), 1);
+  $('#fpFunil').innerHTML = `<div role="table" aria-label="Contas faturadas por etapa do ciclo">${Object.entries(ETAPA_FAT).map(([k, nome]) => {
+    const e = t.etapas[k];
+    return `<div class="fp-linha" role="row" title="${esc(nome)}: ${e.contas} conta(s), ${brl(e.valor)}"><span class="fp-rot" role="cell">${esc(nome)}</span>
+      <span class="fp-trilho" role="cell"><span class="fp-barra" style="width:${e.valor ? Math.max(0.6, (e.valor / max) * 100) : 0}%"></span></span>
+      <span class="fp-val" role="cell"><b>${brl(e.valor)}</b> · ${e.contas}</span></div>`;
+  }).join('')}</div>`;
+  const a = r.alertas, L = r.limites;
+  const blocos = [
+    [a.travados_autorizacao.contas, `⛔ ${a.travados_autorizacao.contas} atendimento(s) realizado(s) travado(s) na autorização (${brl(a.travados_autorizacao.valor)})`, a.travados_autorizacao.itens.map((x) => `${x.protocolo} · ${x.paciente} · ${x.convenio} · atendido em ${diaBR(x.data)}`)],
+    [a.glosas_prazo.length, `⛔ ${a.glosas_prazo.length} glosa(s) com prazo de recurso em até ${L.prazo_recurso} dias ou vencido`, a.glosas_prazo.map((x) => `${x.protocolo} · ${x.convenio} · ${brl(x.valor)} · ${x.dias < 0 ? `venceu há ${-x.dias} dia(s)` : x.dias === 0 ? 'vence hoje' : `vence em ${x.dias} dia(s)`}`)],
+    [a.sem_lote.contas, `⚠ ${a.sem_lote.contas} conta(s) faturada(s) há mais de ${L.sem_lote} dias sem lote (${brl(a.sem_lote.valor)})`, a.sem_lote.itens.map((x) => `${x.protocolo} · ${x.paciente} · ${x.convenio} · ${brl(x.valor)} · ${x.dias} dias`)],
+    [a.lotes_sem_protocolo.length, `⚠ ${a.lotes_sem_protocolo.length} lote(s) gerado(s) há mais de ${L.lote_sem_protocolo} dias sem protocolo`, a.lotes_sem_protocolo.map((x) => `Lote ${x.numero} · ${x.convenio} · ${x.guias} guia(s) · ${brl(x.valor)} · ${x.dias} dias`)],
+    [a.recursos_sem_protocolo.length, `⚠ ${a.recursos_sem_protocolo.length} recurso(s) de glosa gerado(s) há mais de ${L.recurso_sem_protocolo} dias sem protocolo`, a.recursos_sem_protocolo.map((x) => `Recurso ${x.numero} · ${x.convenio} · ${brl(x.valor)} · ${x.dias} dias`)],
+    [a.sem_retorno.contas, `⚠ ${a.sem_retorno.contas} conta(s) protocolada(s) há mais de ${L.sem_retorno} dias sem demonstrativo (${brl(a.sem_retorno.valor)})`, a.sem_retorno.itens.map((x) => `${x.protocolo} · ${x.convenio} · lote ${x.lote} · ${x.dias} dias`)],
+  ].filter(([n]) => n);
+  $('#fpAlertas').innerHTML = blocos.length ? blocos.map(([, titulo, itens]) => `<details class="fp-alerta"><summary>${esc(titulo)}</summary><ul>${itens.map((i) => `<li class="small">${esc(i)}</li>`).join('')}</ul></details>`).join('')
+    : '<p class="muted">Nada parado: tudo dentro dos prazos.</p>';
+  $('#fpConv').innerHTML = table([
+    ['Convênio', (c) => esc(c.nome)], ['Faturado', (c) => `${brl(c.faturado)}<div class="sub">${c.contas} conta(s)</div>`],
+    ['Sem lote', (c) => brl(c.etapas.sem_lote.valor)], ['Em lote', (c) => brl(c.etapas.em_lote.valor)], ['Protocolado', (c) => brl(c.etapas.protocolado.valor)],
+    ['Pago', (c) => brl(c.pago)], ['Glosado', (c) => `${brl(c.glosado)}<div class="sub">${pct(c.taxa_glosa)} do faturado</div>`],
+    ['Recuperado', (c) => `${brl(c.recuperado)}<div class="sub">${pct(c.taxa_recuperacao)} das decididas</div>`],
+    ['A receber', (c) => `<b>${brl(c.a_receber)}</b>`], ['Prazo médio', (c) => (c.prazo_medio_recebimento ? `${c.prazo_medio_recebimento.dias} dias` : '—')],
+  ], r.por_convenio);
+});
+['#fpConvenio', '#fpDe', '#fpAte'].forEach((s) => $(s).onchange = loadBillingPanel); $('#fpRefresh').onclick = loadBillingPanel;
+
 // ------------------------------------------------------------------ recurso de glosa TISS (ADR-066)
 const loadTissAppeals = run(async () => {
   const [{ glosas }, { recursos }] = await Promise.all([api('GET', '/tiss/recursos/glosas'), api('GET', '/tiss/recursos')]);
