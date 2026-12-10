@@ -200,7 +200,7 @@ export async function lotesDoItem(db: Db, itemId: string) {
   if (!it) throw new AppError(404, 'NAO_ENCONTRADO', 'Item não encontrado');
   const { rows: lotes } = await db.query(
     `SELECT id, lot AS lote, expires_on AS validade, quantity AS quantidade, received_at AS recebido_em, discarded_at AS descartado_em,
-            (expires_on IS NOT NULL AND expires_on < current_date) AS vencido
+            (expires_on IS NOT NULL AND expires_on < (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date) AS vencido
        FROM inventory_lots WHERE inventory_item_id = $1
       ORDER BY (quantity = 0), expires_on NULLS LAST, received_at`, [itemId]);
   return { ...it, lotes };

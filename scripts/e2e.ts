@@ -3401,6 +3401,17 @@ async function main() {
     const mov = await comTenant(async (c) => (await c.query(
       `SELECT count(*)::int AS n FROM inventory_movements WHERE inventory_item_id = $1 AND type = 'descarte' AND lot_id IS NOT NULL`, [gado.id])).rows[0].n);
     check('descarte gera movimento por lote', mov >= 1, mov);
+    {
+      // vencido pelo dia do hospital, não pelo current_date (UTC) do banco: vence hoje ainda vale, venceu ontem não
+      const gl = l2.lotes.find((l: any) => l.lote?.startsWith('GD-') && Number(l.quantidade) > 0);
+      const setVal = (d: string) => comTenant(async (c) => { await c.query(`UPDATE inventory_lots SET expires_on = $2::date WHERE id = $1`, [gl.id, d]); await c.query('COMMIT'); });
+      await setVal(today());
+      const vHoje = (await call('farmacia', 'GET', `/api/v1/inventory/${gado.id}/lots`)).body.lotes.find((l: any) => l.id === gl.id)?.vencido;
+      await setVal(dataMais(today(), -1));
+      const vOntem = (await call('farmacia', 'GET', `/api/v1/inventory/${gado.id}/lots`)).body.lotes.find((l: any) => l.id === gl.id)?.vencido;
+      await setVal(gl.validade.slice(0, 10));
+      check('lote que vence hoje (no fuso do hospital) não aparece vencido; o de ontem aparece', vHoje === false && vOntem === true, [today(), vHoje, vOntem]);
+    }
     check('descartar lote sem saldo → 409', (await call('farmacia', 'POST', `/api/v1/inventory/lots/${l2.lotes.find((l: any) => l.descartado_em).id}/discard`, { motivo: 'de novo' })).body?.erro?.codigo === 'LOTE_SEM_SALDO');
     const venc = (await call('farmacia', 'GET', `/api/v1/inventory/expiring?dias=${Math.round((Date.parse(curto) - Date.parse(today())) / 86_400_000) + 1}`)).body;
     check('lista de lotes a vencer traz o GD-CURTO e não o GD-LONGO',
