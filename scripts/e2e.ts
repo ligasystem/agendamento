@@ -4256,6 +4256,55 @@ async function main() {
           && an.body.por_mes.every((x: any, k: number, xs: any[]) => k === 0 || xs[k - 1].mes < x.mes), [an.body?.por_mes, an.body?.total?.glosado]);
     check('por convênio: só o filtrado', an.body?.por_convenio?.length === 1 && an.body.por_convenio[0].id === alvo.insurer_id
           && an.body.por_convenio[0].glosado === an.body.total.glosado, an.body?.por_convenio);
+
+    section('98n. Conciliação de repasse agrupado e líquido de impostos: um crédito, vários demonstrativos, retenções na fonte');
+    // demonstrativos de pagamento da Unimed (dois no mesmo dia somando o crédito; um pago líquido de IR e PIS/COFINS/CSLL) e um da Bradesco
+    const rpConta = (await q1(`SELECT f.id FROM financial_records f WHERE f.insurer_id = $1 AND f.status = 'faturado' LIMIT 1`, [uni.id]))[0].id;
+    const rpBrad = (await q1(`SELECT f.id FROM financial_records f WHERE f.insurer_id = $1 AND f.status = 'faturado' LIMIT 1`, [BRAD]))[0]?.id ?? rpConta;
+    const rpNovo = async (insurer: string, numero: string, credito: string, valor: number, conta = rpConta) => {
+      const [ip] = await q1(`INSERT INTO insurer_payments (tenant_id, insurer_id, statement_number, statement_date, credit_date, created_by)
+                             VALUES ('10000000-0000-4000-8000-000000000001', $1, $2, $3, $3, 'e2e') RETURNING id`, [insurer, numero, credito]);
+      await q1(`INSERT INTO insurer_payment_items (tenant_id, payment_id, financial_record_id, paid_amount) VALUES ('10000000-0000-4000-8000-000000000001', $1, $2, $3)`, [ip.id, conta, valor]);
+      return ip.id as string;
+    };
+    const rpP1 = await rpNovo(uni.id, 'DP-98N-1', bc_d(-1), 611.11), rpP2 = await rpNovo(uni.id, 'DP-98N-2', bc_d(-1), 389.17);
+    const rpP3 = await rpNovo(uni.id, 'DP-98N-3', bc_d(-3), 850);
+    const rpP4 = await rpNovo(BRAD, 'DP-98N-4', bc_d(-1), 100, rpBrad);
+    const rpOfx = `OFXHEADER:100\nDATA:OFXSGML\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><BANKTRANLIST>\n${[
+      bc_t('R1', bc_d(-1), 1000.28, 'TED UNIMED REPASSE'), bc_t('R2', bc_d(-3), 797.72, 'TED UNIMED LIQUIDO')].join('\n')}\n</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+    await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/import`, { formato: 'ofx', conteudo: rpOfx });
+    const rpLin = async (desc: string) => (await bc_ext('&situacao=todos'))?.linhas?.find((l: any) => l.descricao === desc);
+    const rpL1 = await rpLin('TED UNIMED REPASSE'), rpL2 = await rpLin('TED UNIMED LIQUIDO');
+    const rpS1 = (await call('faturamento', 'GET', `/api/v1/bank/lines/${rpL1?.id}/suggestions`)).body;
+    check('sugestão: os dois demonstrativos do dia somam o crédito', rpS1?.candidatos?.[0]?.tipo === 'repasse_convenio'
+          && [...(rpS1.candidatos[0].ids ?? [])].sort().join() === [rpP1, rpP2].sort().join() && rpS1.candidatos[0].retencao === 0 && rpS1.candidatos[0].valor_bruto === 1000.28, rpS1?.candidatos);
+    const rpS2 = (await call('faturamento', 'GET', `/api/v1/bank/lines/${rpL2?.id}/suggestions`)).body;
+    const rpC2 = rpS2?.candidatos?.find((c: any) => c.id === rpP3);
+    check('sugestão: demonstrativo de 850,00 para o crédito de 797,72, com 52,28 de retenção', rpC2?.retencao === 52.28 && rpC2.valor_bruto === 850, rpS2?.candidatos);
+    const rpAuto = (await call('faturamento', 'POST', `/api/v1/bank/accounts/${bc_id}/auto-match`, {})).body;
+    const rpL1b = await rpLin('TED UNIMED REPASSE'), rpL2b = await rpLin('TED UNIMED LIQUIDO');
+    check('automática: concilia o agrupado exato; o líquido de impostos fica para conferir à mão', rpAuto?.conciliados >= 1
+          && rpL1b?.conciliacao?.demonstrativos?.length === 2 && rpL1b.conciliacao.valor_bruto === 1000.28 && rpL1b.conciliacao.retencoes.total === 0
+          && rpL1b.conciliacao.referencia.includes('DP-98N-1, DP-98N-2') && rpL2b?.conciliacao === null, [rpAuto, rpL1b?.conciliacao, rpL2b?.conciliacao]);
+    const rpSem = await bc_m(rpL2?.id, { tipo: 'repasse_convenio', ids: [rpP3] });
+    check('líquido sem informar as retenções → 422 com a diferença', rpSem.body?.erro?.codigo === 'VALOR_DIFERENTE' && /52,28/.test(rpSem.body.erro.mensagem ?? rpSem.body.erro.message ?? JSON.stringify(rpSem.body)), rpSem.body);
+    check('retenções que não fecham → 422', (await bc_m(rpL2?.id, { tipo: 'repasse_convenio', ids: [rpP3], retencoes: { ir: 12.75 } })).body?.erro?.codigo === 'VALOR_DIFERENTE');
+    check('demonstrativo já conciliado em outro crédito → 409', (await bc_m(rpL2?.id, { tipo: 'repasse_convenio', ids: [rpP1], retencoes: { outras: -1 } })).status === 400
+          && (await bc_m(rpL2?.id, { tipo: 'repasse_convenio', ids: [rpP3, rpP1], retencoes: { outras: 663.39 } })).body?.erro?.codigo === 'TITULO_JA_CONCILIADO');
+    const rpOk = await bc_m(rpL2?.id, { tipo: 'repasse_convenio', ids: [rpP3], retencoes: { ir: 12.75, pis_cofins_csll: 39.53 } });
+    check('conciliado com IR e PIS/COFINS/CSLL retidos', rpOk.body?.conciliacao?.retencoes?.ir === 12.75 && rpOk.body.conciliacao.retencoes.pis_cofins_csll === 39.53
+          && rpOk.body.conciliacao.retencoes.total === 52.28 && rpOk.body.conciliacao.valor_bruto === 850 && /retenções R\$ 52,28/.test(rpOk.body.conciliacao.referencia), rpOk.body);
+    check('estornar demonstrativo conciliado no banco → 409', (await call('admin', 'POST', `/api/v1/insurer-payments/${rpP3}/reverse`, { motivo: 'teste de estorno' })).body?.erro?.codigo === 'REPASSE_CONCILIADO');
+    const rpUn = await call('faturamento', 'POST', `/api/v1/bank/lines/${rpL1?.id}/unmatch`, { motivo: 'Conferência do repasse' });
+    check('desfazer o agrupado libera os dois demonstrativos', rpUn.body?.conciliacao === null
+          && (await call('faturamento', 'GET', `/api/v1/bank/lines/${rpL1?.id}/suggestions`)).body?.candidatos?.some((c: any) => c.ids?.length === 2), rpUn.body);
+    check('demonstrativos de convênios diferentes no mesmo crédito → 422', (await bc_m(rpL1?.id, { tipo: 'repasse_convenio', ids: [rpP1, rpP4], retencoes: { outras: -0 } })).body?.erro?.codigo === 'CONVENIOS_DIFERENTES');
+    check('sem demonstrativo → 400', (await bc_m(rpL1?.id, { tipo: 'repasse_convenio' })).status === 400);
+    check('reconciliar à mão com ids', (await bc_m(rpL1?.id, { tipo: 'repasse_convenio', ids: [rpP1, rpP2] })).body?.conciliacao?.demonstrativos?.length === 2);
+    const rpVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM bank_line_insurer_payments`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga os vínculos de repasse', rpVida === 0, rpVida);
   }
 
   section('99. Desempenho: consultas por leitura');

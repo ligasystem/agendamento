@@ -6,6 +6,8 @@
  *  - conciliação de cada lançamento com: conta a pagar paga (saída de mesmo valor), repasse de convênio (entrada igual
  *    à soma do demonstrativo), pagamento particular (entrada igual ao valor) ou ajuste (tarifa, rendimento,
  *    transferência entre contas, imposto, estorno, outros);
+ *  - repasse de convênio agrupado e líquido (ADR-069): um crédito pode pagar vários demonstrativos do mesmo convênio e chegar
+ *    líquido das retenções na fonte (IR, PIS/COFINS/CSLL, ISS, outras): crédito = soma dos demonstrativos − retenções;
  *  - sugestões por valor e data (até 5 dias de diferença) e conciliação automática só quando o par é único dos dois lados;
  *  - saldo da conta = abertura + lançamentos; pendências: lançamentos sem conciliação e pagamentos/recebimentos do
  *    sistema que não apareceram em nenhum extrato.
@@ -24,6 +26,8 @@ const dataStr = (d: any) => (d == null ? null : d instanceof Date ? d.toISOStrin
 const somaDias = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use AAAA-MM-DD');
 export const TOLERANCIA_DIAS = 5;
+/** Retenção máxima sugerida num repasse (fração do bruto): IR 1,5% + PIS/COFINS/CSLL 4,65% + ISS até 5%, com folga. */
+export const RETENCAO_MAX = 0.15;
 const AJUSTES = ['tarifa', 'rendimento', 'transferencia', 'imposto', 'estorno', 'outros'] as const;
 
 export const contaSchema = z.object({
@@ -41,13 +45,18 @@ export const lancamentoSchema = z.object({
   descricao: z.string().trim().min(3).max(200),
 });
 export const extratoSchema = z.object({ de: dia.optional(), ate: dia.optional(), situacao: z.enum(['todos', 'pendentes', 'conciliados']).default('todos') });
+const valorRet = z.number().min(0).max(1_000_000_000).multipleOf(0.01);
 export const conciliacaoSchema = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('conta_pagar'), id: z.string().uuid() }),
-  z.object({ tipo: z.literal('repasse_convenio'), id: z.string().uuid() }),
+  z.object({
+    tipo: z.literal('repasse_convenio'), id: z.string().uuid().optional(), ids: z.array(z.string().uuid()).min(1).max(50).optional(),
+    retencoes: z.object({ ir: valorRet, pis_cofins_csll: valorRet, iss: valorRet, outras: valorRet }).partial().optional(),
+  }),
   z.object({ tipo: z.literal('particular'), id: z.string().uuid() }),
   z.object({ tipo: z.literal('ajuste'), categoria: z.enum(AJUSTES), observacao: z.string().trim().max(300).optional() }),
 ]).refine((b) => b.tipo !== 'ajuste' || b.categoria !== 'outros' || (b.observacao ?? '').length >= 5,
-  { message: 'Ajuste "outros" exige observação', path: ['observacao'] });
+  { message: 'Ajuste "outros" exige observação', path: ['observacao'] })
+  .refine((b) => b.tipo !== 'repasse_convenio' || !!b.id || !!b.ids?.length, { message: 'Informe o demonstrativo (id) ou os demonstrativos (ids)', path: ['ids'] });
 export const desfazerSchema = z.object({ motivo: z.string().trim().min(5).max(300) });
 
 // ---------------------------------------------------------------- parsers
@@ -159,7 +168,7 @@ async function naoEncontrados(db: Db, ctx: Ctx) {
   const { rows: [r] } = await db.query(
     `SELECT count(*)::int AS n, coalesce(sum((SELECT sum(paid_amount) FROM insurer_payment_items i WHERE i.payment_id = ip.id)), 0)::float AS v
        FROM insurer_payments ip WHERE status = 'registrado' AND credit_date > $1 AND credit_date <= $2
-        AND NOT EXISTS (SELECT 1 FROM bank_statement_lines l WHERE l.insurer_payment_id = ip.id)`, [de, ate]);
+        AND NOT EXISTS (SELECT 1 FROM bank_line_insurer_payments v WHERE v.insurer_payment_id = ip.id)`, [de, ate]);
   return { contas_pagas: p.n, valor_contas_pagas: r2(p.v), repasses: r.n, valor_repasses: r2(r.v) };
 }
 
@@ -204,23 +213,33 @@ export async function lancar(db: Db, ctx: Ctx, contaId: string, b: z.infer<typeo
 }
 
 const LINHA_SQL = `
-  SELECT l.*, p.description AS conta_desc, s.name AS fornecedor, ins.name AS convenio, ip.statement_number AS demonstrativo,
+  SELECT l.*, p.description AS conta_desc, s.name AS fornecedor, rp.convenio, rp.demonstrativos, rp.bruto,
          pt.name AS paciente, ap.protocol AS atendimento
     FROM bank_statement_lines l
     LEFT JOIN payables p ON p.id = l.payable_id LEFT JOIN suppliers s ON s.id = p.supplier_id
-    LEFT JOIN insurer_payments ip ON ip.id = l.insurer_payment_id LEFT JOIN insurers ins ON ins.id = ip.insurer_id
+    LEFT JOIN LATERAL (SELECT string_agg(DISTINCT ins.name, ', ') AS convenio, json_agg(json_build_object('id', ip.id, 'numero', ip.statement_number,
+                              'valor', (SELECT coalesce(sum(x.paid_amount), 0) FROM insurer_payment_items x WHERE x.payment_id = ip.id)) ORDER BY ip.statement_number) AS demonstrativos,
+                              sum((SELECT coalesce(sum(x.paid_amount), 0) FROM insurer_payment_items x WHERE x.payment_id = ip.id))::float AS bruto
+                         FROM bank_line_insurer_payments v JOIN insurer_payments ip ON ip.id = v.insurer_payment_id JOIN insurers ins ON ins.id = ip.insurer_id
+                        WHERE v.line_id = l.id) rp ON l.match_kind = 'repasse_convenio'
     LEFT JOIN financial_records f ON f.id = l.financial_record_id LEFT JOIN appointments ap ON ap.id = f.appointment_id
     LEFT JOIN patients pt ON pt.id = ap.patient_id`;
 
 const AJUSTE_NOME: Record<string, string> = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas',
   imposto: 'Imposto (IOF etc.)', estorno: 'Estorno', outros: 'Outros' };
+const retido = (l: any) => r2(Number(l.withheld_ir ?? 0) + Number(l.withheld_pcc ?? 0) + Number(l.withheld_iss ?? 0) + Number(l.withheld_other ?? 0));
 function linhaView(l: any) {
   const ref = l.match_kind === 'conta_pagar' ? `Conta a pagar: ${l.conta_desc}${l.fornecedor ? ` · ${l.fornecedor}` : ''}`
-    : l.match_kind === 'repasse_convenio' ? `Repasse ${l.convenio} · demonstrativo ${l.demonstrativo}`
+    : l.match_kind === 'repasse_convenio' ? `Repasse ${l.convenio} · demonstrativo${l.demonstrativos?.length > 1 ? 's' : ''} ${(l.demonstrativos ?? []).map((d: any) => d.numero).join(', ')}${retido(l) ? ` · retenções R$ ${retido(l).toFixed(2).replace('.', ',')}` : ''}`
     : l.match_kind === 'particular' ? `Particular: ${l.paciente ?? ''}${l.atendimento ? ` · ${l.atendimento}` : ''}`
     : l.match_kind === 'ajuste' ? `${AJUSTE_NOME[l.adjustment_category]}${l.match_note ? `: ${l.match_note}` : ''}` : null;
   return { id: l.id, data: dataStr(l.posted_on), valor: Number(l.amount), descricao: l.description, origem: l.source,
-           conciliacao: l.match_kind ? { tipo: l.match_kind, referencia: ref, por: l.matched_by, em: l.matched_at } : null };
+           conciliacao: l.match_kind ? { tipo: l.match_kind, referencia: ref, por: l.matched_by, em: l.matched_at,
+             ...(l.match_kind === 'repasse_convenio' ? {
+               demonstrativos: (l.demonstrativos ?? []).map((d: any) => ({ id: d.id, numero: d.numero, valor: r2(Number(d.valor)) })),
+               valor_bruto: r2(Number(l.bruto ?? 0)),
+               retencoes: { ir: Number(l.withheld_ir), pis_cofins_csll: Number(l.withheld_pcc), iss: Number(l.withheld_iss), outras: Number(l.withheld_other), total: retido(l) },
+             } : {}) } : null };
 }
 
 export async function extrato(db: Db, ctx: Ctx, contaId: string, q: z.infer<typeof extratoSchema>) {
@@ -246,7 +265,47 @@ export async function extrato(db: Db, ctx: Ctx, contaId: string, q: z.infer<type
 
 // ---------------------------------------------------------------- conciliação
 
-type Candidato = { tipo: 'conta_pagar' | 'repasse_convenio' | 'particular'; id: string; data: string; valor: number; descricao: string; dias: number };
+type Candidato = {
+  tipo: 'conta_pagar' | 'repasse_convenio' | 'particular'; id: string; data: string; valor: number; descricao: string; dias: number;
+  ids?: string[]; valor_bruto?: number; retencao?: number;      // repasse: demonstrativos, soma deles e o que falta para o crédito (retenções)
+};
+type Repasse = { id: string; insurer_id: string; convenio: string; numero: string; data: string; valor: number };
+
+/** Repasses que casam com um crédito: um demonstrativo do valor exato; vários do mesmo convênio somando o valor exato;
+ *  ou, com retenção na fonte (até RETENCAO_MAX do bruto), um demonstrativo ou todos os do convênio com crédito no mesmo dia. */
+function repassesCandidatos(v: number, d: string, reps: Repasse[]): Candidato[] {
+  const out: Candidato[] = [];
+  const cand = (xs: Repasse[]): Candidato => {
+    const bruto = r2(xs.reduce((s, x) => s + x.valor, 0));
+    const data = xs.map((x) => x.data).sort()[0];
+    return { tipo: 'repasse_convenio', id: xs[0].id, ids: xs.map((x) => x.id), data, valor: v, valor_bruto: bruto, retencao: r2(bruto - v),
+             descricao: `${xs[0].convenio} · demonstrativo${xs.length > 1 ? 's' : ''} ${xs.map((x) => x.numero).join(', ')}`,
+             dias: Math.abs(Math.round((Date.parse(data) - Date.parse(d)) / 864e5)) };
+  };
+  const chave = (xs: Repasse[]) => xs.map((x) => x.id).sort().join(',');
+  const vistos = new Set<string>();
+  const add = (xs: Repasse[]) => { const k = chave(xs); if (!vistos.has(k)) { vistos.add(k); out.push(cand(xs)); } };
+  const cabe = (bruto: number) => bruto >= v - 0.004 && bruto - v <= bruto * RETENCAO_MAX + 0.004;
+  for (const x of reps) if (Math.abs(x.valor - v) < 0.005) add([x]);
+  const porConv = new Map<string, Repasse[]>();
+  for (const x of reps) (porConv.get(x.insurer_id) ?? porConv.set(x.insurer_id, []).get(x.insurer_id)!).push(x);
+  for (const xs of porConv.values()) {
+    // soma exata de 2 ou mais demonstrativos do convênio (até 12 na janela: 4 mil combinações)
+    const n = Math.min(xs.length, 12);
+    for (let m = 1; m < 1 << n; m++) {
+      if ((m & (m - 1)) === 0) continue;
+      const sub = xs.filter((_, i) => m & (1 << i));
+      if (Math.abs(sub.reduce((s, x) => s + x.valor, 0) - v) < 0.005) add(sub);
+    }
+  }
+  for (const x of reps) if (x.valor > v + 0.004 && cabe(x.valor)) add([x]);
+  for (const xs of porConv.values()) {
+    const porDia = new Map<string, Repasse[]>();
+    for (const x of xs) (porDia.get(x.data) ?? porDia.set(x.data, []).get(x.data)!).push(x);
+    for (const g of porDia.values()) if (g.length > 1 && cabe(g.reduce((s, x) => s + x.valor, 0))) add(g);
+  }
+  return out;
+}
 
 async function candidatos(db: Db, ctx: Ctx, l: { posted_on: any; amount: any }): Promise<Candidato[]> {
   const d = dataStr(l.posted_on)!, v = Number(l.amount);
@@ -261,12 +320,13 @@ async function candidatos(db: Db, ctx: Ctx, l: { posted_on: any; amount: any }):
     rows.forEach((r: any) => out.push({ tipo: 'conta_pagar', id: r.id, data: dataStr(r.data)!, valor: -r.valor, descricao: r.descricao, dias: 0 }));
   } else {
     const { rows: rep } = await db.query(
-      `SELECT ip.id, ip.credit_date AS data, t.v AS valor, i.name || ' · demonstrativo ' || ip.statement_number AS descricao
+      `SELECT ip.id, ip.insurer_id, i.name AS convenio, ip.statement_number AS numero, ip.credit_date AS data, round(t.v, 2)::float AS valor
          FROM insurer_payments ip JOIN insurers i ON i.id = ip.insurer_id
-         JOIN LATERAL (SELECT sum(paid_amount)::float AS v FROM insurer_payment_items x WHERE x.payment_id = ip.id) t ON true
-        WHERE ip.status = 'registrado' AND ip.credit_date BETWEEN $2 AND $3 AND round(t.v::numeric, 2) = $1
-          AND NOT EXISTS (SELECT 1 FROM bank_statement_lines x WHERE x.insurer_payment_id = ip.id)`, [v, de, ate]);
-    rep.forEach((r: any) => out.push({ tipo: 'repasse_convenio', id: r.id, data: dataStr(r.data)!, valor: r.valor, descricao: r.descricao, dias: 0 }));
+         JOIN LATERAL (SELECT sum(paid_amount) AS v FROM insurer_payment_items x WHERE x.payment_id = ip.id) t ON true
+        WHERE ip.status = 'registrado' AND ip.credit_date BETWEEN $1 AND $2 AND t.v > 0
+          AND NOT EXISTS (SELECT 1 FROM bank_line_insurer_payments x WHERE x.insurer_payment_id = ip.id)
+        ORDER BY abs(ip.credit_date - $3::date), ip.statement_number LIMIT 60`, [de, ate, d]);
+    out.push(...repassesCandidatos(v, d, rep.map((r: any) => ({ ...r, data: dataStr(r.data)! }))));
     const { rows: par } = await db.query(
       `SELECT f.id, (f.billed_at AT TIME ZONE $4)::date AS data, f.amount_expected::float AS valor,
               'Particular · ' || coalesce(pt.name, '') || coalesce(' · ' || a.protocol, '') AS descricao
@@ -276,7 +336,8 @@ async function candidatos(db: Db, ctx: Ctx, l: { posted_on: any; amount: any }):
     par.forEach((r: any) => out.push({ tipo: 'particular', id: r.id, data: dataStr(r.data)!, valor: r.valor, descricao: r.descricao, dias: 0 }));
   }
   for (const c of out) c.dias = Math.abs(Math.round((Date.parse(c.data) - Date.parse(d)) / 864e5));
-  return out.sort((a, b) => a.dias - b.dias);
+  // exatos primeiro (sem retenção), depois os mais próximos na data; com retenção, a menor primeiro
+  return out.sort((a, b) => Number((a.retencao ?? 0) > 0) - Number((b.retencao ?? 0) > 0) || a.dias - b.dias || (a.retencao ?? 0) - (b.retencao ?? 0)).slice(0, 15);
 }
 
 async function linhaPendente(db: Db, id: string) {
@@ -290,6 +351,33 @@ export async function sugestoes(db: Db, ctx: Ctx, lineId: string) {
   return { lancamento: linhaView(l), candidatos: l.match_kind ? [] : await candidatos(db, ctx, l) };
 }
 
+/** Repasse: os demonstrativos (do mesmo convênio, registrados, não conciliados) somam o crédito mais as retenções na fonte. */
+async function aplicarRepasse(db: Db, ctx: Ctx, l: any, b: Extract<z.infer<typeof conciliacaoSchema>, { tipo: 'repasse_convenio' }>) {
+  const ids = [...new Set(b.ids?.length ? b.ids : [b.id!])];
+  const { rows } = await db.query(
+    `SELECT ip.id, ip.status, ip.insurer_id, ip.statement_number AS numero, (SELECT coalesce(sum(paid_amount), 0) FROM insurer_payment_items x WHERE x.payment_id = ip.id)::float AS v,
+            EXISTS (SELECT 1 FROM bank_line_insurer_payments x WHERE x.insurer_payment_id = ip.id) AS conciliado
+       FROM insurer_payments ip WHERE ip.id = ANY($1::uuid[]) FOR UPDATE OF ip`, [ids]);
+  if (rows.length !== ids.length) throw notFound('Repasse de convênio');
+  if (rows.some((p: any) => p.status !== 'registrado')) throw new AppError(422, 'REPASSE_ESTORNADO', `Repasse estornado: ${rows.filter((p: any) => p.status !== 'registrado').map((p: any) => p.numero).join(', ')}`);
+  if (new Set(rows.map((p: any) => p.insurer_id)).size > 1) throw new AppError(422, 'CONVENIOS_DIFERENTES', 'Um crédito concilia demonstrativos de um convênio só');
+  const ja = rows.filter((p: any) => p.conciliado);
+  if (ja.length) throw new AppError(409, 'TITULO_JA_CONCILIADO', `Demonstrativo já conciliado com outro lançamento: ${ja.map((p: any) => p.numero).join(', ')}`);
+  const ret = { ir: b.retencoes?.ir ?? 0, pcc: b.retencoes?.pis_cofins_csll ?? 0, iss: b.retencoes?.iss ?? 0, outras: b.retencoes?.outras ?? 0 };
+  const bruto = r2(rows.reduce((s: number, p: any) => s + p.v, 0)), retido = r2(ret.ir + ret.pcc + ret.iss + ret.outras), v = Number(l.amount);
+  if (Math.abs(bruto - retido - v) > 0.004) {
+    const fmt = (x: number) => x.toFixed(2).replace('.', ',');
+    throw new AppError(422, 'VALOR_DIFERENTE', retido
+      ? `Os demonstrativos somam R$ ${fmt(bruto)}; menos R$ ${fmt(retido)} de retenções dá R$ ${fmt(r2(bruto - retido))}, e o crédito é de R$ ${fmt(v)}`
+      : `Os demonstrativos somam R$ ${fmt(bruto)} e o crédito é de R$ ${fmt(v)}${bruto > v ? `: se a diferença (R$ ${fmt(r2(bruto - v))}) é retenção de imposto, informe as retenções` : ''}`);
+  }
+  await db.query(`UPDATE bank_statement_lines SET match_kind = 'repasse_convenio', withheld_ir = $2, withheld_pcc = $3, withheld_iss = $4, withheld_other = $5,
+                    matched_by = $6, matched_at = now() WHERE id = $1`, [l.id, ret.ir, ret.pcc, ret.iss, ret.outras, ator(ctx)]);
+  for (const p of rows) {
+    await db.query(`INSERT INTO bank_line_insurer_payments (tenant_id, line_id, insurer_payment_id) VALUES ($1, $2, $3)`, [ctx.tenantId, l.id, p.id]);
+  }
+}
+
 async function aplicar(db: Db, ctx: Ctx, l: any, b: z.infer<typeof conciliacaoSchema>) {
   if (l.match_kind) throw new AppError(409, 'JA_CONCILIADO', 'Lançamento já conciliado: desfaça antes');
   const v = Number(l.amount);
@@ -300,20 +388,15 @@ async function aplicar(db: Db, ctx: Ctx, l: any, b: z.infer<typeof conciliacaoSc
       [l.id, b.categoria, b.observacao || null, ator(ctx)]);
     return;
   }
-  const col = { conta_pagar: 'payable_id', repasse_convenio: 'insurer_payment_id', particular: 'financial_record_id' }[b.tipo];
   if ((b.tipo === 'conta_pagar') !== (v < 0)) throw new AppError(422, 'SINAL_INCOMPATIVEL', b.tipo === 'conta_pagar' ? 'Conta paga concilia com saída' : 'Recebimento concilia com entrada');
+  if (b.tipo === 'repasse_convenio') return aplicarRepasse(db, ctx, l, b);
+  const col = { conta_pagar: 'payable_id', particular: 'financial_record_id' }[b.tipo];
   let valor = 0;
   if (b.tipo === 'conta_pagar') {
     const { rows: [p] } = await db.query(`SELECT status, paid_amount::float AS v FROM payables WHERE id = $1`, [b.id]);
     if (!p) throw notFound('Conta a pagar');
     if (p.status !== 'pago') throw new AppError(422, 'TITULO_NAO_PAGO', 'Registre o pagamento da conta antes de conciliar');
     valor = -p.v;
-  } else if (b.tipo === 'repasse_convenio') {
-    const { rows: [p] } = await db.query(
-      `SELECT ip.status, (SELECT sum(paid_amount) FROM insurer_payment_items x WHERE x.payment_id = ip.id)::float AS v FROM insurer_payments ip WHERE ip.id = $1`, [b.id]);
-    if (!p) throw notFound('Repasse de convênio');
-    if (p.status !== 'registrado') throw new AppError(422, 'REPASSE_ESTORNADO', 'Repasse estornado');
-    valor = r2(p.v ?? 0);
   } else {
     const { rows: [f] } = await db.query(`SELECT status, amount_expected::float AS v FROM financial_records WHERE id = $1`, [b.id]);
     if (!f) throw notFound('Conta do atendimento');
@@ -337,10 +420,13 @@ export async function conciliar(db: Db, ctx: Ctx, lineId: string, b: z.infer<typ
 export async function desfazer(db: Db, ctx: Ctx, lineId: string, b: z.infer<typeof desfazerSchema>) {
   const l = await linhaPendente(db, lineId);
   if (!l.match_kind) throw new AppError(409, 'NAO_CONCILIADO', 'O lançamento não está conciliado');
+  const { rows: vinc } = await db.query(`DELETE FROM bank_line_insurer_payments WHERE line_id = $1 RETURNING insurer_payment_id`, [lineId]);
   await db.query(`UPDATE bank_statement_lines SET match_kind = NULL, payable_id = NULL, insurer_payment_id = NULL, financial_record_id = NULL,
-                    adjustment_category = NULL, match_note = NULL, matched_by = NULL, matched_at = NULL WHERE id = $1`, [lineId]);
+                    adjustment_category = NULL, match_note = NULL, matched_by = NULL, matched_at = NULL,
+                    withheld_ir = 0, withheld_pcc = 0, withheld_iss = 0, withheld_other = 0 WHERE id = $1`, [lineId]);
   await audit(db, ctx, { entity: 'bank_statement_line', entityId: lineId, action: 'conciliacao_desfeita', reason: b.motivo,
-                         diff: { tipo: l.match_kind, payable_id: l.payable_id, insurer_payment_id: l.insurer_payment_id, financial_record_id: l.financial_record_id, categoria: l.adjustment_category } });
+                         diff: { tipo: l.match_kind, payable_id: l.payable_id, repasses: vinc.map((x: any) => x.insurer_payment_id), financial_record_id: l.financial_record_id,
+                                 categoria: l.adjustment_category, retencoes: retido(l) || undefined } });
   const { rows: [n] } = await db.query(`${LINHA_SQL} WHERE l.id = $1`, [lineId]);
   return linhaView(n);
 }
@@ -352,16 +438,16 @@ export async function automatico(db: Db, ctx: Ctx, contaId: string) {
   const cand = new Map<string, Candidato[]>();
   const usos = new Map<string, number>();
   for (const l of rows) {
-    const cs = await candidatos(db, ctx, l);
+    const cs = (await candidatos(db, ctx, l)).filter((c) => !c.retencao);   // com retenção, só à mão: os valores de cada imposto vêm do informe
     cand.set(l.id, cs);
-    for (const c of cs) usos.set(`${c.tipo}:${c.id}`, (usos.get(`${c.tipo}:${c.id}`) ?? 0) + 1);
+    for (const c of cs) for (const id of c.ids ?? [c.id]) usos.set(`${c.tipo}:${id}`, (usos.get(`${c.tipo}:${id}`) ?? 0) + 1);
   }
   let conciliados = 0, ambiguos = 0;
   for (const l of rows) {
     const cs = cand.get(l.id)!;
     if (cs.length !== 1) { if (cs.length > 1) ambiguos++; continue; }
-    if (usos.get(`${cs[0].tipo}:${cs[0].id}`)! > 1) { ambiguos++; continue; }
-    await aplicar(db, ctx, l, { tipo: cs[0].tipo, id: cs[0].id } as any);
+    if ((cs[0].ids ?? [cs[0].id]).some((id) => usos.get(`${cs[0].tipo}:${id}`)! > 1)) { ambiguos++; continue; }
+    await aplicar(db, ctx, l, (cs[0].tipo === 'repasse_convenio' ? { tipo: cs[0].tipo, ids: cs[0].ids } : { tipo: cs[0].tipo, id: cs[0].id }) as any);
     conciliados++;
   }
   if (conciliados) await audit(db, ctx, { entity: 'bank_account', entityId: contaId, action: 'conciliacao_automatica', diff: { conciliados } });

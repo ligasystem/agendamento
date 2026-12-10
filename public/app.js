@@ -4837,6 +4837,12 @@ $('#vsCracha').onkeydown = (e) => { if (e.key === 'Enter') $('#vsSaidaCracha').c
 const BC_AJ = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas', imposto: 'Imposto (IOF etc.)', estorno: 'Estorno', outros: 'Outros' };
 const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular' };
 const bcData = (d) => d.split('-').reverse().join('/');
+const bcRet = (c) => {
+  const r = c.retencoes;
+  if (!r?.total) return '';
+  const partes = [['IR', r.ir], ['PIS/COFINS/CSLL', r.pis_cofins_csll], ['ISS', r.iss], ['outras', r.outras]].filter(([, v]) => v).map(([n, v]) => `${n} ${brl(v)}`);
+  return `<div class="sub">bruto ${brl(c.valor_bruto)} · retido ${partes.join(', ')}</div>`;
+};
 const bcValor = (v) => `<span class="${v < 0 ? 'ps-alerta' : ''}">${brl(v)}</span>`;
 const loadBank = run(async () => {
   const admin = state.me?.papel === 'admin';
@@ -4874,20 +4880,40 @@ const loadBank = run(async () => {
   $('#bcLinhas').innerHTML = table([
     ['Data', (l) => bcData(l.data)], ['Descrição', (l) => `${esc(l.descricao)}<div class="sub">${esc(l.origem)}</div>`],
     ['Valor', (l) => bcValor(l.valor)], ['Saldo', (l) => brl(l.saldo)],
-    ['Conciliação', (l) => (l.conciliacao ? `${esc(l.conciliacao.referencia)}<div class="sub">${esc(l.conciliacao.por)}</div>` : '<span class="ps-alerta">pendente</span>')],
+    ['Conciliação', (l) => (l.conciliacao ? `${esc(l.conciliacao.referencia)}${bcRet(l.conciliacao)}<div class="sub">${esc(l.conciliacao.por)}</div>` : '<span class="ps-alerta">pendente</span>')],
     ['', (l) => (l.conciliacao ? `<button class="sm" data-bc-un="${l.id}">Desfazer</button>` : `<button class="sm primary" data-bc-m="${l.id}">Conciliar</button>`)],
   ], e.linhas);
   document.querySelectorAll('#tab-banco [data-bc-m]').forEach((b) => b.onclick = run(async () => {
     const s = await api('GET', `/bank/lines/${b.dataset.bcM}/suggestions`);
     const l = s.lancamento;
-    const opcoes = [...s.candidatos.map((c) => [`c|${c.tipo}|${c.id}`, `${BC_TIPO[c.tipo]}: ${c.descricao} · ${bcData(c.data)}${c.dias ? ` (${c.dias} dia(s) de diferença)` : ''}`]),
+    const opcoes = [...s.candidatos.map((c, i) => [`c|${i}`, `${BC_TIPO[c.tipo]}: ${c.descricao} · ${bcData(c.data)}${c.dias ? ` (${c.dias} dia(s) de diferença)` : ''}${
+        c.retencao ? ` · bruto ${brl(c.valor_bruto)}, retenção ${brl(c.retencao)}` : ''}`]),
       ...Object.entries(BC_AJ).map(([k, v]) => [`a|${k}`, `Ajuste: ${v}`])];
     const f = await ask('Conciliar lançamento', `<p><b>${esc(l.descricao)}</b> · ${bcData(l.data)} · ${brl(l.valor)}</p><p class="muted small">${
-      s.candidatos.length ? `${s.candidatos.length} título(s) do sistema com o mesmo valor em até 5 dias.` : 'Nenhum título do sistema com o mesmo valor em até 5 dias: registre o pagamento ou classifique como ajuste.'}</p>`,
+      s.candidatos.length ? `${s.candidatos.length} título(s) do sistema em até 5 dias: mesmo valor, demonstrativos do mesmo convênio somando o crédito ou repasse líquido de impostos.` : 'Nenhum título do sistema com o mesmo valor em até 5 dias: registre o pagamento ou classifique como ajuste.'}</p>`,
       [{ name: 'opcao', label: 'Conciliar com', options: opcoes }, { name: 'observacao', label: 'Observação (obrigatória em "Outros")' }]);
     if (!f) return;
-    const [k, tipo, id] = f.opcao.split('|');
-    await api('POST', `/bank/lines/${l.id}/match`, k === 'c' ? { tipo, id } : { tipo: 'ajuste', categoria: tipo, ...(f.observacao ? { observacao: f.observacao } : {}) });
+    const [k, x] = f.opcao.split('|');
+    let corpo;
+    if (k === 'a') corpo = { tipo: 'ajuste', categoria: x, ...(f.observacao ? { observacao: f.observacao } : {}) };
+    else {
+      const c = s.candidatos[Number(x)];
+      corpo = c.tipo === 'repasse_convenio' ? { tipo: c.tipo, ids: c.ids } : { tipo: c.tipo, id: c.id };
+      if (c.retencao) {   // repasse líquido: os valores de cada retenção vêm do informe da operadora; sugere IR 1,5% e PIS/COFINS/CSLL 4,65% do bruto
+        const ir = Math.round(c.valor_bruto * 1.5) / 100, pcc = Math.round(c.valor_bruto * 4.65) / 100;
+        const cabe = ir + pcc <= c.retencao + 0.004;
+        const v = (n) => (Math.round(n * 100) / 100).toFixed(2);
+        const rf = await ask('Retenções na fonte do repasse', `<p>${esc(c.descricao)}</p><p>Demonstrativos: <b>${brl(c.valor_bruto)}</b> · crédito: <b>${brl(l.valor)}</b> · a explicar: <b>${brl(c.retencao)}</b></p>
+          <p class="muted small">Confira com o informe de pagamento da operadora. A soma das retenções precisa fechar ${brl(c.retencao)}.</p>`, [
+          { name: 'ir', label: 'IR retido (R$)', type: 'number', step: '0.01', value: cabe ? v(ir) : '0.00' },
+          { name: 'pis_cofins_csll', label: 'PIS/COFINS/CSLL retidos (R$)', type: 'number', step: '0.01', value: cabe ? v(pcc) : '0.00' },
+          { name: 'iss', label: 'ISS retido (R$)', type: 'number', step: '0.01', value: '0.00' },
+          { name: 'outras', label: 'Outras retenções (R$)', type: 'number', step: '0.01', value: v(cabe ? c.retencao - ir - pcc : c.retencao) }]);
+        if (!rf) return;
+        corpo.retencoes = Object.fromEntries(Object.entries(rf).map(([n, val]) => [n, Number(String(val || '0').replace(',', '.'))]));
+      }
+    }
+    await api('POST', `/bank/lines/${l.id}/match`, corpo);
     toast('Lançamento conciliado'); loadBank();
   }));
   document.querySelectorAll('#tab-banco [data-bc-un]').forEach((b) => b.onclick = run(async () => {

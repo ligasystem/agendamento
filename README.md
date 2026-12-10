@@ -209,6 +209,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   manual; conciliação com contas pagas, repasses de convênio, particulares ou ajustes (tarifa, rendimento, transferência...), com
   sugestões por valor e data, conciliação automática só dos pares únicos e desfazer com motivo; pendências do que não apareceu no
   banco. Ver ADR-039.
+  - **Repasse agrupado e líquido de impostos:** um crédito pode pagar vários demonstrativos do mesmo convênio e chegar líquido das retenções na fonte (IR, PIS/COFINS/CSLL, ISS).
+    - A sugestão mostra os demonstrativos que somam o crédito, ou a diferença a explicar como retenção. As retenções ficam registradas no lançamento.
+    - Demonstrativo conciliado não pode ser estornado sem desfazer a conciliação. Ver ADR-069.
 - **Visitas:** portaria pelo prontuário do paciente com atendimento do dia ou leito ocupado; crachá, entrada e saída; limites de
   1 acompanhante e 2 visitantes, mesma pessoa não entra duas vezes; orientação obrigatória em paciente com precaução da CCIH e só
   acompanhante na protetora; regras de idade; visitas suspensas e pessoa impedida pelo documento. Ver ADR-040.

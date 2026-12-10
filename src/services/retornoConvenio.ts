@@ -189,6 +189,9 @@ export async function estornarRetorno(db: Db, ctx: Ctx, id: string, b: z.infer<t
   const { rows: [r] } = await db.query(`SELECT id, status FROM insurer_payments WHERE id = $1 FOR UPDATE`, [id]);
   if (!r) throw notFound('Demonstrativo');
   if (r.status !== 'registrado') throw new AppError(409, 'JA_ESTORNADO', 'O demonstrativo já foi estornado');
+  const { rows: [cc] } = await db.query(
+    `SELECT l.posted_on::text AS data FROM bank_line_insurer_payments v JOIN bank_statement_lines l ON l.id = v.line_id WHERE v.insurer_payment_id = $1`, [id]);
+  if (cc) throw new AppError(409, 'REPASSE_CONCILIADO', `O demonstrativo está conciliado com o crédito de ${cc.data.split('-').reverse().join('/')} no extrato: desfaça a conciliação antes`);
   await db.query(`UPDATE insurer_payments SET status = 'estornado', reversal_reason = $2, reversed_by = $3, reversed_at = now() WHERE id = $1`,
                  [id, b.motivo, ator(ctx)]);
   await audit(db, ctx, { entity: 'insurer_payment', entityId: id, action: 'estorno', oldStatus: 'registrado', newStatus: 'estornado', reason: b.motivo });
