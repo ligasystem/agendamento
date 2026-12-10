@@ -56,6 +56,7 @@ import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as dmed from '../services/dmed.js';
 import * as nfse from '../services/nfse.js';
+import * as esc from '../services/escala.js';
 import * as cob from '../services/cobranca.js';
 import * as lgpd from '../services/lgpd.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
@@ -922,6 +923,74 @@ api.post('/nfse/:id/cancel', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = nfse.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => nfse.cancelar(db, req.ctx, id, b)));
+}));
+// escala de plantão (ADR-088): o admin monta a escala; a equipe consulta; o faturamento fecha o mês
+const VE_ESCALA = ['recepcao', 'farmacia', 'faturamento'] as const;
+api.get('/duty/setup', allow(...VE_ESCALA), h(async (req, res) => { res.json(await tx(req, (db) => esc.cadastro(db))); }));
+api.post('/duty/sectors', allow('admin'), h(async (req, res) => {
+  const b = esc.setorSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => esc.criarSetor(db, req.ctx, b)));
+}));
+api.patch('/duty/sectors/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = esc.editarSetorSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.editarSetor(db, req.ctx, id, b)));
+}));
+api.post('/duty/shift-types', allow('admin'), h(async (req, res) => {
+  const b = esc.turnoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => esc.criarTurno(db, req.ctx, b)));
+}));
+api.patch('/duty/shift-types/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = esc.editarTurnoSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.editarTurno(db, req.ctx, id, b)));
+}));
+api.put('/duty/requirements', allow('admin'), h(async (req, res) => {
+  const b = esc.coberturaSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.definirCobertura(db, req.ctx, b)));
+}));
+api.get('/duty', allow(...VE_ESCALA), h(async (req, res) => {
+  const q = esc.escalaQuerySchema.parse(req.query);
+  res.json(await tx(req, (db) => esc.escala(db, req.ctx, q)));
+}));
+api.get('/duty/now', allow(...VE_ESCALA), h(async (req, res) => { res.json(await tx(req, (db) => esc.agora(db, req.ctx))); }));
+api.post('/duty/shifts', allow('admin'), h(async (req, res) => {
+  const b = esc.escalarSchema.parse(req.body);
+  const out = await tx(req, (db) => esc.escalar(db, req.ctx, b));
+  res.status(out.simulacao ? 200 : 201).json(out);
+}));
+api.post('/duty/shifts/confirm', allow('admin'), h(async (req, res) => {
+  const b = esc.confirmarSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.confirmar(db, req.ctx, b)));
+}));
+api.post('/duty/shifts/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = esc.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.cancelar(db, req.ctx, id, b)));
+}));
+api.post('/duty/shifts/:id/swap', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = esc.trocaSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.trocar(db, req.ctx, id, b)));
+}));
+api.post('/duty/shifts/:id/exchange', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = esc.permutaSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.permutar(db, req.ctx, id, b)));
+}));
+api.get('/duty/closings', allow('faturamento'), h(async (req, res) => {
+  const q = esc.fechamentosQuerySchema.parse(req.query);
+  res.json(await tx(req, (db) => esc.listarFechamentos(db, q)));
+}));
+api.post('/duty/closings', allow('faturamento'), h(async (req, res) => {
+  const b = esc.fechamentoSchema.parse(req.body);
+  const out = await tx(req, (db) => esc.fechar(db, req.ctx, b));
+  res.status(out.simulacao ? 200 : 201).json(out);
+}));
+api.post('/duty/closings/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = esc.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => esc.cancelarFechamento(db, req.ctx, id, b)));
 }));
 // recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
 api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));

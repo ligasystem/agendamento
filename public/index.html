@@ -110,6 +110,7 @@
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
+        <button data-tab="escala">Escala de plantão</button>
         <button data-tab="higienizacao">Higienização</button>
         <button data-tab="cme">CME</button>
         <button data-tab="seguranca">Segurança do paciente</button>
@@ -585,6 +586,28 @@
         <div id="nfAviso"></div>
         <div id="nfResumo" class="ld-resumo"></div>
         <div id="nfList"></div>
+      </section>
+
+      <section id="tab-escala" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">Mês <input type="month" id="esMes"></label>
+          <select id="esSetor"><option value="">Todos os setores</option></select>
+          <button id="esRefresh">Atualizar</button>
+          <button id="esEscalar" class="primary" data-admin>Escalar</button>
+          <button id="esConfirmar" data-admin>Confirmar realizados</button>
+          <button id="esCadastro" data-admin>Setores, turnos e cobertura</button>
+          <button id="esFechar" data-apac-fat>Fechamento do mês</button>
+        </div>
+        <p class="muted small">O plantão sobreposto (em qualquer setor), repetido ou que faça mais de 24 h contínuas é recusado; descanso menor que 11 h entre plantões só avisa. Depois do início, o admin confirma: realizado ou falta. O fechamento do mês lança o valor dos plantões realizados em contas a pagar.</p>
+        <h3 class="mn-h">De plantão agora</h3>
+        <div id="esAgora"></div>
+        <div id="esResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Plantões</h3>
+        <div id="esList"></div>
+        <h3 class="mn-h">Furos de cobertura</h3>
+        <div id="esFuros"></div>
+        <h3 class="mn-h">Por profissional</h3>
+        <div id="esProf"></div>
       </section>
 
       <section id="tab-dmed" class="tab" hidden>

@@ -221,6 +221,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] NFS-e: DPS de particular e de convênio, ISS e retenções, dados para o Emissor Nacional, número e chave da nota, cancelamento e livro do mês → [[ADR-087 NFS-e - controle com o Emissor Nacional]]
 - [ ] Em produção, o admin preenche a configuração da NFS-e (inscrição municipal, IBGE, regime, alíquota e código de serviço conferidos com o contador) e o CNPJ de cada operadora
 - [ ] Avaliar o envio automático da DPS (XML assinado com o certificado A1 da clínica, API da Sefin Nacional) quando algum cliente pedir
+- [x] Escala de plantão: setores, turnos e cobertura, escalar com checagem de sobreposição, jornada e descanso, troca, permuta, confirmação e fechamento do mês → [[ADR-088 Escala de plantão]]
+- [ ] Em produção, o admin cadastra setores, turnos (com o valor do plantão) e a cobertura mínima; avaliar um papel de coordenador de escala se os clientes pedirem
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

@@ -168,6 +168,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - DPS com série e número próprios: particular (uma por conta paga, em nome do responsável financeiro ou do paciente) e convênio (uma por operadora no período, com as guias).
   - ISS pela alíquota configurada, ISS retido, IRRF e CSRF do convênio; a tela "Emitir" mostra os campos prontos para copiar, e o faturamento registra o número e a chave da nota.
   - Cancelamento (nota emitida só pelo admin), estorno de recebimento bloqueado com nota emitida, painel do mês e livro em CSV para o contador. Ver ADR-087.
+- **Escala de plantão:** setores, turnos (início, duração e valor) e cobertura mínima por categoria profissional; o admin escala vários dias de uma vez, com prévia.
+  - Recusa plantão sobreposto (em qualquer setor), repetido ou que faça mais de 24 h contínuas; descanso menor que 11 h só avisa.
+  - Troca e permuta com quem pediu e o motivo; confirmação depois do início (realizado ou falta); painel de quem está de plantão agora, furos de cobertura e horas por profissional.
+  - Fechamento do mês pelo faturamento: os plantões realizados com valor viram título em contas a pagar, como os honorários. Ver ADR-088.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
