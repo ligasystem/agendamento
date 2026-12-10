@@ -13,6 +13,7 @@ import { painel, painelSchema } from './painelFaturamento.js';
 import { analiseGlosas, analiseSchema } from './analiseGlosas.js';
 import { extrato, extratoSchema } from './banco.js';
 import { margemPorConvenio, margemSchema } from './margemConvenio.js';
+import { bancoContabil, bancoContabilSchema } from './bancoContabil.js';
 import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema } from './contabilidade.js';
 
 export type Arquivo = { nome: string; csv: string; linhas: number };
@@ -176,6 +177,26 @@ export async function balancoCsv(db: Db, ctx: Ctx, q: z.infer<typeof balancoCsvS
   const cols: Coluna<L>[] = [['Grupo', (l) => l.grupo], ['Conta', (l) => l.codigo, 'texto'], ['Nome', (l) => l.nome], ['Nível', (l) => l.nivel], ['Saldo', (l) => l.saldo]];
   await registrar(db, ctx, 'contabil_balanco', { competencia: q.competencia, ate: r.ate }, linhas.length);
   return { nome: `ligasystem-balanco-${q.competencia}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
+}
+
+// ---------------------------------------------------------------- banco × contabilidade (ADR-078)
+export const bancoContabilCsvSchema = bancoContabilSchema;
+export async function bancoContabilCsv(db: Db, ctx: Ctx, q: z.infer<typeof bancoContabilSchema>): Promise<Arquivo> {
+  const r = await bancoContabil(db, ctx, q);
+  type L = { secao: string; data: string | null; tipo: string | null; descricao: string; conta: string | null; extrato: number | null; contabil: number | null; diferenca: number | null };
+  const linhas: L[] = [
+    { secao: 'Saldo', data: null, tipo: null, descricao: 'Saldo inicial', conta: null, extrato: r.extrato.saldo_inicial, contabil: r.contabil.saldo_inicial, diferenca: r.diferenca.inicial },
+    { secao: 'Saldo', data: null, tipo: null, descricao: 'Entradas / débitos do mês', conta: null, extrato: r.extrato.entradas, contabil: r.contabil.debitos, diferenca: null },
+    { secao: 'Saldo', data: null, tipo: null, descricao: 'Saídas / créditos do mês', conta: null, extrato: r.extrato.saidas, contabil: r.contabil.creditos, diferenca: null },
+    { secao: 'Saldo', data: null, tipo: null, descricao: 'Saldo final', conta: null, extrato: r.extrato.saldo_final, contabil: r.contabil.saldo_final, diferenca: r.diferenca.final },
+    ...r.extrato.contas.map((c) => ({ secao: 'Conta bancária', data: c.extrato_ate, tipo: null, descricao: `${c.apelido} (extrato até a data)`, conta: c.apelido,
+                                      extrato: c.saldo_final, contabil: null, diferenca: null })),
+    ...r.itens.map((i) => ({ secao: 'Diferença do mês', data: i.data, tipo: i.tipo_nome, descricao: i.descricao, conta: i.conta, extrato: i.extrato, contabil: i.contabil, diferenca: i.valor })),
+  ];
+  const cols: Coluna<L>[] = [['Seção', (l) => l.secao], ['Data', (l) => l.data], ['Motivo', (l) => l.tipo], ['Descrição', (l) => l.descricao], ['Conta bancária', (l) => l.conta],
+    ['Extrato', (l) => l.extrato], ['Contabilidade', (l) => l.contabil], ['Diferença (extrato − contábil)', (l) => l.diferenca]];
+  await registrar(db, ctx, 'contabil_banco', { competencia: q.competencia, diferenca: r.diferenca.final }, linhas.length);
+  return { nome: `ligasystem-banco-contabil-${q.competencia}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
 }
 
 // ---------------------------------------------------------------- margem por convênio (ADR-074)

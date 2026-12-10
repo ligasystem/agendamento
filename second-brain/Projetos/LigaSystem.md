@@ -207,6 +207,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Simulador de reajuste por convênio e procedimento (empatar, margem alvo), sem gravar → [[ADR-075 Simulador de reajuste]]
 - [x] Reajuste de tabela com vigência: aditivo, preço pela data do atendimento, contas atualizadas, complemento das faturadas, cancelamento → [[ADR-076 Reajuste com vigência]]
 - [x] Cobrança complementar de reajuste: complemento da conta em lote, lote TISS complementar, absorção no relote, demonstrativo somando as guias → [[ADR-077 Cobrança complementar de reajuste]]
+- [x] Banco × contabilidade: saldo do extrato contra a conta de Bancos, com o que explica a diferença do mês e planilha → [[ADR-078 Banco × contabilidade]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]

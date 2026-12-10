@@ -4670,6 +4670,41 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT count(*)::int AS n FROM price_complements`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga complementos', cpVida === 0, cpVida);
+
+    section('98w. Banco × contabilidade: saldo do extrato contra a conta de Bancos, com o que explica a diferença do mês');
+    const bkTar = bc_l('TARIFA PACOTE SERVICOS'), bkPar = bc_l('PIX RECEBIDO PACIENTE'), bkTed = bc_l('TED RECEBIDA CONTA POUPANCA');
+    const bk = async (comp: string, key: keyof typeof KEYS = 'faturamento') => call(key, 'GET', `/api/v1/accounting/reports/bank-reconciliation?competencia=${comp}`);
+    const bkC = bkTar?.data?.slice(0, 7);
+    check('recepção → 403; competência inválida → 400', (await bk(bkC, 'recepcao')).status === 403 && (await bk('2026-13')).status === 400);
+    const bk1 = (await bk(bkC)).body;
+    const bkContas = (await call('faturamento', 'GET', '/api/v1/bank/accounts')).body?.contas ?? [];
+    check('extrato: saldo final de todas as contas; contábil: saldo da conta de Bancos (1.1.01.002); diferença = a de antes + a do mês',
+          bk1?.conta_contabil?.codigo === '1.1.01.002' && bk1.extrato.contas.length >= 1
+          && Math.abs(bk1.extrato.saldo_final - (bk1.extrato.saldo_inicial + bk1.extrato.entradas - bk1.extrato.saidas)) < 0.01
+          && Math.abs(bk1.diferenca.final - (bk1.extrato.saldo_final - bk1.contabil.saldo_final)) < 0.01 && Math.abs(bk1.diferenca.final - bk1.diferenca.inicial - bk1.diferenca.do_mes) < 0.01
+          && (bkC !== today().slice(0, 7) || Math.abs(bk1.extrato.saldo_final - bkContas.reduce((s: number, c: any) => s + c.saldo, 0)) < 0.01), bk1 && { ...bk1, itens: bk1.itens.length });
+    check('os itens explicam exatamente a diferença do mês', Math.abs(bk1?.explicado - bk1?.diferenca?.do_mes) < 0.01, [bk1?.explicado, bk1?.diferenca]);
+    const bkIt = (r: any, desc: string) => r?.itens?.find((i: any) => i.descricao.startsWith(desc));
+    check('tarifa conciliada como ajuste e sem lançamento contábil: item com −12,90', bkIt(bk1, 'TARIFA PACOTE SERVICOS')?.tipo === 'ajuste_sem_lancamento' && bkIt(bk1, 'TARIFA PACOTE SERVICOS').valor === -12.9, bk1?.itens);
+    check('TED não conciliada: item "não conciliado" com o valor', bkTed?.data?.slice(0, 7) !== bkC || (bkIt(bk1, 'TED RECEBIDA CONTA POUPANCA')?.tipo === 'nao_conciliado' && bkIt(bk1, 'TED RECEBIDA CONTA POUPANCA').valor === 1500), bk1?.itens);
+    const bkP = (await bk(bkPar?.data?.slice(0, 7))).body;
+    check('particular recebido no banco: a integração lança em Caixa, então aparece como item', bkIt(bkP, 'PIX RECEBIDO PACIENTE')?.tipo === 'particular_no_banco' && bkIt(bkP, 'PIX RECEBIDO PACIENTE').valor === bkPar.valor, bkP?.itens);
+    // o contador lança a tarifa no diário: a linha encontra a contrapartida e sai da lista
+    const bkInt = (await ct_get('/accounts')).body?.integracao ?? [];
+    const bkBancos = bkInt.find((i: any) => i.chave === 'bancos')?.conta?.id, bkDesp = bkInt.find((i: any) => i.chave === 'despesas_financeiras')?.conta?.id;
+    const bkLc = await ct_post('/entries', { data: bkTar.data, historico: 'Tarifa bancária do pacote de serviços', partidas: [{ conta_id: bkDesp, debito: 12.9 }, { conta_id: bkBancos, credito: 12.9 }] });
+    const bk2 = (await bk(bkC)).body;
+    check('lançamento manual de mesmo valor em Bancos casa com a tarifa: item some, diferença do mês muda 12,90', bkLc.status === 201 && !bkIt(bk2, 'TARIFA PACOTE SERVICOS')
+          && Math.abs(bk2.diferenca.do_mes - bk1.diferenca.do_mes - 12.9) < 0.01 && Math.abs(bk2.explicado - bk2.diferenca.do_mes) < 0.01, [bkLc.body?.erro, bk2?.diferenca]);
+    const bkLc2 = await ct_post('/entries', { data: bkTar.data, historico: 'Lançamento em Bancos sem extrato (teste)', partidas: [{ conta_id: bkBancos, debito: 3.21 }, { conta_id: bkDesp, credito: 3.21 }] });
+    const bk3 = (await bk(bkC)).body;
+    check('lançamento manual em Bancos sem extrato: item com o sinal trocado', bkLc2.status === 201 && bk3?.itens?.some((i: any) => i.tipo === 'manual_sem_extrato' && i.valor === -3.21 && i.contabil === 3.21)
+          && Math.abs(bk3.explicado - bk3.diferenca.do_mes) < 0.01, bk3?.itens?.filter((i: any) => i.tipo === 'manual_sem_extrato'));
+    const bkCsv = await fetch(`${BASE}/api/v1/accounting/reports/bank-reconciliation.csv?competencia=${bkC}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+    const bkTx = await bkCsv.text();
+    check('planilha: saldos, contas e itens, com a auditoria da exportação', bkCsv.status === 200 && /banco-contabil-\d{4}-\d{2}\.csv/.test(bkCsv.headers.get('content-disposition') ?? '')
+          && bkTx.includes('Saldo final') && bkTx.includes('Lançamento manual em Bancos sem extrato')
+          && (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id = 'contabil_banco'`))[0].n >= 1, bkTx.slice(0, 400));
   }
 
   section('99. Desempenho: consultas por leitura');

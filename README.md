@@ -279,6 +279,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   DRE e balanço patrimonial. Ver ADR-055.
   - O botão "Baixar planilha" exporta a visão aberta para o contador: diário da competência (uma linha por partida), balancete,
     razão da conta, DRE e balanço. O formato é o mesmo das outras planilhas, e cada exportação fica na auditoria. Ver ADR-072.
+  - **Banco × contabilidade:** a visão compara o saldo do extrato (todas as contas bancárias) com o da conta contábil de Bancos no fim da competência.
+    - Lista o que explica a diferença do mês: extrato não conciliado, tarifa ou rendimento sem lançamento, particular recebido no banco, fato ainda não integrado ou lançado em outro mês, lançamento manual sem extrato.
+    - Os itens somam exatamente a diferença do mês, e há planilha. Ver ADR-078.
   - **Retenções na fonte dos convênios:** a retenção informada ao conciliar o repasse líquido no banco entra na integração (D tributos retidos na fonte a compensar, C bancos).
     - Desfazer ou refazer a conciliação gera o estorno.
     - O relatório "Retenções na fonte" mostra, por competência e convênio, IR, PIS/COFINS/CSLL, ISS, bruto e líquido, para conferir com o informe de rendimentos.

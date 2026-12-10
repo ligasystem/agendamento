@@ -367,7 +367,7 @@ async function contasIntegracao(db: Db) {
 }
 
 /** Referência do fato de retenção: o lançamento do extrato e o instante (ms) da conciliação. */
-const REF_RETENCAO = `l.id::text || '@' || (extract(epoch FROM l.matched_at) * 1000)::bigint::text`;
+export const REF_RETENCAO = `l.id::text || '@' || (extract(epoch FROM l.matched_at) * 1000)::bigint::text`;
 
 type Fato = { origem: string; ref: string; data: string; historico: string; partidas: [Chave, number, 'D' | 'C'][] };
 type Estorno = { id: string; codigo: string; motivo: string };

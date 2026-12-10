@@ -50,6 +50,7 @@ import {
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
 import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } from '../services/margemConvenio.js';
 import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, listaComplementosSchema, listarComplementos, registrarComplementos } from '../services/complementos.js';
+import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -954,6 +955,15 @@ api.get('/accounting/reports/income.csv', allow('faturamento'), h(async (req, re
 api.get('/accounting/reports/balance-sheet.csv', allow('faturamento'), h(async (req, res) => {
   const q = exp.balancoCsvSchema.parse(req.query);
   enviarCsv(res, await tx(req, (db) => exp.balancoCsv(db, req.ctx, q)));
+}));
+// banco × contabilidade: extrato contra a conta contábil de Bancos, com o que explica a diferença (ADR-078)
+api.get('/accounting/reports/bank-reconciliation', allow('faturamento'), h(async (req, res) => {
+  const q = bancoContabilSchema.parse(req.query);
+  res.json(await tx(req, (db) => bancoContabil(db, req.ctx, q)));
+}));
+api.get('/accounting/reports/bank-reconciliation.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.bancoContabilCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.bancoContabilCsv(db, req.ctx, q)));
 }));
 // margem por convênio e procedimento: receita líquida da glosa menos o custo por absorção (ADR-074)
 api.get('/faturamento/margem', allow('faturamento'), h(async (req, res) => {

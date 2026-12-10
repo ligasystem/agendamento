@@ -2998,6 +2998,7 @@ const CT_ORIGEM = { manual: 'manual', contas_pagar_provisao: 'provisão de conta
   convenio: 'recebimento de convênio', depreciacao: 'depreciação', retencao_convenio: 'retenção na fonte (convênio)', estorno: 'estorno' };
 const ctMoeda = (v) => (v == null ? '—' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const ctAdm = () => state.me.papel === 'admin';
+const fimMes = (c) => { const [a, m] = c.split('-').map(Number); return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10).split('-').reverse().join('/'); };
 const ctState = { contas: [] };
 const ctAnaliticas = () => ctState.contas.filter((c) => c.tipo === 'analitica' && c.ativa).map((c) => [c.id, `${c.codigo} · ${c.nome}`]);
 const loadAccounting = run(async () => {
@@ -3109,6 +3110,25 @@ const loadAccounting = run(async () => {
       ['Líquido', (c) => ctMoeda(c.liquido)],
     ], r.creditos) : '<p class="muted small">Nenhum repasse conciliado com retenção no período. Na aba Banco, ao conciliar um crédito líquido de convênio, informe as retenções.</p>');
     alvo.querySelectorAll('[data-ct-csv]').forEach((b) => b.onclick = run(() => baixarCsv(`/accounting/reports/withholdings.csv?de=${r.periodo.de}&ate=${r.periodo.ate}&nivel=${b.dataset.ctCsv}`)));
+  } else if (vis === 'banco') {
+    const r = await api('GET', `/accounting/reports/bank-reconciliation?competencia=${comp}`);
+    const d = r.diferenca;
+    alvo.innerHTML = `<p class="small muted">Saldo do extrato de todas as contas bancárias contra a conta contábil ${esc(r.conta_contabil.codigo)} · ${esc(r.conta_contabil.nome)}.
+        A lista mostra o que explica a diferença do mês (valor = extrato − contabilidade).</p>
+      <div class="ld-resumo"><div><b>${ctMoeda(r.extrato.saldo_final)}</b>extrato em ${fimMes(comp)}</div><div><b>${ctMoeda(r.contabil.saldo_final)}</b>contabilidade em ${fimMes(comp)}</div>
+        <div class="${r.conferido ? '' : 'err'}"><b>${r.conferido ? 'confere' : ctMoeda(d.final)}</b>diferença no fim do mês</div>
+        <div class="${Math.abs(d.inicial) < 0.005 ? '' : 'warn'}"><b>${ctMoeda(d.inicial)}</b>diferença que vem de antes</div>
+        <div class="${Math.abs(d.do_mes) < 0.005 ? '' : 'warn'}"><b>${ctMoeda(d.do_mes)}</b>diferença do mês (${r.itens.length} item(ns))</div></div>`
+      + table([['', (x) => `<b>${esc(x.nome)}</b>`], ['Extrato', (x) => ctMoeda(x.e)], ['Contabilidade', (x) => ctMoeda(x.c)], ['Diferença', (x) => (x.d === null ? '' : `<b>${ctMoeda(x.d)}</b>`)]], [
+          { nome: 'Saldo inicial', e: r.extrato.saldo_inicial, c: r.contabil.saldo_inicial, d: d.inicial },
+          { nome: 'Entradas / débitos', e: r.extrato.entradas, c: r.contabil.debitos, d: null }, { nome: 'Saídas / créditos', e: r.extrato.saidas, c: r.contabil.creditos, d: null },
+          { nome: 'Saldo final', e: r.extrato.saldo_final, c: r.contabil.saldo_final, d: d.final }])
+      + (r.extrato.contas.length > 1 ? `<p class="small muted">${r.extrato.contas.map((c) => `${esc(c.apelido)}: ${ctMoeda(c.saldo_final)}${c.extrato_ate ? ` (extrato até ${c.extrato_ate.split('-').reverse().join('/')})` : ' (sem extrato)'}`).join(' · ')}</p>` : '')
+      + (r.por_tipo.length ? `<h3 class="mn-h">O que explica a diferença do mês</h3><p class="small">${r.por_tipo.map((t) => `${esc(t.tipo_nome)}: ${t.quantidade} · <b>${ctMoeda(t.valor)}</b>`).join(' &nbsp;·&nbsp; ')}</p>` + table([
+          ['Data', (i) => i.data.split('-').reverse().join('/')], ['Motivo', (i) => `<b>${esc(i.tipo_nome)}</b>${i.conta ? `<div class="sub">${esc(i.conta)}</div>` : ''}`],
+          ['Descrição', (i) => esc(i.descricao)], ['Extrato', (i) => (i.extrato === null ? '—' : ctMoeda(i.extrato))], ['Contabilidade', (i) => (i.contabil === null ? '—' : ctMoeda(i.contabil))],
+          ['Diferença', (i) => `<b>${ctMoeda(i.valor)}</b>`]], r.itens)
+        : `<p class="muted small">${Math.abs(d.do_mes) < 0.005 ? 'O movimento do mês no extrato e na contabilidade é o mesmo.' : ''}</p>`);
   } else {
     const r = await api('GET', '/accounting/periods');
     alvo.innerHTML = r.periodos.length ? table([
@@ -3126,6 +3146,7 @@ const CT_CSV = {
   razao: (c) => (ctState.razao ? `/accounting/reports/ledger.csv?conta_id=${ctState.razao}&de=${c}&ate=${c}` : null),
   dre: (c) => `/accounting/reports/income.csv?de=${c}&ate=${c}`,
   balanco: (c) => `/accounting/reports/balance-sheet.csv?competencia=${c}`,
+  banco: (c) => `/accounting/reports/bank-reconciliation.csv?competencia=${c}`,
 };
 $('#ctCsv').onclick = run(async () => {
   const url = CT_CSV[$('#ctVisao').value]?.($('#ctComp').value);
