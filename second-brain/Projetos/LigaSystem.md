@@ -223,6 +223,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Avaliar o envio automático da DPS (XML assinado com o certificado A1 da clínica, API da Sefin Nacional) quando algum cliente pedir
 - [x] Escala de plantão: setores, turnos e cobertura, escalar com checagem de sobreposição, jornada e descanso, troca, permuta, confirmação e fechamento do mês → [[ADR-088 Escala de plantão]]
 - [ ] Em produção, o admin cadastra setores, turnos (com o valor do plantão) e a cobertura mínima; avaliar um papel de coordenador de escala se os clientes pedirem
+- [x] Teleconsulta: consulta agendada vira teleconsulta, link pessoal do paciente com termo CFM 2.314/2022 registrado, sala Jitsi, entrada e encerramento com baixa da consulta → [[ADR-089 Teleconsulta]]
+- [ ] LigaZap: assinar o evento `appointment.telehealth` e enviar a `mensagem_whatsapp` (link da teleconsulta) ao paciente
+- [ ] Em produção, definir o servidor de vídeo (meet.jit.si pede login Google/GitHub do moderador; avaliar Jitsi próprio) e revisar o termo de teleconsulta com o jurídico; conferir `PUBLIC_BASE_URL` no Render
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

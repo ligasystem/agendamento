@@ -172,6 +172,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Recusa plantão sobreposto (em qualquer setor), repetido ou que faça mais de 24 h contínuas; descanso menor que 11 h só avisa.
   - Troca e permuta com quem pediu e o motivo; confirmação depois do início (realizado ou falta); painel de quem está de plantão agora, furos de cobertura e horas por profissional.
   - Fechamento do mês pelo faturamento: os plantões realizados com valor viram título em contas a pagar, como os honorários. Ver ADR-088.
+- **Teleconsulta:** a recepção transforma uma consulta agendada em teleconsulta pelo protocolo (Jitsi gratuito; o hospital pode usar o próprio servidor).
+  - O paciente recebe pelo WhatsApp um link pessoal (só o hash fica no banco), lê e aceita o termo da Resolução CFM 2.314/2022 (versão, hash do texto, nome, IP e navegador) e entra na sala, que abre 30 min antes.
+  - O médico entra pela aba (a consulta passa a em atendimento) e encerra: realizada (exige o aceite e dá baixa na consulta) ou não realizada. Avisa quando não há consulta presencial com o profissional em 180 dias. Ver ADR-089.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

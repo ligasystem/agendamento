@@ -5525,6 +5525,105 @@ async function main() {
       const r = await c.query(`SELECT (SELECT count(*) FROM duty_shifts)::int + (SELECT count(*) FROM duty_sectors)::int + (SELECT count(*) FROM duty_closings)::int AS n`);
       await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga a escala', eVida === 0, eVida);
+    section('98zh. Teleconsulta: link do paciente, termo de consentimento, sala de vídeo e baixa da consulta');
+    const [tlProf] = await q1(`INSERT INTO professionals (tenant_id, name, council) VALUES ($1, 'Dra. Tele E2E', 'CRM-SP 11223') RETURNING id`, [T1]);
+    const [tlSala] = await q1(`INSERT INTO rooms (tenant_id, name, kind) SELECT tenant_id, 'Consultório Tele E2E', kind FROM rooms WHERE id = $1 RETURNING id`, [hnSala.id]);
+    let tlSeq = 0;
+    const tlCons = async (pac: string, minutos: number, o: { tipo?: string; prof?: string; status?: string } = {}) => {
+      const [a] = await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+                            VALUES ($1, $2, $3::appointment_type, $4::appointment_subtype, $5, $6, $7, $8, $10, now() + make_interval(mins => $9), now() + make_interval(mins => $9 + 30), 'recepcao', 'e2e')
+                            RETURNING id, protocol`,
+                         [T1, `TEL-E2E-${++tlSeq}`, o.tipo ?? 'consulta', o.tipo === 'exame' ? 'exame' : 'retorno', o.status ?? 'agendado', pac, ONCP, o.prof ?? tlProf.id, minutos, tlSala.id]);
+      return a as { id: string; protocol: string };
+    };
+    // presencial realizado com a Dra. Tele há 20 dias (o seguimento a distância pode)
+    await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+              VALUES ($1, 'TEL-E2E-P', 'consulta', 'primeira_consulta', 'realizado', $2, $3, $4, $5, now() - interval '20 days', now() - interval '20 days' + interval '30 minutes', 'recepcao', 'e2e')`,
+             [T1, cbA, ONCP, tlProf.id, tlSala.id]);
+    const tlA = await tlCons(cbA, 10);                             // começa daqui a 10 min: sala aberta
+    const tlB = await tlCons(cbB, 60 * 24 * 3, { prof: hnProf2.id }); // daqui a 3 dias, sem WhatsApp, sem presencial
+    const tlX = await tlCons(cbA, 60 * 24 * 4, { tipo: 'exame' });
+    const tlR = await tlCons(cbA, -60 * 24 * 2, { status: 'realizado' });
+    const tlCr = (protocolo: string, key: keyof typeof KEYS = 'recepcao', extra: any = {}) => call(key, 'POST', '/api/v1/telehealth', { protocolo, ...extra });
+    check('farmácia não cria teleconsulta → 403; protocolo inexistente → 404', (await tlCr(tlA.protocol, 'farmacia')).status === 403
+          && (await tlCr('TEL-NAO-EXISTE')).status === 404);
+    check('só consulta (exame → 422) e só agendada (realizada → 409)', (await tlCr(tlX.protocol)).body?.erro?.codigo === 'SO_CONSULTA'
+          && (await tlCr(tlR.protocol)).body?.erro?.codigo === 'CONSULTA_NAO_AGENDADA');
+    const tl1 = await tlCr(tlA.protocol);
+    const tlTok = (link: string) => String(link).split('/tele/')[1];
+    check('teleconsulta criada: link pessoal enviado, sala Jitsi, sem aviso de presencial', tl1.status === 201 && tl1.body.situacao === 'agendada' && tl1.body.link_enviado === true
+          && /\/tele\/[A-Za-z0-9_-]{32}$/.test(tl1.body.link_paciente) && /^https:\/\/meet\.jit\.si\/ls-[a-f0-9]{24}#userInfo\.displayName=/.test(tl1.body.sala.link_medico)
+          && tl1.body.avisos.length === 0, tl1.body);
+    check('a mesma consulta não vira duas teleconsultas → 409', (await tlCr(tlA.protocol)).body?.erro?.codigo === 'JA_E_TELECONSULTA');
+    const tlOut = await q1(`SELECT payload->'teleconsulta'->>'link' AS link, payload->>'mensagem_whatsapp' AS msg, payload->'paciente'->>'telefone' AS tel
+                             FROM webhook_outbox WHERE event_type = 'appointment.telehealth' ORDER BY created_at`);
+    check('evento appointment.telehealth para o LigaZap, com o link e a mensagem', tlOut.length === 1 && tlOut[0].link === tl1.body.link_paciente
+          && tlOut[0].msg.includes(tl1.body.link_paciente) && tlOut[0].msg.includes(tlA.protocol) && tlOut[0].tel === '+5511988887701', tlOut);
+    const tl2 = await tlCr(tlB.protocol, 'recepcao');
+    check('sem WhatsApp e sem presencial recente → cria com avisos, sem evento', tl2.status === 201 && tl2.body.link_enviado === false
+          && tl2.body.avisos.some((x: string) => x.includes('presencial')) && tl2.body.avisos.some((x: string) => x.includes('sem WhatsApp'))
+          && (await q1(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'appointment.telehealth'`))[0].n === 1, tl2.body);
+    // página pública do paciente
+    const tlPg = (tok: string, body?: string) => fetch(`${BASE}/tele/${tok}`, body === undefined ? {} :
+      { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'E2E-Browser/1.0' }, body });
+    const tlG = await tlPg(tlTok(tl1.body.link_paciente)); const tlGh = await tlG.text();
+    check('link do paciente abre sem login: termo, nome e sem script', tlG.status === 200 && tlGh.includes('Resolução CFM') && tlGh.includes('Paciente')
+          && !tlGh.includes('<script') && !tlGh.includes('meet.jit.si') && (tlG.headers.get('cache-control') ?? '').includes('no-store'), tlGh.slice(0, 400));
+    check('link inválido → 404', (await tlPg('x'.repeat(32))).status === 404 && (await tlPg('curto')).status === 404);
+    check('aceite sem marcar o termo → 422', (await tlPg(tlTok(tl1.body.link_paciente), 'nome=Paciente+Alfa')).status === 422);
+    // reenvio invalida o link anterior
+    const tlRe = await call('recepcao', 'POST', `/api/v1/telehealth/${tl1.body.id}/link`);
+    check('reenvio gera link novo e o antigo para de valer', tlRe.status === 200 && tlRe.body.link_paciente !== tl1.body.link_paciente
+          && (await tlPg(tlTok(tl1.body.link_paciente))).status === 404 && (await tlPg(tlTok(tlRe.body.link_paciente))).status === 200, tlRe.body);
+    const tlTk = tlTok(tlRe.body.link_paciente);
+    // médico entra antes do aceite: avisa; encerrar como realizada sem aceite → 422
+    const tlI = await call('faturamento', 'POST', `/api/v1/telehealth/${tl1.body.id}/start`);
+    check('médico entra na sala aberta: teleconsulta em andamento, consulta em atendimento, aviso de termo pendente',
+          tlI.status === 200 && tlI.body.situacao === 'em_andamento' && tlI.body.consulta.situacao === 'em_atendimento' && tlI.body.avisos.length === 1, tlI.body);
+    check('sem aceite não dá para registrar como realizada → 422', (await call('faturamento', 'POST', `/api/v1/telehealth/${tl1.body.id}/end`, { realizada: true })).body?.erro?.codigo === 'SEM_CONSENTIMENTO');
+    const tlP = await tlPg(tlTk, 'nome=Paciente+Cobran%C3%A7a+Alfa&aceito=sim'); const tlPh = await tlP.text();
+    check('paciente aceita o termo e recebe o botão da sala', tlP.status === 200 && tlPh.includes('meet.jit.si/ls-') && tlPh.includes('Entrar na sala'), tlPh.slice(0, 400));
+    await tlPg(tlTk, 'nome=Outro+Nome&aceito=sim'); // segundo aceite não sobrescreve
+    const [tlC] = await q1(`SELECT consent_name, consent_version, consent_sha256, consent_ua, patient_joined_at FROM telehealth_sessions WHERE id = $1`, [tl1.body.id]);
+    check('aceite gravado uma vez: nome, versão, hash do termo, navegador e entrada do paciente', tlC.consent_name === 'Paciente Cobrança Alfa' && tlC.consent_version === 1
+          && /^[a-f0-9]{64}$/.test(tlC.consent_sha256) && tlC.consent_ua === 'E2E-Browser/1.0' && tlC.patient_joined_at !== null, tlC);
+    const tlE = await call('faturamento', 'POST', `/api/v1/telehealth/${tl1.body.id}/end`, { realizada: true, observacao: 'Boa conexão' });
+    const [tlAs] = await q1(`SELECT status FROM appointments WHERE id = $1`, [tlA.id]);
+    check('encerrada como realizada: a consulta vira realizado', tlE.status === 200 && tlE.body.situacao === 'encerrada' && tlE.body.encerramento.realizada === true
+          && tlAs.status === 'realizado', { b: tlE.body, tlAs });
+    check('encerrada: link do paciente vira página de encerrada e não reabre', (await tlPg(tlTk)).status === 410
+          && (await call('faturamento', 'POST', `/api/v1/telehealth/${tl1.body.id}/start`)).body?.erro?.codigo === 'TELECONSULTA_ENCERRADA');
+    // fora do horário, cancelamento e consulta cancelada
+    check('sala fechada antes do horário → 422', (await call('faturamento', 'POST', `/api/v1/telehealth/${tl2.body.id}/start`)).body?.erro?.codigo === 'FORA_DO_HORARIO');
+    check('encerrar sem o médico ter entrado → 409', (await call('faturamento', 'POST', `/api/v1/telehealth/${tl2.body.id}/end`, { realizada: false })).body?.erro?.codigo === 'TELECONSULTA_NAO_INICIADA');
+    const tlK = await call('recepcao', 'POST', `/api/v1/telehealth/${tl2.body.id}/cancel`, { motivo: 'Paciente prefere presencial' });
+    check('cancelar a teleconsulta: consulta segue presencial; depois dá para recriar', tlK.status === 200 && tlK.body.situacao === 'cancelada'
+          && (await q1(`SELECT status FROM appointments WHERE id = $1`, [tlB.id]))[0].status === 'agendado' && (await tlCr(tlB.protocol)).status === 201, tlK.body);
+    const tlCa = await call('recepcao', 'PATCH', `/api/v1/appointments/${tlB.id}/cancel`, { motivo: 'Paciente desistiu' });
+    const tlL = (await call('recepcao', 'GET', `/api/v1/telehealth?dia=${addD(crHoje, 3)}`)).body;
+    check('cancelar a consulta cancela a teleconsulta junto', tlCa.status === 200 && tlL?.teleconsultas?.length === 2
+          && tlL.teleconsultas.every((t: any) => t.situacao === 'cancelada') && tlL.resumo.total === 0
+          && tlL.teleconsultas.some((t: any) => t.cancelamento?.includes('Paciente desistiu')), tlL);
+    const tlH = (await call('recepcao', 'GET', `/api/v1/telehealth?dia=${crHoje}`)).body;
+    check('lista do dia: resumo com aceite e realizadas', tlH?.resumo?.total >= 1 && tlH.resumo.com_aceite >= 1 && tlH.resumo.realizadas >= 1
+          && tlH.teleconsultas.some((t: any) => t.consentimento?.versao === 1), tlH?.resumo);
+    // configuração: só admin; termo novo sobe a versão
+    check('configuração: recepção não altera → 403; URL sem https → 400', (await call('recepcao', 'PUT', '/api/v1/telehealth/config', { url_base: 'https://meet.hospital.org' })).status === 403
+          && (await call('admin', 'PUT', '/api/v1/telehealth/config', { url_base: 'http://meet.hospital.org' })).status === 400);
+    const tlCf = await call('admin', 'PUT', '/api/v1/telehealth/config', { url_base: 'https://meet.hospital.org/', termo: 'Termo do hospital E2E para teleconsulta, com sigilo, gravação proibida e direito de recusar a qualquer momento.' });
+    check('admin troca o servidor e o termo: versão 2, URL sem barra final', tlCf.status === 200 && tlCf.body.versao === 2 && tlCf.body.url_base === 'https://meet.hospital.org', tlCf.body);
+    const tlD = await tlCons(cbC, 60 * 24 * 5);
+    const tl3 = await tlCr(tlD.protocol, 'recepcao', { enviar_link: false });
+    check('nova sala usa o servidor configurado; sem envio quando pedido', tl3.status === 201 && tl3.body.sala.link_medico.startsWith('https://meet.hospital.org/ls-')
+          && tl3.body.link_enviado === false, tl3.body);
+    const tlAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('telehealth_session', 'telehealth_config')`)).map((e: any) => e.action);
+    check('auditoria: inclusão, novo link, início, consentimento, encerramento, cancelamento e configuração',
+          ['inclusao', 'novo_link', 'inicio', 'consentimento', 'encerramento', 'cancelamento', 'atualizacao'].every((x) => tlAud.includes(x)), tlAud);
+    const tlVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM telehealth_sessions)::int + (SELECT count(*) FROM tenant_telehealth)::int AS n`);
+      await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga as teleconsultas', tlVida === 0, tlVida);
   }
 
   section('99. Desempenho: consultas por leitura');

@@ -285,3 +285,7 @@ textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; pad
 .ga-sug { font-size: 13px; margin: .2rem 0; padding: .25rem .5rem; border-radius: 6px; background: var(--bg); border-left: 3px solid var(--brand); }
 .ga-sug.ga-nao_insistir { border-left-color: var(--muted); } .ga-sug.ga-corrigir_na_origem { border-left-color: var(--warn); }
 @media (max-width: 760px) { .fp-linha { grid-template-columns: 1fr; gap: .2rem; } .fp-val { text-align: left; } }
+
+/* Teleconsulta (ADR-089) */
+.tl-sala { display: inline-block; background: #0f766e; color: #fff; padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; }
+.tl-sala:hover { filter: brightness(1.1); }

@@ -521,6 +521,8 @@ async function liberar(db: Db, ctx: Ctx, alvos: Liberar[], newStatus: 'cancelado
         , fin AS (UPDATE financial_records SET status = 'cancelado'
                    WHERE appointment_id = ANY($1::uuid[]) AND status NOT IN ('faturado','particular_pago'))
         , cir AS (UPDATE surgeries SET map_status = 'suspenso' WHERE appointment_id = ANY($1::uuid[]))
+        , tel AS (UPDATE telehealth_sessions SET status = 'cancelada', cancel_reason = left('Consulta ' || $2::text || ': ' || coalesce($3, ''), 300)
+                   WHERE appointment_id = ANY($1::uuid[]) AND status = 'agendada')
         , br AS (SELECT id, bed_id, status FROM bed_reservations WHERE appointment_id = ANY($1::uuid[]) FOR UPDATE)
         , lib AS (UPDATE bed_reservations x SET status = 'liberado' FROM br WHERE x.id = br.id)
      SELECT id, bed_id FROM br WHERE status = 'ocupado'`, [ids, newStatus, reason]);

@@ -57,6 +57,7 @@ import * as car from '../services/cartoes.js';
 import * as dmed from '../services/dmed.js';
 import * as nfse from '../services/nfse.js';
 import * as esc from '../services/escala.js';
+import * as tele from '../services/teleconsulta.js';
 import * as cob from '../services/cobranca.js';
 import * as lgpd from '../services/lgpd.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
@@ -991,6 +992,43 @@ api.post('/duty/closings/:id/cancel', allow('admin'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = esc.motivoSchema.parse(req.body);
   res.json(await tx(req, (db) => esc.cancelarFechamento(db, req.ctx, id, b)));
+}));
+// teleconsulta (ADR-089): a recepção transforma a consulta e envia o link; o médico entra e encerra
+const baseLink = (req: Request) => process.env.PUBLIC_BASE_URL ?? `${req.protocol}://${req.get('host')}`;
+api.get('/telehealth/config', allow(...STAFF), h(async (req, res) => { res.json(await tx(req, (db) => tele.verConfig(db, req.ctx))); }));
+api.put('/telehealth/config', allow('admin'), h(async (req, res) => {
+  const b = tele.configSchema.parse(req.body);
+  res.json(await tx(req, (db) => tele.salvarConfig(db, req.ctx, b)));
+}));
+api.get('/telehealth', allow(...STAFF), h(async (req, res) => {
+  const q = tele.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => tele.listar(db, req.ctx, q)));
+}));
+api.post('/telehealth', allow('recepcao'), h(async (req, res) => {
+  const b = tele.criarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => tele.criar(db, req.ctx, b, baseLink(req))));
+}));
+api.get('/telehealth/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tele.ver(db, id)));
+}));
+api.post('/telehealth/:id/link', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tele.reenviar(db, req.ctx, id, baseLink(req))));
+}));
+api.post('/telehealth/:id/start', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => tele.iniciar(db, req.ctx, id)));
+}));
+api.post('/telehealth/:id/end', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tele.encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => tele.encerrar(db, req.ctx, id, b)));
+}));
+api.post('/telehealth/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = tele.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => tele.cancelar(db, req.ctx, id, b)));
 }));
 // recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
 api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));

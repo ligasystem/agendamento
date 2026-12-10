@@ -110,6 +110,7 @@
         <button data-tab="cirurgico">Centro cirúrgico</button>
         <button data-tab="radioterapia">Radioterapia</button>
         <button data-tab="leitos">Leitos</button>
+        <button data-tab="teleconsulta">Teleconsulta</button>
         <button data-tab="escala">Escala de plantão</button>
         <button data-tab="higienizacao">Higienização</button>
         <button data-tab="cme">CME</button>
@@ -586,6 +587,18 @@
         <div id="nfAviso"></div>
         <div id="nfResumo" class="ld-resumo"></div>
         <div id="nfList"></div>
+      </section>
+
+      <section id="tab-teleconsulta" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">Dia <input type="date" id="tlDia"></label>
+          <button id="tlRefresh">Atualizar</button>
+          <button id="tlNova" class="primary">Nova teleconsulta</button>
+          <button id="tlConfig" data-admin>Servidor de vídeo e termo</button>
+        </div>
+        <p class="muted small">Uma consulta agendada vira teleconsulta pelo protocolo: o paciente recebe pelo WhatsApp um link pessoal, lê e aceita o termo (fica registrado com versão, data, IP e navegador, como pede a Resolução CFM 2.314/2022) e entra na sala de vídeo, que abre 30 min antes do horário. O médico entra pelo botão Entrar (a consulta passa a em atendimento) e, ao encerrar como realizada, a consulta recebe baixa. Sem o aceite do paciente, não dá para registrar como realizada.</p>
+        <div id="tlResumo" class="ld-resumo"></div>
+        <div id="tlList"></div>
       </section>
 
       <section id="tab-escala" class="tab" hidden>

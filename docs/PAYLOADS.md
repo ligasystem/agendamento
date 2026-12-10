@@ -269,6 +269,7 @@ Corpo:
 | `inventory.low_stock` | reserva deixou o item abaixo do mínimo (para compras/farmácia) |
 | `report.ready` | laudo liberado sem achado crítico: `paciente`, `procedimento`, `data_exame_local` e `mensagem_whatsapp` ("Laudo pronto") |
 | `billing.reminder` | lembrete de pagamento particular em aberto (cobrança, manual ou pela régua): `paciente` (nome, telefone, prontuário), `valor_em_aberto`, `atendimentos`, `desde` e `mensagem_whatsapp` ("Pagamento em aberto"), sem procedimento |
+| `appointment.telehealth` | link da teleconsulta para o paciente (criação ou reenvio): payload do agendamento + `teleconsulta` (`link`, `abre_em`) e `mensagem_whatsapp`; o link é pessoal (token de uso do paciente) e um reenvio invalida o anterior. É aviso essencial: sai mesmo com oposição a mensagens |
 
 A entrega é *at-least-once*, com retry exponencial (10 s → 1 h, até 8 tentativas). O receptor deve deduplicar por `event_id` (veja `scripts/mock-whatsapp.ts`).
 
