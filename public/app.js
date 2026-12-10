@@ -1369,12 +1369,54 @@ const loadMargin = run(async () => {
   $('#mgResumo').innerHTML = `<div><b>${brl(t.receita_liquida)}</b>receita líquida (${t.atendimentos} atendimentos)</div><div><b>${brl(t.glosa_perdida)}</b>glosa perdida</div>
     <div><b>${brl(t.custo)}</b>custo</div><div class="${t.margem < 0 ? 'err' : ''}"><b>${brl(t.margem)}</b>margem (${mgPct(t.margem_pct)})</div>
     <div class="${t.em_disputa ? 'warn' : ''}"><b>${brl(t.em_disputa)}</b>em disputa · margem no pior caso ${brl(t.margem_se_perder_disputa)}</div><div><b>${brl(t.recebido)}</b>recebido</div>`;
+  mgState.base = r; if (!$('#mgSim').hidden) mgSimForm();
   $('#mgConv').innerHTML = r.por_convenio.length ? table(mgCols('Convênio', (c) => `<b>${esc(c.nome)}</b>${c.registro_ans ? `<div class="sub">ANS ${esc(c.registro_ans)}</div>` : ''}`), r.por_convenio)
     : '<p class="muted">Nenhum atendimento realizado nas competências.</p>';
   $('#mgPrejuizo').innerHTML = r.prejuizo.length ? table(mgCols('Convênio · procedimento', (x) => `${esc(x.convenio)}<div class="sub">${esc(x.nome)}${x.codigo ? ` · ${esc(x.codigo)}` : ''}</div>`), r.prejuizo)
     : '<p class="muted">Nenhum procedimento com margem negativa.</p>';
   $('#mgProc').innerHTML = table(mgCols('Procedimento', (x) => `${esc(x.nome)}<div class="sub">${x.codigo ? esc(x.codigo) + ' · ' : ''}${x.convenios.map(esc).join(', ')}</div>`), r.por_procedimento);
 });
+// simulador de reajuste (ADR-075): um cenário por convênio, reajuste próprio por procedimento opcional
+const mgState = { base: null, proprios: new Map() };   // proprios: "conv|proc" → %
+const mgNum = (v) => { const t = String(v ?? '').trim(); return t === '' ? undefined : Number(t.replace(',', '.')); };
+function mgSimForm() {
+  const r = mgState.base; if (!r) return;
+  $('#mgSimForm').innerHTML = r.por_convenio.length ? table([['Convênio', (c) => `<b>${esc(c.nome)}</b>`],
+    ['Margem hoje', (c) => `${fxValor(c.margem)} · ${mgPct(c.margem_pct)}`],
+    ['Reajuste (%)', (c) => `<input type="text" inputmode="decimal" data-sim-r="${c.id}" style="width:5rem" placeholder="0">`],
+    ['Glosa perdida (%)', (c) => `<input type="text" inputmode="decimal" data-sim-g="${c.id}" style="width:5rem" placeholder="${c.receita_prevista ? (Math.round((c.glosa_perdida / c.receita_prevista) * 1000) / 10).toLocaleString('pt-BR') : '0'} hoje">`]], r.por_convenio)
+    : '<p class="muted">Nenhum atendimento para simular.</p>';
+  $('#mgSimRes').innerHTML = '';
+}
+const mgSimRodar = run(async () => {
+  const r = mgState.base; if (!r) return;
+  const cenarios = r.por_convenio.map((c) => {
+    const procs = [...mgState.proprios].filter(([k]) => k.startsWith(`${c.id}|`)).map(([k, v]) => ({ procedimento_id: k.split('|')[1], reajuste_pct: v }));
+    const rp = mgNum($(`[data-sim-r="${c.id}"]`)?.value), gm = mgNum($(`[data-sim-g="${c.id}"]`)?.value);
+    return (rp !== undefined || gm !== undefined || procs.length) ? { convenio_id: c.id, reajuste_pct: rp ?? 0, ...(gm !== undefined ? { glosa_meta_pct: gm } : {}), procedimentos: procs } : null;
+  }).filter(Boolean);
+  const s = await api('POST', '/faturamento/margem/simulacao', { de: r.periodo.de, ate: r.periodo.ate, margem_alvo_pct: mgNum($('#mgAlvo').value) ?? 0, cenarios });
+  const abertos = new Set([...document.querySelectorAll('#mgSimRes details[open]')].map((d) => d.dataset.conv));   // continua aberto ao refazer
+  const alvo = s.margem_alvo_pct, t = s.total;
+  const reaj = (v, p) => (!p.simulado.custo ? '<span class="muted">sem custo cadastrado</span>' : v === null ? '<span class="muted">sem receita</span>'
+    : v <= 0 ? `<span class="muted">já cobre (o preço pode cair até ${(-v).toLocaleString('pt-BR')}%)</span>` : `<b>${v.toLocaleString('pt-BR')}%</b>`);
+  $('#mgSimRes').innerHTML = `<div class="ld-resumo"><div><b>${fxValor(t.atual.margem)} → ${fxValor(t.simulado.margem)}</b>margem total (${mgPct(t.atual.margem_pct)} → ${mgPct(t.simulado.margem_pct)})</div>
+      <div class="${t.simulado.ganho < 0 ? 'err' : ''}"><b>${fxValor(t.simulado.ganho)}</b>ganho no período</div><div><b>${t.simulado.reajuste_medio_pct === null ? '—' : `${t.simulado.reajuste_medio_pct.toLocaleString('pt-BR')}%`}</b>reajuste médio ponderado</div>
+      <div class="${s.ainda_com_prejuizo.length ? 'warn' : ''}"><b>${s.ainda_com_prejuizo.length}</b>procedimento(s) ainda com prejuízo</div></div>
+    ${s.por_convenio.map((c) => `<details class="mg-conv" data-conv="${c.id}"${c.simulado.margem < 0 || abertos.has(c.id) ? ' open' : ''}><summary><b>${esc(c.nome)}</b> · margem ${fxValor(c.atual.margem)} → <b>${fxValor(c.simulado.margem)}</b> (${mgPct(c.simulado.margem_pct)}) · ganho ${fxValor(c.simulado.ganho)}${c.cenario ? ` · reajuste ${c.cenario.reajuste_pct.toLocaleString('pt-BR')}%${c.cenario.glosa_meta_pct !== null ? `, glosa ${c.cenario.glosa_meta_pct.toLocaleString('pt-BR')}%` : ''}${c.cenario.procedimentos_com_reajuste_proprio ? `, ${c.cenario.procedimentos_com_reajuste_proprio} com reajuste próprio` : ''}` : ''}</summary>
+      ${table([['Procedimento', (p) => `${esc(p.nome)}<div class="sub">${p.codigo ? esc(p.codigo) + ' · ' : ''}${p.atendimentos} atend.</div>`],
+        ['Reajuste próprio (%)', (p) => (p.id ? `<input type="text" inputmode="decimal" data-sim-p="${c.id}|${p.id}" value="${mgState.proprios.has(`${c.id}|${p.id}`) ? mgState.proprios.get(`${c.id}|${p.id}`) : ''}" placeholder="${p.simulado.reajuste_pct.toLocaleString('pt-BR')}" style="width:5rem">` : '—')],
+        ['Margem', (p) => `${fxValor(p.atual.margem)} → <b>${fxValor(p.simulado.margem)}</b><div class="sub">${mgPct(p.simulado.margem_pct)} · glosa ${p.simulado.glosa_pct.toLocaleString('pt-BR')}%</div>`],
+        ['Para empatar', (p) => reaj(p.simulado.reajuste_para_empatar_pct, p)],
+        ...(alvo ? [[`Para ${alvo.toLocaleString('pt-BR')}% de margem`, (p) => reaj(p.simulado.reajuste_para_alvo_pct, p)]] : [])], c.procedimentos)}</details>`).join('')}
+    <p class="muted small">${esc(s.aviso)} "Para empatar" e "para a margem alvo" são o reajuste sobre o preço de hoje, com a glosa do cenário.</p>`;
+  $('#mgSimRes').querySelectorAll('[data-sim-p]').forEach((i) => i.onchange = () => {
+    const v = mgNum(i.value); if (v === undefined) mgState.proprios.delete(i.dataset.simP); else mgState.proprios.set(i.dataset.simP, v); mgSimRodar();
+  });
+});
+$('#mgSimular').onclick = () => { $('#mgSim').hidden = false; mgState.proprios.clear(); mgSimForm(); $('#mgSim').scrollIntoView({ behavior: 'smooth' }); };
+$('#mgSimFechar').onclick = () => { $('#mgSim').hidden = true; };
+$('#mgSimRodar').onclick = mgSimRodar;
 ['#mgConvenio', '#mgDe', '#mgAte'].forEach((s) => $(s).onchange = loadMargin); $('#mgRefresh').onclick = loadMargin;
 $('#mgCsv').onclick = run(async () => {
   const f = await ask('Baixar planilha da margem', '<p class="muted small">Mesmas competências e convênio da tela.</p>', [{ name: 'nivel', label: 'Uma linha por',

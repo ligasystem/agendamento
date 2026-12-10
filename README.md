@@ -383,6 +383,9 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
   - A glosa em disputa aparece à parte, com a margem no pior caso.
   - A tela destaca os procedimentos com prejuízo e avisa o que deixa o custo menor do que é. Tem planilha (CSV).
   - Decisão: ADR-074.
+- **Simulador de reajuste:** na tela da margem, informe o reajuste e a meta de glosa de cada convênio, ou um reajuste próprio para um procedimento.
+  - Mostra a margem nova e o ganho no período, o reajuste para empatar e o reajuste para chegar à margem alvo.
+  - Nada é gravado. Decisão: ADR-075.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):

@@ -110,3 +110,71 @@ export async function margemPorConvenio(db: Db, ctx: Ctx, q: z.infer<typeof marg
     pendencias: { ...pend, valor_sem_rateio: r2(pend.valor_sem_rateio), itens_sem_preco: [...pend.itens_sem_preco].sort(), atendimentos_sem_custo: total.sem_custo },
   };
 }
+
+// ---------------------------------------------------------------- simulador de reajuste (ADR-075): nada é gravado
+const pctSim = z.coerce.number();
+export const simulacaoSchema = z.object({
+  de: competencia.optional(), ate: competencia.optional(),
+  margem_alvo_pct: pctSim.min(0).max(90).default(0),
+  cenarios: z.array(z.object({
+    convenio_id: z.union([z.string().uuid(), z.literal('particular')]),
+    reajuste_pct: pctSim.min(-50).max(1000).default(0),
+    glosa_meta_pct: pctSim.min(0).max(100).optional(),
+    procedimentos: z.array(z.object({ procedimento_id: z.string().uuid(), reajuste_pct: pctSim.min(-50).max(1000) })).max(500).default([]),
+  })).max(50).default([]),
+}).refine((b) => new Set(b.cenarios.map((c) => c.convenio_id)).size === b.cenarios.length, { message: 'Um cenário por convênio', path: ['cenarios'] });
+
+type Base = ReturnType<typeof fechar>;
+/**
+ * Reajuste sobre a receita prevista (preço da tabela, coparticipação incluída). Glosa perdida: a meta (% da receita
+ * prevista), ou a taxa atual do procedimento no convênio. O custo não muda. Reajuste para empatar / para a margem alvo:
+ * o menor r com prevista·(1+r)·(1−g) − custo ≥ alvo·prevista·(1+r)·(1−g); sem receita prevista, não há reajuste que resolva.
+ */
+function simular(b: Base, r: number, gMeta: number | undefined, alvo: number) {
+  const g = gMeta !== undefined ? gMeta / 100 : (b.receita_prevista > 0.004 ? b.glosa_perdida / b.receita_prevista : 0);
+  const prevista = r2(b.receita_prevista * (1 + r / 100)), perdida = r2(prevista * g), liquida = r2(prevista - perdida), margem = r2(liquida - b.custo);
+  const precisa = (a: number) => (b.receita_prevista > 0.004 && g < 1 ? Math.ceil(((b.custo / ((1 - a) * b.receita_prevista * (1 - g))) - 1) * 1000) / 10 : null);
+  return {
+    reajuste_pct: r, glosa_pct: Math.round(g * 1000) / 10, receita_prevista: prevista, glosa_perdida: perdida, receita_liquida: liquida, custo: b.custo,
+    margem, margem_pct: pct(margem, liquida), ganho: r2(margem - b.margem),
+    reajuste_para_empatar_pct: precisa(0), reajuste_para_alvo_pct: alvo ? precisa(alvo / 100) : null,
+  };
+}
+const somar = (xs: ReturnType<typeof simular>[], atual: Base) => {
+  const s = (k: 'receita_prevista' | 'glosa_perdida' | 'receita_liquida' | 'custo' | 'margem') => r2(xs.reduce((t, x) => t + x[k], 0));
+  const margem = s('margem'), liquida = s('receita_liquida');
+  return { receita_prevista: s('receita_prevista'), glosa_perdida: s('glosa_perdida'), receita_liquida: liquida, custo: s('custo'),
+           margem, margem_pct: pct(margem, liquida), ganho: r2(margem - atual.margem),
+           reajuste_medio_pct: atual.receita_prevista > 0.004 ? Math.round(((s('receita_prevista') / atual.receita_prevista) - 1) * 1000) / 10 : null };
+};
+
+export async function simularReajuste(db: Db, ctx: Ctx, b: z.infer<typeof simulacaoSchema>) {
+  const base = await margemPorConvenio(db, ctx, { de: b.de, ate: b.ate });
+  const cen = new Map(b.cenarios.map((c) => [c.convenio_id, c]));
+  const desconhecidos = b.cenarios.filter((c) => !base.por_convenio.some((x) => x.id === c.convenio_id)).map((c) => c.convenio_id);
+  if (desconhecidos.length) throw new AppError(422, 'CONVENIO_SEM_ATENDIMENTO', 'Convênio sem atendimento realizado nas competências', { convenios: desconhecidos });
+  const alvo = b.margem_alvo_pct;
+  const por_convenio = base.por_convenio.map((c) => {
+    const k = cen.get(c.id);
+    const porProc = new Map((k?.procedimentos ?? []).map((p) => [p.procedimento_id, p.reajuste_pct]));
+    const procedimentos = c.procedimentos.map((p) => {
+      const sim = simular(p, (p.id ? porProc.get(p.id) : undefined) ?? k?.reajuste_pct ?? 0, k?.glosa_meta_pct, alvo);
+      return { id: p.id, codigo: p.codigo, nome: p.nome, atendimentos: p.atendimentos, atual: { receita_prevista: p.receita_prevista, glosa_perdida: p.glosa_perdida,
+               receita_liquida: p.receita_liquida, custo: p.custo, margem: p.margem, margem_pct: p.margem_pct }, simulado: sim };
+    });
+    const simulado = somar(procedimentos.map((p) => p.simulado), c);
+    return { id: c.id, nome: c.nome, registro_ans: c.registro_ans, cenario: k ? { reajuste_pct: k.reajuste_pct, glosa_meta_pct: k.glosa_meta_pct ?? null, procedimentos_com_reajuste_proprio: porProc.size } : null,
+             atual: { receita_prevista: c.receita_prevista, glosa_perdida: c.glosa_perdida, receita_liquida: c.receita_liquida, custo: c.custo, margem: c.margem, margem_pct: c.margem_pct },
+             simulado, procedimentos: procedimentos.sort((x, y) => x.simulado.margem - y.simulado.margem) };
+  });
+  const todos = por_convenio.flatMap((c) => c.procedimentos.map((p) => p.simulado));
+  return {
+    periodo: base.periodo, margem_alvo_pct: alvo, aviso: 'Simulação: nada foi gravado na tabela do convênio.',
+    total: { atual: { receita_liquida: base.total.receita_liquida, custo: base.total.custo, margem: base.total.margem, margem_pct: base.total.margem_pct }, simulado: somar(todos, base.total) },
+    por_convenio,
+    ainda_com_prejuizo: por_convenio.flatMap((c) => c.procedimentos.filter((p) => p.simulado.margem < 0)
+      .map((p) => ({ convenio: c.nome, id: p.id, codigo: p.codigo, nome: p.nome, margem: p.simulado.margem, reajuste_para_empatar_pct: p.simulado.reajuste_para_empatar_pct })))
+      .sort((x, y) => x.margem - y.margem),
+    pendencias: base.pendencias,
+  };
+}

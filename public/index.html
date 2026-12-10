@@ -586,10 +586,19 @@
           <label class="inline">até <input type="month" id="mgAte"></label>
           <button id="mgRefresh">Atualizar</button>
           <button id="mgCsv">Baixar planilha</button>
+          <button id="mgSimular">Simular reajuste</button>
         </div>
         <p class="muted small">Atendimentos realizados nas competências. Receita líquida = conta + coparticipação − glosa perdida; custo = custo estimado do procedimento na tela de Custos (material padrão + custo indireto do centro); margem = receita líquida − custo. A glosa em disputa fica à parte, com a margem no pior caso. Ordenado da pior margem para a melhor.</p>
         <div id="mgAvisos"></div>
         <div id="mgResumo" class="ld-resumo"></div>
+        <div id="mgSim" class="mg-sim" hidden>
+          <h3 class="mn-h">Simulador de reajuste <span class="muted small">(nada é gravado na tabela do convênio)</span></h3>
+          <p class="muted small">Reajuste sobre o preço da tabela (coparticipação incluída). Glosa em branco: a taxa atual de cada procedimento no convênio. O custo não muda. Reajuste próprio por procedimento: abra o convênio no resultado.</p>
+          <div class="toolbar"><label class="inline">Margem alvo (%) <input type="text" id="mgAlvo" inputmode="decimal" value="0" style="width:5rem"></label>
+            <button id="mgSimRodar" class="primary">Simular</button><button id="mgSimFechar">Fechar</button></div>
+          <div id="mgSimForm"></div>
+          <div id="mgSimRes"></div>
+        </div>
         <h3 class="mn-h">Por convênio</h3>
         <div id="mgConv"></div>
         <h3 class="mn-h">Procedimentos com prejuízo</h3>

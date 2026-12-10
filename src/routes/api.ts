@@ -48,7 +48,7 @@ import {
   criarPlano as criarPlanoConvenio, listarConvenios, planoSchema as planoConvenioSchema, renomearPlano, salvarCobertura,
 } from '../services/convenios.js';
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
-import { margemPorConvenio, margemSchema } from '../services/margemConvenio.js';
+import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } from '../services/margemConvenio.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -957,6 +957,10 @@ api.get('/accounting/reports/balance-sheet.csv', allow('faturamento'), h(async (
 api.get('/faturamento/margem', allow('faturamento'), h(async (req, res) => {
   const q = margemSchema.parse(req.query);
   res.json(await tx(req, (db) => margemPorConvenio(db, req.ctx, q)));
+}));
+api.post('/faturamento/margem/simulacao', allow('faturamento'), h(async (req, res) => {
+  const b = simulacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => simularReajuste(db, req.ctx, b)));
 }));
 api.get('/faturamento/margem.csv', allow('faturamento'), h(async (req, res) => {
   const q = exp.margemCsvSchema.parse(req.query);

@@ -137,6 +137,9 @@ label.inline > input { margin-top: 0; width: auto; }
 .fx-grafico .fx-tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: .8rem; padding: .35rem .55rem; border-radius: 6px; white-space: nowrap; }
 .fx-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
 .fx-neg { color: var(--err); font-weight: 600; }
+.mg-sim { border: 1px solid var(--line, #dde3e8); border-radius: 10px; padding: 4px 14px 10px; margin: 8px 0 14px; }
+.mg-conv { margin: 8px 0; }
+.mg-conv > summary { cursor: pointer; padding: 6px 0; }
 
 /* auditoria de contas */
 .ac-achados { margin: .2rem 0 0; padding-left: 1rem; font-size: .82rem; }
