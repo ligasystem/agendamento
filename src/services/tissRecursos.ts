@@ -184,8 +184,8 @@ export async function registrarProtocolo(db: Db, ctx: Ctx, id: string, b: z.infe
   const r = await paraAtualizar(db, id);
   if (r.status === 'protocolado' && r.protocol_number === b.numero) return obterRecurso(db, id);
   if (r.status !== 'gerado') throw new AppError(409, 'TISS_RECURSO_FECHADO', `O recurso ${r.appeal_number} está ${r.status}`);
-  await db.query(`UPDATE tiss_appeals SET status = 'protocolado', protocol_number = $2, protocol_date = coalesce($3::date, current_date),
-                    receipt_xml = coalesce($4, receipt_xml), updated_at = now() WHERE id = $1`, [id, b.numero, b.data ?? null, recibo ?? null]);
+  await db.query(`UPDATE tiss_appeals SET status = 'protocolado', protocol_number = $2, protocol_date = coalesce($3::date, (now() AT TIME ZONE $5)::date),
+                    receipt_xml = coalesce($4, receipt_xml), updated_at = now() WHERE id = $1`, [id, b.numero, b.data ?? null, recibo ?? null, ctx.timezone]);
   await db.query(`UPDATE claim_denials g SET appeal_protocol = $2 FROM tiss_appeal_items it
                    WHERE it.appeal_id = $1 AND it.active AND g.id = it.claim_denial_id`, [id, b.numero]);
   await audit(db, ctx, { entity: 'tiss_appeal', entityId: id, action: 'recurso_protocolado', oldStatus: r.status, newStatus: 'protocolado',

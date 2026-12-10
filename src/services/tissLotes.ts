@@ -249,8 +249,8 @@ export async function registrarProtocolo(db: Db, ctx: Ctx, id: string, b: z.infe
   const l = await loteParaAtualizar(db, 'id = $1', id);
   if (l.status === 'protocolado' && l.protocol_number === b.numero) return obterLote(db, id);
   if (l.status !== 'gerado') throw new AppError(409, 'TISS_LOTE_FECHADO', `O lote ${l.batch_number} está ${l.status}`);
-  await db.query(`UPDATE tiss_batches SET status = 'protocolado', protocol_number = $2, protocol_date = coalesce($3::date, current_date),
-                    receipt_xml = coalesce($4, receipt_xml), updated_at = now() WHERE id = $1`, [id, b.numero, b.data ?? null, recibo ?? null]);
+  await db.query(`UPDATE tiss_batches SET status = 'protocolado', protocol_number = $2, protocol_date = coalesce($3::date, (now() AT TIME ZONE $5)::date),
+                    receipt_xml = coalesce($4, receipt_xml), updated_at = now() WHERE id = $1`, [id, b.numero, b.data ?? null, recibo ?? null, ctx.timezone]);
   await audit(db, ctx, { entity: 'tiss_batch', entityId: id, action: 'lote_protocolado', oldStatus: l.status, newStatus: 'protocolado',
                          diff: { lote: l.batch_number, protocolo: b.numero, via: recibo ? 'xml' : 'manual' } });
   return obterLote(db, id);

@@ -3999,8 +3999,8 @@ async function main() {
     check('recusa da operadora: lote recusado com a glosa, contas liberadas', rec.body?.lote?.status === 'recusado' && rec.body.lote.codigo_recusa === glosa
           && rec.body.lote.itens.every((i: any) => !i.ativo), rec.body);
     const l4 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: uni.id, tipo_guia: 'consulta', contas: [contaC2.id] });
-    const p4 = await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l4.body?.id}/protocolo`, { numero: '202600001', data: '2026-12-09' });
-    check('protocolo registrado à mão', p4.body?.status === 'protocolado' && p4.body.protocolo === '202600001', p4.body);
+    const p4 = await call('faturamento', 'POST', `/api/v1/tiss/lotes/${l4.body?.id}/protocolo`, { numero: '202600001' });
+    check('protocolo registrado à mão, com a data do dia do hospital', p4.body?.status === 'protocolado' && p4.body.protocolo === '202600001' && p4.body.data_protocolo === today(), [today(), p4.body]);
     const rcDiv = recibo({ lote: l4.body.numero, protocolo: '202600001', valor: '1.00', hash: '0'.repeat(32) });
     const dv = await call('faturamento', 'POST', '/api/v1/tiss/recibos', { xml: rcDiv });
     check('recibo com valor divergente e hash que não confere → avisos', dv.status === 200 && dv.body.avisos.some((a: string) => /hash/.test(a)) && dv.body.avisos.some((a: string) => /R\$ 1\.00/.test(a)), dv.body);
