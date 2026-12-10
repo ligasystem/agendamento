@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5502,6 +5502,88 @@ $('#nfConfig').onclick = run(async () => {
     aliquota_iss: Number(f.aliquota_iss), codigo_servico: f.codigo_servico, nbs: f.nbs || null, serie: f.serie, discriminacao: f.discriminacao,
     convenio: { iss_retido: f.iss_retido === 'sim', irrf: Number(f.irrf), csrf: Number(f.csrf) } });
   toast('Configuração da NFS-e salva'); loadNfse();
+});
+
+// ------------------------------------------------------------------ Teleconsulta (ADR-089)
+
+const tlPodeRecepcao = () => ['recepcao', 'admin'].includes(state.me?.papel);
+/** Mostra o link do paciente (só existe na criação ou no reenvio: o banco guarda o hash). */
+async function tlMostrarLink(t, titulo) {
+  const avisos = (t.avisos ?? []).map((a) => `<p class="small warn">⚠ ${esc(a)}</p>`).join('');
+  await ask(titulo, `<p class="small">${esc(t.paciente.nome)} · ${esc(t.consulta.protocolo)} · ${hhmm(t.consulta.inicio)}</p>
+    <p class="small">${t.link_enviado ? '✅ Link enviado ao paciente pelo WhatsApp.' : 'O link <b>não</b> foi enviado pelo WhatsApp: copie e envie por outro canal.'}</p>
+    <p><input id="tlLinkPac" readonly value="${esc(t.link_paciente)}" style="width:100%"></p>
+    <p><button type="button" id="tlCopiar" class="sm">Copiar link do paciente</button></p>${avisos}
+    <p class="muted small">O link é pessoal; um novo envio invalida o anterior.</p>`);
+}
+const loadTele = run(async () => {
+  if (!$('#tlDia').value) $('#tlDia').value = today();
+  $('#tlNova').hidden = !tlPodeRecepcao();
+  const r = await api('GET', `/telehealth?dia=${$('#tlDia').value}`), s = r.resumo;
+  $('#tlResumo').innerHTML = `<div><b>${s.total}</b>teleconsulta(s)</div><div class="${s.com_aceite < s.total ? 'warn' : ''}"><b>${s.com_aceite}</b>com termo aceito</div><div><b>${s.realizadas}</b>realizada(s)</div>`;
+  const rec = tlPodeRecepcao();
+  $('#tlList').innerHTML = r.teleconsultas.length ? table([
+    ['Horário', (t) => `<b>${hhmm(t.consulta.inicio)}</b><div class="sub">sala ${hhmm(t.sala.abre)}–${hhmm(t.sala.fecha)}</div>`],
+    ['Paciente', (t) => `${esc(t.paciente.nome)}<div class="sub">${esc(t.paciente.prontuario ?? '')} · ${esc(t.consulta.protocolo)}</div>`],
+    ['Profissional', (t) => esc(t.profissional ?? '—')],
+    ['Termo', (t) => (t.consentimento ? `✅ ${esc(t.consentimento.nome)}<div class="sub">v${t.consentimento.versao} · ${hhmm(t.consentimento.em)}</div>` : '<span class="muted">pendente</span>')],
+    ['Situação', (t) => `${badge(t.situacao)}${t.paciente_entrou_em ? `<div class="sub">paciente entrou ${hhmm(t.paciente_entrou_em)}</div>` : ''}
+      ${t.encerramento ? `<div class="sub">${t.encerramento.realizada ? 'realizada' : 'não realizada'}${t.encerramento.observacao ? ` · ${esc(t.encerramento.observacao)}` : ''}</div>` : ''}${t.cancelamento ? `<div class="sub">${esc(t.cancelamento)}</div>` : ''}`],
+    ['', (t) => `<div class="actions">${['agendada', 'em_andamento'].includes(t.situacao) ? `<button class="sm primary" data-tl-in="${t.id}">Entrar</button>` : ''}
+      ${t.situacao === 'em_andamento' ? `<button class="sm" data-tl-fim="${t.id}">Encerrar</button>` : ''}
+      ${rec && ['agendada', 'em_andamento'].includes(t.situacao) ? `<button class="sm" data-tl-lk="${t.id}">Novo link</button>` : ''}
+      ${rec && t.situacao === 'agendada' ? `<button class="sm" data-tl-cn="${t.id}">Cancelar</button>` : ''}</div>`],
+  ], r.teleconsultas) : '<p class="muted">Nenhuma teleconsulta no dia.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#tlList [${attr}]`).forEach((b) => b.onclick = run(async () => { await fn(b.getAttribute(attr)); loadTele(); }));
+  const achar = (id) => r.teleconsultas.find((t) => t.id === id);
+  acao('data-tl-in', async (id) => {
+    const t = await api('POST', `/telehealth/${id}/start`);
+    await ask('Sala de vídeo', `<p class="small">${esc(t.paciente.nome)} · ${hhmm(t.consulta.inicio)}</p>
+      ${(t.avisos ?? []).map((a) => `<p class="small warn">⚠ ${esc(a)}</p>`).join('')}
+      <p><a class="tl-sala" href="${esc(t.sala.link_medico)}" target="_blank" rel="noopener noreferrer">Abrir a sala de vídeo (nova aba)</a></p>
+      <p class="muted small">Ao terminar, volte aqui e clique em Encerrar.</p>`);
+  });
+  acao('data-tl-fim', async (id) => {
+    const t = achar(id);
+    const f = await ask('Encerrar teleconsulta', `<p class="small">${esc(t.paciente.nome)} · ${esc(t.consulta.protocolo)}${t.consentimento ? '' : ' · <b class="err">sem aceite do termo</b>'}</p>`, [
+      { name: 'realizada', label: 'A consulta foi realizada?', options: t.consentimento ? [['sim', 'Sim: dar baixa na consulta'], ['nao', 'Não (queda, ausência, problema técnico)']] : [['nao', 'Não (sem aceite do termo)']] },
+      { name: 'observacao', label: 'Observação (opcional)' }]);
+    if (!f) return;
+    const e = await api('POST', `/telehealth/${id}/end`, { realizada: f.realizada === 'sim', ...(f.observacao ? { observacao: f.observacao } : {}) });
+    toast(e.avisos?.join(' · ') || 'Teleconsulta encerrada');
+  });
+  acao('data-tl-lk', async (id) => {
+    if (!(await ask('Gerar novo link', '<p class="small">O link anterior deixa de funcionar e o novo é enviado ao paciente pelo WhatsApp.</p>'))) return;
+    const t = await api('POST', `/telehealth/${id}/link`); $('#modal').close(); await tlMostrarLink(t, 'Novo link do paciente');
+  });
+  acao('data-tl-cn', async (id) => {
+    const t = achar(id);
+    const f = await ask('Cancelar teleconsulta', `<p class="small">${esc(t.paciente.nome)} · ${esc(t.consulta.protocolo)}. A consulta continua agendada como presencial.</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { const c = await api('POST', `/telehealth/${id}/cancel`, f); toast(c.avisos?.join(' · ') || 'Teleconsulta cancelada'); }
+  });
+});
+document.addEventListener('click', (ev) => {
+  if (ev.target?.id !== 'tlCopiar') return;
+  navigator.clipboard?.writeText($('#tlLinkPac').value).then(() => toast('Link copiado'));
+});
+$('#tlRefresh').onclick = () => loadTele();
+$('#tlDia').onchange = () => loadTele();
+$('#tlNova').onclick = run(async () => {
+  const f = await ask('Nova teleconsulta', '<p class="muted small">Informe o protocolo de uma consulta agendada. A consulta continua na agenda (mesmo horário e profissional); muda só a forma de atendimento.</p>', [
+    { name: 'protocolo', label: 'Protocolo da consulta', required: true },
+    { name: 'enviar_link', label: 'Enviar o link pelo WhatsApp', options: [['sim', 'Sim'], ['nao', 'Não: vou copiar e enviar']] }]);
+  if (!f) return;
+  const t = await api('POST', '/telehealth', { protocolo: f.protocolo.toUpperCase(), enviar_link: f.enviar_link === 'sim' });
+  $('#modal').close(); await tlMostrarLink(t, 'Teleconsulta criada');
+  $('#tlDia').value = new Date(t.consulta.inicio).toLocaleDateString('sv-SE', { timeZone: state.tz }); loadTele();
+});
+$('#tlConfig').onclick = run(async () => {
+  const c = await api('GET', '/telehealth/config');
+  const f = await ask('Servidor de vídeo e termo', `<p class="muted small">Padrão: Jitsi público (meet.jit.si), gratuito; nele o primeiro participante entra como moderador após login Google/GitHub. O hospital pode usar um Jitsi próprio. Termo na versão ${c.versao}: alterar o texto cria a versão ${c.versao + 1} (aceites anteriores ficam na versão que o paciente leu).</p>`, [
+    { name: 'url_base', label: 'Endereço do servidor (https)', value: c.url_base, required: true },
+    { name: 'termo', label: 'Termo de consentimento', type: 'textarea', rows: 10, value: c.termo, required: true }]);
+  if (!f) return;
+  const n = await api('PUT', '/telehealth/config', f); toast(`Configuração salva (termo v${n.versao})`);
 });
 
 // ------------------------------------------------------------------ Escala de plantão (ADR-088)
