@@ -198,6 +198,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Recurso de glosa TISS (RECURSO_GLOSA): guia de recurso por lote, validada no XSD, protocolo pelo recibo, glosas recorridas → [[ADR-066 Recurso de glosa TISS]]
 - [x] Painel do faturamento: funil do ciclo TISS por convênio, valores, prazo médio de recebimento e alertas do que está parado → [[ADR-067 Painel do faturamento]]
 - [x] Análise de glosas: motivo (Tabela 38 da TUSS), convênio, procedimento, profissional e mês, com Pareto e sugestão por motivo → [[ADR-068 Análise de glosas]]
+- [x] Conciliação de repasse agrupado (vários demonstrativos num crédito) e líquido de impostos retidos na fonte → [[ADR-069 Repasse agrupado e retenções]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]
