@@ -53,6 +53,7 @@ import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, list
 import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
 import * as hon from '../services/honorarios.js';
 import * as ret from '../services/retencoes.js';
+import * as car from '../services/cartoes.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -479,7 +480,7 @@ api.get('/financial', allow(...STAFF), h(async (req, res) => {
 
 api.patch('/financial/:id/payment', allow('faturamento', 'recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
-  const b = z.object({ forma: z.enum(['pix', 'cartao', 'dinheiro', 'boleto']), motivo: z.string().optional() }).parse(req.body);
+  const b = z.object({ forma: z.enum(['pix', 'cartao', 'dinheiro', 'boleto']), motivo: z.string().optional(), cartao: car.cartaoVendaSchema.optional() }).parse(req.body);
   res.json(await tx(req, (db) => tes.pagamentoFinanceiro(db, req.ctx, id, b)));
 }));
 
@@ -807,6 +808,21 @@ api.post('/payables/from-order/:id', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = doPedidoSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => lancarDoPedido(db, req.ctx, id, b)));
+}));
+// recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
+api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));
+api.post('/card/acquirers', allow('admin'), h(async (req, res) => {
+  const b = car.maquininhaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => car.criarMaquininha(db, req.ctx, b)));
+}));
+api.patch('/card/acquirers/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = car.editarMaquininhaSchema.parse(req.body);
+  res.json(await tx(req, (db) => car.editarMaquininha(db, req.ctx, id, b)));
+}));
+api.get('/card/receivables', allow('faturamento'), h(async (req, res) => {
+  const q = car.listaRecebiveisSchema.parse(req.query);
+  res.json(await tx(req, (db) => car.listarRecebiveis(db, req.ctx, q)));
 }));
 // retenções na fonte das notas de serviço e guias de recolhimento (ADR-081); antes de /payables/:id
 api.get('/payables/withholdings', allow('faturamento'), h(async (req, res) => {

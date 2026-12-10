@@ -143,6 +143,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - IRRF e CSRF de até R$ 10 são dispensados.
   - "Gerar guias" lança um título de impostos por tributo e competência: IRRF e CSRF pelo mês do pagamento, INSS e ISS pelo mês da emissão.
   - Relatório e planilha com o CNPJ do fornecedor, e a contabilidade com o "retido a recolher". Ver ADR-081.
+- **Recebíveis de cartão:** a maquininha tem taxa e prazo do débito, do crédito à vista e do parcelado.
+  - A venda no cartão (caixa ou Financeiro) gera um recebível por parcela, pelo líquido e com a data prevista.
+  - O crédito da adquirente no extrato concilia os recebíveis, e o estorno da venda cancela os que estão previstos.
+  - O fluxo de caixa usa o líquido na data do crédito. A contabilidade usa "Cartões a receber" e "Taxas de cartão". Ver ADR-082.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

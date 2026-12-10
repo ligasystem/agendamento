@@ -4,6 +4,7 @@
  * Cada lançamento do extrato no mês procura a contrapartida contábil:
  *  - conta paga → lançamento de pagamento (contas_pagar_pagamento) do título;
  *  - repasse de convênio → recebimentos (convenio) dos demonstrativos do crédito + a retenção na fonte do crédito;
+ *  - crédito de cartão → o lançamento da liquidação (cartao) do próprio crédito (ADR-082);
  *  - particular, ajuste (tarifa, rendimento…), não conciliado e saldo de abertura → lançamento manual em Bancos de mesmo
  *    valor no mês (de preferência na mesma data).
  * O que a contrapartida lançou em Bancos dentro do mês abate o valor do extrato; o resto é item da lista, com o motivo.
@@ -102,7 +103,8 @@ export async function bancoContabil(db: Db, _ctx: Ctx, q: z.infer<typeof bancoCo
       WHERE l.posted_on BETWEEN $1 AND $2 ORDER BY l.posted_on, l.amount DESC`, [ini, fim]);
   // onde está, fora do mês, a contrapartida de cada linha (para dizer "em outro mês" ou "não integrado")
   const chavesDe = (l: any): string[] => l.match_kind === 'conta_pagar' ? [`contas_pagar_pagamento:${l.payable_id}`]
-    : l.match_kind === 'repasse_convenio' ? [...l.repasses.map((r: string) => `convenio:${r}`), ...(l.retido > 0 ? [`retencao_convenio:${l.ref_retencao}`] : [])] : [];
+    : l.match_kind === 'repasse_convenio' ? [...l.repasses.map((r: string) => `convenio:${r}`), ...(l.retido > 0 ? [`retencao_convenio:${l.ref_retencao}`] : [])]
+    : l.match_kind === 'cartao' ? [`cartao:${l.ref_retencao}`] : [];
   const todasChaves = linhas.flatMap(chavesDe);
   const { rows: fora } = todasChaves.length ? await db.query(
     `SELECT e.origin || ':' || e.source_ref AS chave, to_char(e.entry_date, 'YYYY-MM-DD') AS data FROM accounting_entries e
@@ -136,10 +138,10 @@ export async function bancoContabil(db: Db, _ctx: Ctx, q: z.infer<typeof bancoCo
     if (l.match_kind === 'conta_pagar' && l.payment_method === 'dinheiro')
       item('pago_em_dinheiro', l.data, `${l.description}: o título foi baixado como pago em dinheiro, e a integração creditou Caixa`, l.conta, resto, l.valor, noMes || null);
     else if (outra)
-      item('outra_data', l.data, `${l.description}: lançado na contabilidade em ${br(outra)} (${l.match_kind === 'conta_pagar' ? `pagamento em ${br(l.pago_em)}` : `crédito do demonstrativo em ${br(l.credito_em)}`})`,
+      item('outra_data', l.data, `${l.description}: lançado na contabilidade em ${br(outra)} (${l.match_kind === 'conta_pagar' ? `pagamento em ${br(l.pago_em)}` : l.match_kind === 'cartao' ? `crédito em ${br(l.data)}` : `crédito do demonstrativo em ${br(l.credito_em)}`})`,
            l.conta, resto, l.valor, noMes || null);
     else if (datas.length < chaves.length && !noMes)
-      item('nao_integrado', l.data, `${l.description}: integre o operacional da competência ${l.match_kind === 'conta_pagar' ? (l.pago_em ?? '').slice(0, 7) : (l.credito_em ?? '').slice(0, 7)}`,
+      item('nao_integrado', l.data, `${l.description}: integre o operacional da competência ${l.match_kind === 'conta_pagar' ? (l.pago_em ?? '').slice(0, 7) : l.match_kind === 'cartao' ? l.data.slice(0, 7) : (l.credito_em ?? '').slice(0, 7)}`,
            l.conta, resto, l.valor, null);
     else
       item('valor_diferente', l.data, `${l.description}: extrato ${brl(l.valor)}, contabilidade ${brl(noMes)}${datas.length < chaves.length ? ' (parte ainda não integrada)' : ''}`,

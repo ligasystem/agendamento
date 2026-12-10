@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -696,7 +696,9 @@ const loadFin = run(async () => {
   ], registros);
   document.querySelectorAll('[data-pay]').forEach((b) => b.onclick = run(async () => {
     const r = await ask('Pagamento particular', '', [{ name: 'forma', label: 'Forma', options: [['pix', 'PIX'], ['cartao', 'Cartão'], ['dinheiro', 'Dinheiro'], ['boleto', 'Boleto']] }]);
-    if (!r) return; await api('PATCH', `/financial/${b.dataset.pay}/payment`, r); toast('Pagamento registrado'); loadFin();
+    if (!r) return;
+    if (r.forma === 'cartao') { const c = await pedirCartao(); if (c === null) return; if (c) r.cartao = c; }
+    const pg = await api('PATCH', `/financial/${b.dataset.pay}/payment`, r); toast(pg.cartao ? `Pagamento registrado · ${cartaoTxt(pg.cartao)}` : 'Pagamento registrado'); loadFin();
   }));
   document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = async () => { await doAction('auth', b.dataset.auth); loadFin(); });
   if (['recepcao', 'faturamento', 'admin'].includes(state.me.papel)) loadTiss();
@@ -4915,8 +4917,9 @@ const cxReceber = run(async (p) => {
   if (!f) return;
   const b = { registro_id: p.id, forma: f.forma };
   if (f.forma === 'dinheiro' && f.valor_entregue) b.valor_entregue = reaisCampo(f.valor_entregue);
+  if (f.forma === 'cartao') { const c = await pedirCartao(p.valor); if (c === null) return; if (c) b.cartao = c; }
   const r = await api('POST', `/cash/sessions/${cxTurno.id}/receive`, b);
-  toast(r.recebimento.troco ? `Recebido · troco ${brl(r.recebimento.troco)}` : 'Recebido'); loadCash();
+  toast(r.recebimento.troco ? `Recebido · troco ${brl(r.recebimento.troco)}` : r.recebimento.cartao ? `Recebido · ${cartaoTxt(r.recebimento.cartao)}` : 'Recebido'); loadCash();
 });
 const cxDinheiro = run(async (tipo) => {
   const sg = tipo === 'withdrawal';
@@ -5163,6 +5166,81 @@ $('#vsCracha').onkeydown = (e) => { if (e.key === 'Enter') $('#vsSaidaCracha').c
 
 // ------------------------------------------------------------------ Controle bancário
 const BC_AJ = { tarifa: 'Tarifa bancária', rendimento: 'Rendimento', transferencia: 'Transferência entre contas', imposto: 'Imposto (IOF etc.)', estorno: 'Estorno', outros: 'Outros' };
+// ------------------------------------------------------------------ cartões: maquininhas e recebíveis (ADR-082)
+const CR_MOD = { debito: 'Débito', credito: 'Crédito à vista', parcelado: 'Parcelado' };
+const cartaoTxt = (c) => `${c.maquininha} ${CR_MOD[c.modalidade].toLowerCase()}${c.parcelas > 1 ? ` ${c.parcelas}x` : ''}: líquido ${brl(c.liquido)} (taxa ${brl(c.taxa)})`;
+/** Dados da venda no cartão: undefined sem maquininha cadastrada; null se cancelou. */
+async function pedirCartao(valor) {
+  const { maquininhas } = await api('GET', '/card/acquirers');
+  const ativas = maquininhas.filter((m) => m.ativa);
+  if (!ativas.length) return undefined;
+  const maxP = Math.max(...ativas.map((m) => m.parcelado.max_parcelas));
+  const f = await ask('Venda no cartão', `<p class="muted small">${valor ? `${brl(valor)} · ` : ''}A taxa e o prazo da maquininha geram os recebíveis da agenda (aba Cartões).</p>${table([
+    ['Maquininha', (m) => esc(m.nome)], ['Débito', (m) => `${String(m.debito.taxa).replace('.', ',')}% · D+${m.debito.dias}`], ['Crédito', (m) => `${String(m.credito.taxa).replace('.', ',')}% · D+${m.credito.dias}`],
+    ['Parcelado', (m) => (m.parcelado.max_parcelas > 1 ? `${String(m.parcelado.taxa).replace('.', ',')}% · até ${m.parcelado.max_parcelas}x` : '—')]], ativas)}`, [
+    { name: 'maquininha_id', label: 'Maquininha', options: ativas.map((m) => [m.id, m.nome]) },
+    { name: 'modalidade', label: 'Modalidade', options: Object.entries(CR_MOD) },
+    { name: 'parcelas', label: 'Parcelas (só no parcelado)', options: Array.from({ length: maxP }, (_, i) => [String(i + 1), `${i + 1}x`]), value: '1' },
+    { name: 'autorizacao', label: 'NSU / autorização do comprovante (opcional)' }]);
+  if (!f) return null;
+  return { maquininha_id: f.maquininha_id, modalidade: f.modalidade, parcelas: f.modalidade === 'parcelado' ? Number(f.parcelas) : 1, autorizacao: f.autorizacao || undefined };
+}
+const CR_SIT = { previsto: 'previsto', atrasado: 'atrasado', recebido: 'recebido', cancelado: 'cancelado' };
+let crCache = null;
+const loadCards = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#crSituacao').value });
+  if ($('#crMaq').value) qs.set('maquininha_id', $('#crMaq').value);
+  const [mq, r] = await Promise.all([api('GET', '/card/acquirers'), api('GET', `/card/receivables?${qs}`)]);
+  crCache = { mq, r };
+  const sel = $('#crMaq').value;
+  $('#crMaq').innerHTML = `<option value="">Todas as maquininhas</option>${mq.maquininhas.map((m) => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.nome)}</option>`).join('')}`;
+  const s = r.resumo, admin = state.me?.papel === 'admin';
+  $('#crNova').hidden = !admin;
+  $('#crResumo').innerHTML = `<div><b>${brl(s.a_receber)}</b>a receber das adquirentes</div><div class="${s.qtd_atrasados ? 'err' : ''}"><b>${brl(s.atrasado)}</b>atrasado (${s.qtd_atrasados})</div>
+    <div><b>${brl(s.proximos_7_dias)}</b>cai em 7 dias</div><div><b>${brl(s.recebido_no_mes)}</b>recebido no mês</div>
+    <div><b>${brl(s.taxas_vendas_do_mes)}</b>taxas das vendas do mês (${s.vendas_do_mes ? `${(s.taxas_vendas_do_mes / s.vendas_do_mes * 100).toFixed(2).replace('.', ',')}%` : '—'})</div>`;
+  $('#crMaqs').innerHTML = mq.maquininhas.length ? table([
+    ['Maquininha', (m) => `<b>${esc(m.nome)}</b>${m.ativa ? '' : ' <span class="muted">(inativa)</span>'}<div class="sub">${m.conta_bancaria ? `credita em ${esc(m.conta_bancaria.apelido)}` : 'qualquer conta'}</div>`],
+    ['Débito', (m) => `${String(m.debito.taxa).replace('.', ',')}% · D+${m.debito.dias}`], ['Crédito à vista', (m) => `${String(m.credito.taxa).replace('.', ',')}% · D+${m.credito.dias}`],
+    ['Parcelado', (m) => (m.parcelado.max_parcelas > 1 ? `${String(m.parcelado.taxa).replace('.', ',')}% · até ${m.parcelado.max_parcelas}x · ${m.parcelado.dias_por_parcela} dias por parcela` : 'não aceita')],
+    ['', (m) => (admin ? `<div class="actions"><button class="sm" data-cr-ed="${m.id}">Editar</button><button class="sm" data-cr-at="${m.id}">${m.ativa ? 'Desativar' : 'Ativar'}</button></div>` : '')],
+  ], mq.maquininhas) : '<p class="muted">Nenhuma maquininha: sem cadastro, a venda no cartão não gera recebível.</p>';
+  $('#crList').innerHTML = r.recebiveis.length ? table([
+    ['Previsto', (c) => `${diaBR(c.previsto)}${c.recebido_em ? `<div class="sub">recebido em ${diaBR(c.recebido_em)}</div>` : ''}`],
+    ['Venda', (c) => `${esc(c.atendimento)} · ${esc(c.paciente)}<div class="sub">${diaBR(c.venda)} · ${esc(c.maquininha)} · ${CR_MOD[c.modalidade]}${c.parcelas > 1 ? ` ${c.parcela}/${c.parcelas}` : ''}${c.autorizacao ? ` · NSU ${esc(c.autorizacao)}` : ''}</div>`],
+    ['Bruto', (c) => brl(c.bruto)], ['Taxa', (c) => `${brl(c.taxa)}<div class="sub">${String(c.aliquota).replace('.', ',')}%</div>`], ['Líquido', (c) => `<b>${brl(c.liquido)}</b>`],
+    ['Situação', (c) => `${badge(CR_SIT[c.situacao])}${c.motivo_cancelamento ? `<div class="sub">${esc(c.motivo_cancelamento)}</div>` : ''}`],
+  ], r.recebiveis) : '<p class="muted">Nenhum recebível nesse filtro.</p>';
+  document.querySelectorAll('[data-cr-ed]').forEach((b) => b.onclick = run(async () => { if (await crForm(crCache.mq.maquininhas.find((m) => m.id === b.dataset.crEd))) loadCards(); }));
+  document.querySelectorAll('[data-cr-at]').forEach((b) => b.onclick = run(async () => {
+    const m = crCache.mq.maquininhas.find((x) => x.id === b.dataset.crAt);
+    await api('PATCH', `/card/acquirers/${m.id}`, { ativa: !m.ativa }); toast(m.ativa ? 'Maquininha desativada' : 'Maquininha ativada'); loadCards();
+  }));
+});
+async function crForm(m) {
+  const { contas } = await api('GET', '/bank/accounts').catch(() => ({ contas: [] }));
+  const f = await ask(m ? `Editar ${m.nome}` : 'Nova maquininha', '<p class="muted small">Taxa (%) e prazo (dias corridos) do contrato com a adquirente. Mudanças valem para as próximas vendas.</p>', [
+    { name: 'nome', label: 'Nome (ex.: Stone recepção)', value: m?.nome ?? '', required: true },
+    { name: 'conta', label: 'Conta onde cai o crédito', options: [['', 'Qualquer conta'], ...(contas ?? []).filter((c) => c.ativa).map((c) => [c.id, c.apelido])], value: m?.conta_bancaria?.id ?? '' },
+    { name: 'dt', label: 'Débito: taxa %', type: 'number', step: '0.01', value: m?.debito.taxa ?? '1.2', required: true },
+    { name: 'dd', label: 'Débito: dias para cair', type: 'number', value: m?.debito.dias ?? '1', required: true },
+    { name: 'ct', label: 'Crédito à vista: taxa %', type: 'number', step: '0.01', value: m?.credito.taxa ?? '3', required: true },
+    { name: 'cd', label: 'Crédito à vista: dias para cair', type: 'number', value: m?.credito.dias ?? '30', required: true },
+    { name: 'pt', label: 'Parcelado: taxa %', type: 'number', step: '0.01', value: m?.parcelado.taxa ?? '4', required: true },
+    { name: 'pd', label: 'Parcelado: dias por parcela', type: 'number', value: m?.parcelado.dias_por_parcela ?? '30', required: true },
+    { name: 'pm', label: 'Parcelado: máximo de parcelas (1 = não aceita)', type: 'number', value: m?.parcelado.max_parcelas ?? '6', required: true }]);
+  if (!f) return false;
+  const n = (v) => Number(String(v).replace(',', '.'));
+  const body = { nome: f.nome, conta_bancaria_id: f.conta || null, debito: { taxa: n(f.dt), dias: n(f.dd) }, credito: { taxa: n(f.ct), dias: n(f.cd) },
+                 parcelado: { taxa: n(f.pt), dias_por_parcela: n(f.pd), max_parcelas: n(f.pm) } };
+  await api(m ? 'PATCH' : 'POST', m ? `/card/acquirers/${m.id}` : '/card/acquirers', body);
+  toast(m ? 'Maquininha atualizada' : 'Maquininha cadastrada'); return true;
+}
+$('#crRefresh').onclick = () => loadCards();
+$('#crSituacao').onchange = () => loadCards();
+$('#crMaq').onchange = () => loadCards();
+$('#crNova').onclick = run(async () => { if (await crForm(null)) loadCards(); });
+
 // ------------------------------------------------------------------ honorários médicos (ADR-080)
 const HN_SIT = { a_pagar: 'a pagar', paga: 'paga', cancelada: 'cancelada', titulo_cancelado: 'título cancelado' };
 let hnCache = null;
@@ -5255,7 +5333,7 @@ $('#hnApurar').onclick = run(async () => {
   toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
 });
 
-const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular' };
+const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular', cartao: 'Cartão' };
 const bcData = (d) => d.split('-').reverse().join('/');
 const bcRet = (c) => {
   const r = c.retencoes;
@@ -5318,7 +5396,7 @@ const loadBank = run(async () => {
     if (k === 'a') corpo = { tipo: 'ajuste', categoria: x, ...(f.observacao ? { observacao: f.observacao } : {}) };
     else {
       const c = s.candidatos[Number(x)];
-      corpo = c.tipo === 'repasse_convenio' ? { tipo: c.tipo, ids: c.ids } : { tipo: c.tipo, id: c.id };
+      corpo = c.tipo === 'repasse_convenio' || c.tipo === 'cartao' ? { tipo: c.tipo, ids: c.ids } : { tipo: c.tipo, id: c.id };
       if (c.retencao) {   // repasse líquido: os valores de cada retenção vêm do informe da operadora; sugere IR 1,5% e PIS/COFINS/CSLL 4,65% do bruto
         const ir = Math.round(c.valor_bruto * 1.5) / 100, pcc = Math.round(c.valor_bruto * 4.65) / 100;
         const cabe = ir + pcc <= c.retencao + 0.004;

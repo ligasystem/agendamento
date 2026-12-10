@@ -68,6 +68,7 @@
         <button data-tab="honorarios" data-apac-fat>Honorários médicos</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
+        <button data-tab="cartoes" data-apac-fat>Cartões</button>
         <button data-tab="contabilidade" data-apac-fat>Contabilidade</button>
         <button data-tab="custos" data-apac-fat>Custos</button>
         <button data-tab="orcamento" data-apac-fat>Orçamento</button>
@@ -537,6 +538,24 @@
         </div>
         <div id="cpRetResumo" class="ld-resumo"></div>
         <div id="cpRetList"></div>
+      </section>
+
+      <section id="tab-cartoes" class="tab" hidden>
+        <div class="toolbar">
+          <select id="crSituacao">
+            <option value="previstos">A receber</option><option value="atrasados">Atrasados</option><option value="recebidos">Recebidos</option>
+            <option value="cancelados">Cancelados</option><option value="todos">Todos</option>
+          </select>
+          <select id="crMaq"><option value="">Todas as maquininhas</option></select>
+          <button id="crRefresh">Atualizar</button>
+          <button id="crNova" hidden>Nova maquininha</button>
+        </div>
+        <div id="crResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Maquininhas</h3>
+        <div id="crMaqs"></div>
+        <h3 class="mn-h">Recebíveis</h3>
+        <p class="muted small">Cada venda no cartão vira um recebível por parcela, pelo líquido da taxa. O crédito da adquirente é conciliado na aba Bancos (tipo "Cartão").</p>
+        <div id="crList"></div>
       </section>
 
       <section id="tab-honorarios" class="tab" hidden>

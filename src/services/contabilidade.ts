@@ -39,17 +39,19 @@ export const CHAVES = {
   despesa_outros: 'Despesa: outros', despesas_financeiras: 'Despesas financeiras (juros)', receitas_financeiras: 'Receitas financeiras (descontos)',
   depreciacao_despesa: 'Despesa de depreciação', depreciacao_acumulada: 'Depreciação acumulada',
   tributos_retidos: 'Tributos retidos na fonte a compensar', retencoes_recolher: 'Tributos retidos de terceiros a recolher',
+  cartoes_receber: 'Cartões a receber', despesa_cartao: 'Taxas de cartão',
 } as const;
 type Chave = keyof typeof CHAVES;
 const GRUPOS: Record<string, string> = { 1: 'Ativo', 2: 'Passivo', 3: 'Patrimônio líquido', 4: 'Receitas', 5: 'Custos e despesas' };
 const naturezaDoGrupo = (code: string) => (['1', '5'].includes(code[0]) ? 'devedora' : 'credora');
 const ORIGENS: Record<string, string> = { manual: 'Manual', contas_pagar_provisao: 'Contas a pagar (provisão)', contas_pagar_pagamento: 'Contas a pagar (pagamento)',
-  particular: 'Particular', convenio: 'Convênio', depreciacao: 'Depreciação', retencao_convenio: 'Retenção na fonte (convênio)', estorno: 'Estorno' };
+  particular: 'Particular', convenio: 'Convênio', depreciacao: 'Depreciação', retencao_convenio: 'Retenção na fonte (convênio)', cartao: 'Cartão (crédito da adquirente)', estorno: 'Estorno' };
 
 /** Plano padrão: [código, nome, chave de integração?, natureza invertida?]. Sintética = tem filhas. */
 const PLANO_PADRAO: [string, string, Chave?, boolean?][] = [
   ['1', 'Ativo'], ['1.1', 'Ativo circulante'], ['1.1.01', 'Disponibilidades'], ['1.1.01.001', 'Caixa', 'caixa'], ['1.1.01.002', 'Bancos conta movimento', 'bancos'],
   ['1.1.02', 'Créditos a receber'], ['1.1.02.001', 'Convênios a receber'], ['1.1.02.002', 'Pacientes particulares a receber'],
+  ['1.1.02.003', 'Cartões a receber', 'cartoes_receber'],
   ['1.1.03', 'Estoques'], ['1.1.03.001', 'Materiais e medicamentos'],
   ['1.1.04', 'Tributos a recuperar'], ['1.1.04.001', 'Tributos retidos na fonte a compensar', 'tributos_retidos'],
   ['1.2', 'Ativo não circulante'], ['1.2.01', 'Imobilizado'], ['1.2.01.001', 'Equipamentos médico-hospitalares'], ['1.2.01.002', 'Móveis e utensílios'],
@@ -67,6 +69,7 @@ const PLANO_PADRAO: [string, string, Chave?, boolean?][] = [
   ['5.2', 'Despesas operacionais'], ['5.2.01', 'Despesas gerais'], ['5.2.01.001', 'Pessoal', 'despesa_pessoal'], ['5.2.01.002', 'Água, luz e telefone', 'despesa_utilidades'],
   ['5.2.01.003', 'Impostos e taxas', 'despesa_impostos'], ['5.2.01.004', 'Depreciação', 'depreciacao_despesa'], ['5.2.01.005', 'Outras despesas', 'despesa_outros'],
   ['5.3', 'Despesas financeiras'], ['5.3.01', 'Despesas financeiras'], ['5.3.01.001', 'Juros e tarifas bancárias', 'despesas_financeiras'],
+  ['5.3.01.002', 'Taxas de cartão', 'despesa_cartao'],
 ];
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data no formato AAAA-MM-DD');
@@ -406,11 +409,14 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
     fatos.push({ origem: 'contas_pagar_pagamento', ref: p.id, data: p.d, historico: `Pagamento: ${p.description}`, partidas });
   }
   const { rows: part } = await db.query(
-    `SELECT f.id, f.amount_expected::float AS v, (f.billed_at AT TIME ZONE $3)::date::text AS d, p.name
+    `SELECT f.id, f.amount_expected::float AS v, (f.billed_at AT TIME ZONE $3)::date::text AS d, p.name,
+            EXISTS (SELECT 1 FROM card_receivables c WHERE c.financial_record_id = f.id AND c.status <> 'cancelado') AS cartao
        FROM financial_records f JOIN appointments a ON a.id = f.appointment_id JOIN patients p ON p.id = a.patient_id
       WHERE f.status = 'particular_pago' AND f.amount_expected > 0 AND (f.billed_at AT TIME ZONE $3)::date BETWEEN $1 AND $2`, [ini, fim, ctx.timezone]);
   for (const f of part) {
-    fatos.push({ origem: 'particular', ref: f.id, data: f.d, historico: `Recebimento particular: ${f.name}`, partidas: [['caixa', f.v, 'D'], ['receita_particular', f.v, 'C']] });
+    // no cartão com maquininha (ADR-082): a receber da adquirente, que liquida no crédito do extrato
+    fatos.push({ origem: 'particular', ref: f.id, data: f.d, historico: `Recebimento particular${f.cartao ? ' no cartão' : ''}: ${f.name}`,
+      partidas: [[f.cartao ? 'cartoes_receber' : 'caixa', f.v, 'D'], ['receita_particular', f.v, 'C']] });
   }
   const { rows: conv } = await db.query(
     `SELECT ip.id, ip.statement_number, ip.credit_date::text AS d, i.name, COALESCE(sum(pi.paid_amount), 0)::float AS v
@@ -431,6 +437,17 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
   for (const r of ret) {
     fatos.push({ origem: 'retencao_convenio', ref: r.ref, data: r.d, historico: `Retenção na fonte: repasse ${r.convenio ?? ''} de ${r.d.split('-').reverse().join('/')}`,
       partidas: [['tributos_retidos', r2(r.v), 'D'], ['bancos', r2(r.v), 'C']] });
+  }
+  // crédito da adquirente conciliado no extrato: D bancos (líquido) + D taxas de cartão, C cartões a receber (bruto)
+  const { rows: liq } = await db.query(
+    `SELECT ${REF_RETENCAO} AS ref, l.posted_on::text AS d, l.amount::float AS v, sum(c.gross)::float AS bruto, sum(c.fee)::float AS taxa,
+            string_agg(DISTINCT m.name, ', ') AS maquininha, count(*)::int AS n
+       FROM bank_statement_lines l JOIN card_receivables c ON c.bank_line_id = l.id JOIN card_acquirers m ON m.id = c.acquirer_id
+      WHERE l.match_kind = 'cartao' AND l.posted_on BETWEEN $1 AND $2 GROUP BY l.id`, [ini, fim]);
+  for (const c of liq) {
+    const partidas: Fato['partidas'] = [['bancos', r2(c.v), 'D'], ['cartoes_receber', r2(c.bruto), 'C']];
+    if (c.taxa > 0) partidas.splice(1, 0, ['despesa_cartao', r2(c.taxa), 'D']);
+    fatos.push({ origem: 'cartao', ref: c.ref, data: c.d, historico: `Crédito de cartão ${c.maquininha}: ${c.n} recebível(is)`, partidas });
   }
   const deps = await depreciacaoCompetencias(db, ord);
   for (const comp of ord) {
@@ -454,10 +471,11 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
       WHERE e.status = 'lancado' AND e.competence = ANY($1::text[]) AND (
         (e.origin = 'contas_pagar_provisao' AND EXISTS (SELECT 1 FROM payables p WHERE p.id::text = e.source_ref AND p.status = 'cancelado'))
         OR (e.origin = 'convenio' AND EXISTS (SELECT 1 FROM insurer_payments ip WHERE ip.id::text = e.source_ref AND ip.status = 'estornado'))
+        OR (e.origin = 'cartao' AND NOT EXISTS (SELECT 1 FROM bank_statement_lines l WHERE ${REF_RETENCAO} = e.source_ref AND l.match_kind = 'cartao'))
         OR (e.origin = 'retencao_convenio' AND NOT EXISTS (SELECT 1 FROM bank_statement_lines l WHERE ${REF_RETENCAO} = e.source_ref
               AND l.match_kind = 'repasse_convenio' AND l.withheld_ir + l.withheld_pcc + l.withheld_iss + l.withheld_other > 0)))`, [ord]);
   const MOTIVO: Record<string, string> = { convenio: 'Demonstrativo de convênio estornado', retencao_convenio: 'Conciliação do repasse desfeita ou refeita',
-                                           contas_pagar_provisao: 'Conta a pagar cancelada' };
+                                           contas_pagar_provisao: 'Conta a pagar cancelada', cartao: 'Conciliação do crédito de cartão desfeita ou refeita' };
   for (const d of desfeitos)
     out.get(d.competence)?.estornos.push({ id: d.id, codigo: d.code, motivo: MOTIVO[d.origin] });
   return out;
