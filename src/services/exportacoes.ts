@@ -14,13 +14,18 @@ import { analiseGlosas, analiseSchema } from './analiseGlosas.js';
 import { extrato, extratoSchema } from './banco.js';
 import { margemPorConvenio, margemSchema } from './margemConvenio.js';
 import { bancoContabil, bancoContabilSchema } from './bancoContabil.js';
-import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema } from './contabilidade.js';
+import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema, previaIntegracao, listarPeriodos } from './contabilidade.js';
+import { zip } from '../lib/zip.js';
+import { AppError } from '../lib/errors.js';
 
 export type Arquivo = { nome: string; csv: string; linhas: number };
 const ETAPAS = ['sem_lote', 'em_lote', 'protocolado', 'com_retorno', 'quitada'] as const;
 const ETAPA_NOME = { sem_lote: 'Sem lote', em_lote: 'Em lote', protocolado: 'Protocolada', com_retorno: 'Com retorno', quitada: 'Quitada' };
 
+/** Planilhas geradas dentro do pacote do contador: a auditoria é uma só, a do pacote. */
+const dentroDoPacote = new WeakSet<Ctx>();
 async function registrar(db: Db, ctx: Ctx, qual: string, filtros: unknown, linhas: number) {
+  if (dentroDoPacote.has(ctx)) return;
   await audit(db, ctx, { entity: 'exportacao', entityId: qual, action: 'exportacao', diff: { filtros, linhas } });
 }
 
@@ -121,8 +126,8 @@ export async function diarioCsv(db: Db, ctx: Ctx, q: z.infer<typeof diarioCsvSch
 const periodoNome = (de: string, ate: string) => (de === ate ? de : `${de}-a-${ate}`);
 
 export const balanceteCsvSchema = periodoSchema;
-export async function balanceteCsv(db: Db, ctx: Ctx, q: z.infer<typeof balanceteCsvSchema>): Promise<Arquivo> {
-  const r = await balancete(db, ctx, q);
+export async function balanceteCsv(db: Db, ctx: Ctx, q: z.infer<typeof balanceteCsvSchema>, pronto?: Awaited<ReturnType<typeof balancete>>): Promise<Arquivo> {
+  const r = pronto ?? await balancete(db, ctx, q);
   const linhas: any[] = [...r.contas, { codigo: 'TOTAL', nome: r.totais.fechado ? 'Débitos = créditos' : 'NÃO FECHA', debitos: r.totais.debitos, creditos: r.totais.creditos, saldo_anterior: null, saldo_atual: null }];
   const cols: Coluna<any>[] = [
     ['Conta', (c) => c.codigo, 'texto'], ['Nome', (c) => c.nome], ['Tipo', (c) => c.tipo], ['Natureza', (c) => c.natureza], ['Nível', (c) => c.nivel],
@@ -181,8 +186,8 @@ export async function balancoCsv(db: Db, ctx: Ctx, q: z.infer<typeof balancoCsvS
 
 // ---------------------------------------------------------------- banco × contabilidade (ADR-078)
 export const bancoContabilCsvSchema = bancoContabilSchema;
-export async function bancoContabilCsv(db: Db, ctx: Ctx, q: z.infer<typeof bancoContabilSchema>): Promise<Arquivo> {
-  const r = await bancoContabil(db, ctx, q);
+export async function bancoContabilCsv(db: Db, ctx: Ctx, q: z.infer<typeof bancoContabilSchema>, pronto?: Awaited<ReturnType<typeof bancoContabil>>): Promise<Arquivo> {
+  const r = pronto ?? await bancoContabil(db, ctx, q);
   type L = { secao: string; data: string | null; tipo: string | null; descricao: string; conta: string | null; extrato: number | null; contabil: number | null; diferenca: number | null };
   const linhas: L[] = [
     { secao: 'Saldo', data: null, tipo: null, descricao: 'Saldo inicial', conta: null, extrato: r.extrato.saldo_inicial, contabil: r.contabil.saldo_inicial, diferenca: r.diferenca.inicial },
@@ -214,4 +219,65 @@ export async function margemCsv(db: Db, ctx: Ctx, q: z.infer<typeof margemCsvSch
        [['Convênio', (p) => p.convenio], ['Código', (p) => p.codigo, 'texto'], ['Procedimento', (p) => p.nome], ...valores]];
   await registrar(db, ctx, `margem_${q.nivel}`, { de: r.periodo.de, ate: r.periodo.ate, convenio_id: q.convenio_id ?? null }, linhas.length);
   return { nome: `ligasystem-margem-${q.nivel.replace('_', '-')}-${r.periodo.de}${r.periodo.de === r.periodo.ate ? '' : `-a-${r.periodo.ate}`}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
+}
+
+// ---------------------------------------------------------------- pacote do contador (ADR-079): um ZIP por competência
+export const pacoteSchema = z.object({ competencia: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'use AAAA-MM') });
+export async function pacoteContador(db: Db, ctx: Ctx, q: z.infer<typeof pacoteSchema>) {
+  const comp = q.competencia;
+  const silencioso: Ctx = { ...ctx };
+  dentroDoPacote.add(silencioso);
+  const planilhas: { arquivo: string; titulo: string; a: Arquivo | null; erro?: string }[] = [];
+  const junta = async (arquivo: string, titulo: string, f: () => Promise<Arquivo>) => {
+    try { planilhas.push({ arquivo, titulo, a: await f() }); }
+    catch (e) { if (e instanceof AppError) planilhas.push({ arquivo, titulo, a: null, erro: e.message }); else throw e; }
+  };
+  const bal = await balancete(db, ctx, { de: comp, ate: comp });
+  const banco = await bancoContabil(db, ctx, { competencia: comp }).catch((e) => { if (e instanceof AppError) return e; throw e; });
+  await junta(`01-diario-${comp}.csv`, 'Livro diário (uma linha por partida)', () => diarioCsv(db, silencioso, { competencia: comp }));
+  await junta(`02-balancete-${comp}.csv`, 'Balancete de verificação', () => balanceteCsv(db, silencioso, { de: comp, ate: comp }, bal));
+  await junta(`03-dre-${comp}.csv`, 'DRE do mês', () => dreCsv(db, silencioso, { de: comp, ate: comp }));
+  await junta(`04-balanco-${comp}.csv`, 'Balanço patrimonial no fim do mês', () => balancoCsv(db, silencioso, { competencia: comp }));
+  await junta(`05-retencoes-por-convenio-${comp}.csv`, 'Retenções na fonte por convênio', () => retencoesCsv(db, silencioso, { de: comp, ate: comp, nivel: 'convenio' }));
+  await junta(`06-retencoes-creditos-${comp}.csv`, 'Retenções na fonte por crédito no banco', () => retencoesCsv(db, silencioso, { de: comp, ate: comp, nivel: 'creditos' }));
+  await junta(`07-banco-contabilidade-${comp}.csv`, 'Banco × contabilidade', async () => { if (banco instanceof AppError) throw banco; return bancoContabilCsv(db, silencioso, { competencia: comp }, banco); });
+
+  const { rows: [t] } = await db.query(`SELECT name, cnpj FROM tenants WHERE id = $1`, [ctx.tenantId]);
+  const per = (await listarPeriodos(db)).periodos.find((x) => x.competencia === comp);
+  const pend = await previaIntegracao(db, ctx, comp);
+  const agora = new Date();
+  const quando = agora.toLocaleString('pt-BR', { timeZone: ctx.timezone });
+  const mmaa = `${comp.slice(5)}/${comp.slice(0, 4)}`;
+  const brl = (v: number) => `${v < 0 ? '-' : ''}R$ ${Math.abs(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const situacao = ({ fechado: 'fechada', reaberto: 'reaberta' } as Record<string, string>)[per?.situacao ?? ''] ?? 'aberta';
+  const avisos = [
+    per?.situacao !== 'fechado' ? `A competência ${mmaa} está ${situacao}: os números ainda podem mudar. Feche a competência antes de enviar.` : null,
+    pend.pendentes || pend.a_estornar ? `Há ${pend.pendentes} fato(s) do operacional a integrar e ${pend.a_estornar} estorno(s) pendente(s) em ${mmaa}: rode "Integrar o operacional".` : null,
+    !bal.totais.fechado ? 'O balancete não fecha (débitos diferentes de créditos).' : null,
+    !(banco instanceof AppError) && !banco.conferido ? `O saldo do extrato e o de Bancos diferem em ${brl(banco.diferenca.final)} no fim do mês: veja a planilha 07.` : null,
+    ...planilhas.filter((p) => !p.a).map((p) => `${p.titulo}: ${p.erro}`),
+  ].filter(Boolean) as string[];
+  const leiame = [
+    `Pacote do contador - ${t?.name ?? ''}${t?.cnpj ? ` (CNPJ ${t.cnpj})` : ''}`,
+    `Competência: ${mmaa}`,
+    `Situação da competência: ${situacao}${per?.situacao === 'fechado' && per.fechado_em ? ` (por ${per.fechado_por})` : per?.situacao === 'reaberto' ? ` (motivo: ${per.motivo_reabertura ?? '-'})` : ''}`,
+    `Gerado em ${quando} por ${ctx.actorName}`,
+    '',
+    'Arquivos (CSV com ponto e vírgula, vírgula decimal e UTF-8; abrem direto no Excel ou LibreOffice):',
+    ...planilhas.map((p) => `  ${p.arquivo.padEnd(42)} ${p.titulo}${p.a ? ` - ${p.a.linhas} linha(s)` : ' - não gerado'}`),
+    '',
+    'Conferência:',
+    `  Balancete: débitos ${brl(bal.totais.debitos)}, créditos ${brl(bal.totais.creditos)} - ${bal.totais.fechado ? 'fecha' : 'NÃO FECHA'}`,
+    !(banco instanceof AppError) ? `  Banco × contabilidade: extrato ${brl(banco.extrato.saldo_final)}, Bancos ${brl(banco.contabil.saldo_final)} - ${banco.conferido ? 'confere' : `diferença de ${brl(banco.diferenca.final)}`}` : '  Banco × contabilidade: sem a conta de integração de Bancos',
+    `  Fatos do operacional a integrar: ${pend.pendentes}; estornos pendentes: ${pend.a_estornar}`,
+    '',
+    avisos.length ? 'ATENÇÃO:' : 'Nenhuma pendência encontrada.',
+    ...avisos.map((a) => `  - ${a}`),
+    '',
+  ].join('\r\n');
+  const arquivos = [{ nome: 'LEIAME.txt', conteudo: '\ufeff' + leiame }, ...planilhas.filter((p) => p.a).map((p) => ({ nome: p.arquivo, conteudo: p.a!.csv }))];
+  const corpo = zip(arquivos, agora, ctx.timezone);
+  await audit(db, ctx, { entity: 'exportacao', entityId: 'contabil_pacote', action: 'exportacao',
+    diff: { filtros: { competencia: comp }, arquivos: arquivos.map((a) => a.nome), avisos: avisos.length, bytes: corpo.length } });
+  return { nome: `ligasystem-contador-${comp}.zip`, corpo, arquivos: arquivos.length, avisos };
 }

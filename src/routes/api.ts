@@ -956,6 +956,13 @@ api.get('/accounting/reports/balance-sheet.csv', allow('faturamento'), h(async (
   const q = exp.balancoCsvSchema.parse(req.query);
   enviarCsv(res, await tx(req, (db) => exp.balancoCsv(db, req.ctx, q)));
 }));
+// pacote do contador: diário, balancete, DRE, balanço, retenções e banco × contabilidade num ZIP (ADR-079)
+api.get('/accounting/package.zip', allow('faturamento'), h(async (req, res) => {
+  const q = exp.pacoteSchema.parse(req.query);
+  const p = await tx(req, (db) => exp.pacoteContador(db, req.ctx, q));
+  res.set('content-type', 'application/zip').set('content-disposition', `attachment; filename="${p.nome}"`).set('cache-control', 'no-store')
+     .set('x-total-arquivos', String(p.arquivos)).set('x-avisos', String(p.avisos.length)).send(p.corpo);
+}));
 // banco × contabilidade: extrato contra a conta contábil de Bancos, com o que explica a diferença (ADR-078)
 api.get('/accounting/reports/bank-reconciliation', allow('faturamento'), h(async (req, res) => {
   const q = bancoContabilSchema.parse(req.query);

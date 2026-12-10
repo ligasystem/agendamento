@@ -9,6 +9,7 @@ import { buildApp } from '../src/app.js';
 import { pool, observarConsultas } from '../src/db.js';
 import { criarLimitador } from '../src/middleware/rateLimit.js';
 import { somaDiasUteis } from '../src/services/laudos.js';
+import { crc32 } from '../src/lib/zip.js';
 import { startReceiver, type ReceivedEvent } from './mock-whatsapp.js';
 
 const KEYS = {
@@ -4705,6 +4706,56 @@ async function main() {
     check('planilha: saldos, contas e itens, com a auditoria da exportação', bkCsv.status === 200 && /banco-contabil-\d{4}-\d{2}\.csv/.test(bkCsv.headers.get('content-disposition') ?? '')
           && bkTx.includes('Saldo final') && bkTx.includes('Lançamento manual em Bancos sem extrato')
           && (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id = 'contabil_banco'`))[0].n >= 1, bkTx.slice(0, 400));
+
+    section('98x. Pacote do contador: diário, balancete, DRE, balanço, retenções e banco × contabilidade num ZIP, com LEIAME');
+    // leitor mínimo de ZIP (método 0): diretório central, cabeçalhos locais e CRC-32
+    const lerZip = (b: Buffer) => {
+      const fim = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      const n = b.readUInt16LE(fim + 10), ini = b.readUInt32LE(fim + 16);
+      const out: { nome: string; dados: Buffer; crcOk: boolean; metodo: number; utf8: boolean }[] = [];
+      for (let i = 0, p = ini; i < n; i++) {
+        if (b.readUInt32LE(p) !== 0x02014b50) throw new Error('diretório central inválido');
+        const metodo = b.readUInt16LE(p + 10), crc = b.readUInt32LE(p + 16), tam = b.readUInt32LE(p + 20), ln = b.readUInt16LE(p + 28), off = b.readUInt32LE(p + 42);
+        const nome = b.subarray(p + 46, p + 46 + ln).toString('utf8');
+        if (b.readUInt32LE(off) !== 0x04034b50) throw new Error('cabeçalho local inválido');
+        const ini2 = off + 30 + b.readUInt16LE(off + 26) + b.readUInt16LE(off + 28);
+        const dados = b.subarray(ini2, ini2 + tam);
+        out.push({ nome, dados, crcOk: crc32(dados) === crc, metodo, utf8: (b.readUInt16LE(p + 8) & 0x0800) !== 0 });
+        p += 46 + ln + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+      }
+      return out;
+    };
+    const pkC = bkC;
+    const pkGet = (comp: string, key: keyof typeof KEYS = 'faturamento') => fetch(`${BASE}/api/v1/accounting/package.zip?competencia=${comp}`, { headers: { authorization: `Bearer ${KEYS[key]}` } });
+    check('recepção → 403; competência inválida → 400', (await pkGet(pkC, 'recepcao')).status === 403 && (await pkGet('2026-00')).status === 400);
+    const pkAud0 = (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%'`))[0].n;
+    const pkR = await pkGet(pkC);
+    const pkB = Buffer.from(await pkR.arrayBuffer());
+    const pkZ = (() => { try { return lerZip(pkB); } catch (e) { return String(e); } })();
+    const pkNomes = Array.isArray(pkZ) ? pkZ.map((f) => f.nome) : [];
+    check('ZIP com o LEIAME e as 7 planilhas da competência, sem compressão, CRC-32 conferido, nomes em UTF-8',
+          pkR.status === 200 && pkR.headers.get('content-type') === 'application/zip' && (pkR.headers.get('content-disposition') ?? '').includes(`ligasystem-contador-${pkC}.zip`)
+          && Array.isArray(pkZ) && pkZ.length === 8 && pkR.headers.get('x-total-arquivos') === '8' && pkZ.every((f) => f.crcOk && f.metodo === 0 && f.utf8)
+          && ['LEIAME.txt', `01-diario-${pkC}.csv`, `02-balancete-${pkC}.csv`, `03-dre-${pkC}.csv`, `04-balanco-${pkC}.csv`, `05-retencoes-por-convenio-${pkC}.csv`,
+              `06-retencoes-creditos-${pkC}.csv`, `07-banco-contabilidade-${pkC}.csv`].every((n) => pkNomes.includes(n)), Array.isArray(pkZ) ? pkNomes : pkZ);
+    const pkF = (n: string) => (Array.isArray(pkZ) ? pkZ.find((f) => f.nome.startsWith(n))?.dados : undefined) ?? Buffer.alloc(0);
+    const pkBaixa = async (u: string) => Buffer.from(await (await fetch(`${BASE}/api/v1${u}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).arrayBuffer());
+    const pkDiario = await pkBaixa(`/accounting/entries.csv?competencia=${pkC}`), pkBal = await pkBaixa(`/accounting/reports/trial-balance.csv?de=${pkC}&ate=${pkC}`);
+    check('as planilhas do pacote são as mesmas das telas (diário e balancete idênticos byte a byte)', pkF('01-diario').equals(pkDiario) && pkF('02-balancete').equals(pkBal) && pkDiario.length > 100);
+    const pkLe = pkF('LEIAME').toString('utf8');
+    check('LEIAME: competência, situação, arquivos com linhas, conferência do balancete e do banco, e os avisos',
+          pkLe.includes(`Competência: ${pkC.slice(5)}/${pkC.slice(0, 4)}`) && /Situação da competência: (aberta|fechada|reaberta)/.test(pkLe)
+          && /01-diario-\d{4}-\d{2}\.csv\s+Livro diário .* - \d+ linha\(s\)/.test(pkLe) && /Balancete: débitos R\$ .* - fecha/.test(pkLe)
+          && /Banco × contabilidade: extrato R\$ .*diferença de/.test(pkLe) && pkLe.includes('ATENÇÃO:') && pkLe.includes('veja a planilha 07')
+          && Number(pkR.headers.get('x-avisos')) >= 1, pkLe);
+    const pkAud = await q1(`SELECT entity_id, diff FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%' ORDER BY id DESC LIMIT 3`);
+    const pkAud1 = (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'exportacao' AND entity_id LIKE 'contabil_%'`))[0].n;
+    check('auditoria: uma exportação "contabil_pacote" com os arquivos (as planilhas de dentro não geram registro próprio)',
+          pkAud1 - pkAud0 === 3 && pkAud.some((a: any) => a.entity_id === 'contabil_pacote' && a.diff?.arquivos?.length === 8 && a.diff.filtros?.competencia === pkC), [pkAud1 - pkAud0, pkAud]);
+    const pkVazio = await pkGet('2020-01');
+    const pkZv = lerZip(Buffer.from(await pkVazio.arrayBuffer()));
+    check('competência sem movimento: pacote com as planilhas só com o cabeçalho', pkVazio.status === 200 && pkZv.length === 8 && pkZv.every((f) => f.crcOk)
+          && /Fatos do operacional a integrar: 0/.test(pkZv.find((f) => f.nome === 'LEIAME.txt')!.dados.toString('utf8')));
   }
 
   section('99. Desempenho: consultas por leitura');

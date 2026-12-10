@@ -282,6 +282,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - **Banco × contabilidade:** a visão compara o saldo do extrato (todas as contas bancárias) com o da conta contábil de Bancos no fim da competência.
     - Lista o que explica a diferença do mês: extrato não conciliado, tarifa ou rendimento sem lançamento, particular recebido no banco, fato ainda não integrado ou lançado em outro mês, lançamento manual sem extrato.
     - Os itens somam exatamente a diferença do mês, e há planilha. Ver ADR-078.
+  - **Pacote do contador (ZIP):** um download por competência com diário, balancete, DRE, balanço, retenções e banco × contabilidade.
+    - O LEIAME diz a situação da competência e confere o balancete e o banco.
+    - Avisa se há fato a integrar ou se a competência não está fechada.
+    - ZIP sem dependência nova. Ver ADR-079.
   - **Retenções na fonte dos convênios:** a retenção informada ao conciliar o repasse líquido no banco entra na integração (D tributos retidos na fonte a compensar, C bancos).
     - Desfazer ou refazer a conciliação gera o estorno.
     - O relatório "Retenções na fonte" mostra, por competência e convênio, IR, PIS/COFINS/CSLL, ISS, bruto e líquido, para conferir com o informe de rendimentos.

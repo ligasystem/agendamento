@@ -705,13 +705,17 @@ const loadFin = run(async () => {
 });
 
 // ------------------------------------------------------------------ planilhas (CSV) das telas financeiras (ADR-071)
-async function baixarCsv(path) {
+async function baixarArquivo(path, padrao) {
   const r = await fetch(`/api/v1${path}`, { headers: { authorization: `Bearer ${state.key}` } });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
-  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'ligasystem.csv';
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? padrao;
   const href = URL.createObjectURL(await r.blob());
   Object.assign(document.createElement('a'), { href, download: nome }).click();
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  return r;
+}
+async function baixarCsv(path) {
+  const r = await baixarArquivo(path, 'ligasystem.csv');
   toast(`Planilha baixada: ${r.headers.get('x-total-linhas') ?? '?'} linha(s)`);
 }
 const filtrosDe = (pares) => { const qs = new URLSearchParams(); for (const [k, id] of pares) if ($(id).value) qs.set(k, $(id).value); return qs; };
@@ -3007,7 +3011,7 @@ const loadAccounting = run(async () => {
   ctState.contas = pl.contas;
   $('#ctPlano').hidden = !(ctAdm() && p.plano_vazio);
   $('#ctCompletar').hidden = !(ctAdm() && !p.plano_vazio && p.integracao_sem_conta.length);
-  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar', '#ctCsv']) $(id).hidden = p.plano_vazio;
+  for (const id of ['#ctNovo', '#ctIntegrar', '#ctFechar', '#ctCsv', '#ctPacote']) $(id).hidden = p.plano_vazio;
   $('#ctReabrir').hidden = !ctAdm() || p.plano_vazio; $('#ctNovaConta').hidden = !ctAdm() || p.plano_vazio;
   if (p.plano_vazio) {
     $('#ctResumo').innerHTML = '<div class="warn"><b>Plano vazio</b>carregue o plano de contas padrão (admin)</div>';
@@ -3152,6 +3156,13 @@ $('#ctCsv').onclick = run(async () => {
   const url = CT_CSV[$('#ctVisao').value]?.($('#ctComp').value);
   if (!url) return toast('Escolha a conta do razão');
   await baixarCsv(url);
+});
+// pacote do contador (ADR-079): as planilhas da competência num ZIP, com o LEIAME das pendências
+$('#ctPacote').onclick = run(async () => {
+  const comp = $('#ctComp').value || today().slice(0, 7);
+  const r = await baixarArquivo(`/accounting/package.zip?competencia=${comp}`, `ligasystem-contador-${comp}.zip`);
+  const av = Number(r.headers.get('x-avisos') ?? 0);
+  toast(`Pacote de ${fmtComp(comp)} baixado: ${r.headers.get('x-total-arquivos')} arquivo(s)${av ? ` · ${av} aviso(s) no LEIAME` : ''}`, av > 0);
 });
 $('#ctComp').onchange = loadAccounting; $('#ctVisao').onchange = () => { $('#ctOrigem').hidden = $('#ctVisao').value !== 'lancamentos'; loadAccounting(); }; $('#ctOrigem').onchange = loadAccounting;
 $('#ctCompletar').onclick = run(async () => {
