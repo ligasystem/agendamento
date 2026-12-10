@@ -970,7 +970,7 @@ async function main() {
                                                                      coletado_em: agoraMenos(120), fixacao_em: agoraMenos(90) });
   check('coleta registrada: código AP, paciente do atendimento, isquemia fria e prazo de 30 dias', xp1.status === 201 && /^AP-\d{4}-\d{6}$/.test(xp1.body.codigo)
         && xp1.body.paciente.nome === 'Elisa Auditoria Teste' && xp1.body.isquemia_fria_min === 30 && !xp1.body.isquemia_acima_1h
-        && xp1.body.prazo_laudo === addD(today(), 30) && xp1.body.situacao === 'coletado', xp1.body);
+        && xp1.body.prazo_laudo === addD(xp1.body.coleta?.dia, 30) && xp1.body.situacao === 'coletado', xp1.body);
   const xp2 = await call('recepcao', 'POST', '/api/v1/pathology', { ...baseAp, material: 'peca_cirurgica', topografia: 'Mama esquerda (mastectomia)',
                                                                      atendimento: cA.body?.protocolo, coletado_em: agoraMenos(180), fixacao_em: agoraMenos(60) });
   check('peça com 2 h até o formol: isquemia acima de 1 h', xp2.body?.isquemia_fria_min === 120 && xp2.body.isquemia_acima_1h, xp2.body);
@@ -1007,7 +1007,9 @@ async function main() {
   await apDb.query('COMMIT'); apDb.release();
   const risco = await call('recepcao', 'GET', `/api/v1/pathology/${xp1.body?.id}`);
   check('50 dias sem tratamento: em risco; laudo saiu fora dos 30 dias', risco.body?.prazo_tratamento?.situacao === 'em_risco' && risco.body.prazo_tratamento.restam === 10
-        && risco.body.resultado?.dias_ate_laudo === 35 && risco.body.resultado.no_prazo === false, risco.body);
+        // logo depois da meia-noite a coleta "2 h atrás" cai no dia anterior: os dias até o laudo contam a partir dela
+        && risco.body.resultado?.dias_ate_laudo === 35 + Math.round((Date.parse(today()) - Date.parse(xp1.body?.coleta?.dia)) / 864e5)
+        && risco.body.resultado.no_prazo === false, risco.body);
   const pAp2 = (await call('recepcao', 'GET', '/api/v1/pathology')).body;
   check('painel: caso em risco e laudos no prazo abaixo de 100%', pAp2?.resumo?.tratamento_em_risco === 1 && pAp2.resumo.laudos_no_prazo_pct < 100
         && pAp2.prazo_60_dias[0]?.id === xp1.body?.id, pAp2?.resumo);
@@ -1892,7 +1894,9 @@ async function main() {
     `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, specialty_id, professional_id, room_id, start_at, end_at, source, created_by)
      SELECT '10000000-0000-4000-8000-000000000001', 'VIS-E2E-000001', 'consulta', 'retorno', 'em_atendimento', p.id, '70000000-0000-4000-8000-000000000001',
             '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000008', '40000000-0000-4000-8000-000000000003',
-            now() - interval '10 minutes', now() + interval '50 minutes', 'recepcao', 'e2e'
+            -- começa há 10 min, mas nunca antes da meia-noite de hoje no fuso do hospital (o e2e roda a qualquer hora)
+            greatest(now() - interval '10 minutes', date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'),
+            now() + interval '50 minutes', 'recepcao', 'e2e'
        FROM patients p WHERE p.medical_record = 'PR-000102' RETURNING id`);
   const vs_p1 = { pr: 'PR-000102' };
   const { rows: [vs_p0] } = await vs_cl.query(
