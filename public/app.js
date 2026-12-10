@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -1778,7 +1778,7 @@ let cvAtual = null;   // { convenio, cobertura }
 const loadInsurers = run(async () => {
   const { convenios } = await api('GET', '/insurers');
   $('#cvList').innerHTML = table([
-    ['Convênio', (c) => `<b>${esc(c.nome)}</b><div class="sub">${TIPO_CONV[c.tipo]}${c.ans ? ` · ANS ${esc(c.ans)}` : ''}${c.codigo_prestador ? ` · prestador ${esc(c.codigo_prestador)}` : ''}</div>`],
+    ['Convênio', (c) => `<b>${esc(c.nome)}</b><div class="sub">${TIPO_CONV[c.tipo]}${c.ans ? ` · ANS ${esc(c.ans)}` : ''}${c.codigo_prestador ? ` · prestador ${esc(c.codigo_prestador)}` : ''}${c.cnpj ? ` · CNPJ ${esc(c.cnpj)}` : ''}</div>`],
     ['Planos', (c) => c.planos.length ? c.planos.map((p) => esc(p.nome)).join(', ') : '<span class="muted">—</span>'],
     ['Cobertos', (c) => c.tipo === 'particular' ? '<span class="muted">preço particular</span>' : `${c.procedimentos_cobertos} procedimento(s)`],
     ['Pacientes', (c) => c.pacientes],
@@ -1793,9 +1793,10 @@ const loadInsurers = run(async () => {
   acao('data-cv-ed', async (id) => {
     const c = achar(id);
     const f = await ask(`Editar ${c.nome}`, '', [{ name: 'nome', label: 'Nome', value: c.nome, required: true }, { name: 'ans', label: 'Registro ANS (6 dígitos, opcional)', value: c.ans ?? '' },
-      { name: 'codigo_prestador', label: 'Código do hospital na operadora (TISS; vazio = CNPJ)', value: c.codigo_prestador ?? '' }]);
+      { name: 'codigo_prestador', label: 'Código do hospital na operadora (TISS; vazio = CNPJ)', value: c.codigo_prestador ?? '' },
+      { name: 'cnpj', label: 'CNPJ da operadora (tomador da NFS-e)', value: c.cnpj ?? '' }]);
     if (!f) return false;
-    await api('PATCH', `/insurers/${id}`, { nome: f.nome, ans: f.ans || null, codigo_prestador: f.codigo_prestador || null }); toast('Convênio atualizado'); return true;
+    await api('PATCH', `/insurers/${id}`, { nome: f.nome, ans: f.ans || null, codigo_prestador: f.codigo_prestador || null, cnpj: f.cnpj || null }); toast('Convênio atualizado'); return true;
   });
   acao('data-cv-pl', async (id) => {
     const f = await ask(`Novo plano · ${achar(id).nome}`, '<p class="muted">O plano segue a regra geral do convênio até ganhar regra própria.</p>', [{ name: 'nome', label: 'Nome do plano', required: true }]);
@@ -5403,6 +5404,104 @@ $('#cbRegua').onclick = run(async () => {
   const ok = await ask('Confirmar envio', `<p>Enviar lembrete a <b>${s.alvo}</b> paciente(s), somando ${brl(s.valor)} em aberto?</p>${table([['Paciente', (x) => esc(x.paciente)], ['Em aberto', (x) => brl(x.total)], ['Dias', (x) => x.dias]], s.pacientes.slice(0, 20))}`, []);
   if (!ok) return;
   const r = await api('POST', '/collections/reminders', b); toast(`${r.enviados} lembrete(s) enviado(s) ao LigaZap`); loadCollections();
+});
+
+// ------------------------------------------------------------------ NFS-e (ADR-087)
+const NF_SIT = { pendente: 'DPS pendente', emitida: 'Emitida', cancelada: 'Cancelada' };
+const loadNfse = run(async () => {
+  if (!$('#nfMes').value) $('#nfMes').value = today().slice(0, 7);
+  const [r, c] = await Promise.all([api('GET', `/nfse?mes=${$('#nfMes').value}${$('#nfSit').value ? `&status=${$('#nfSit').value}` : ''}`), api('GET', '/nfse/config')]);
+  const s = r.resumo, admin = state.me?.papel === 'admin';
+  $('#nfAviso').innerHTML = c.pendencias.length ? `<p class="err small">Configuração incompleta: ${c.pendencias.map(esc).join(', ')}.${admin ? ' Use "Configuração".' : ' Peça ao administrador.'}</p>` : '';
+  $('#nfResumo').innerHTML = `<div><b>${s.pendentes}</b>DPS pendente(s) de emissão</div><div><b>${s.emitidas}</b>emitida(s) no mês · ${brl(s.valor)}</div>
+    <div><b>${brl(s.iss_a_recolher)}</b>ISS a recolher${s.iss_retido ? ` · ${brl(s.iss_retido)} retido pelo tomador` : ''}</div>
+    <div><b>${brl(s.retencoes_federais)}</b>IRRF e CSRF retidos</div><div class="${s.sem_nota_no_mes.particular + s.sem_nota_no_mes.convenio ? 'warn' : ''}"><b>${s.sem_nota_no_mes.particular + s.sem_nota_no_mes.convenio}</b>conta(s) do mês sem nota (${s.sem_nota_no_mes.particular} particular, ${s.sem_nota_no_mes.convenio} convênio)</div>
+    <div><b>${s.canceladas}</b>cancelada(s) no mês</div>`;
+  $('#nfList').innerHTML = r.notas.length ? table([
+    ['DPS', (n) => `<b>${esc(n.dps)}</b><div class="sub">competência ${diaBR(n.competencia)}</div>`],
+    ['Tomador', (n) => `${esc(n.tomador.nome)}<div class="sub">${n.tomador.tipo === 'pj' ? 'convênio' : 'particular'} · ${n.contas} conta(s)</div>`],
+    ['Valor', (n) => `${brl(n.valor)}<div class="sub">ISS ${brl(n.iss)}${n.iss_retido ? ' retido' : ''}${n.irrf + n.csrf ? ` · IRRF+CSRF ${brl(n.irrf + n.csrf)}` : ''} · líquido ${brl(n.liquido)}</div>`],
+    ['NFS-e', (n) => (n.nfse ? `nº <b>${esc(n.nfse.numero)}</b><div class="sub">${diaBR(n.nfse.emitida_em)}</div>` : '—')],
+    ['Situação', (n) => `${badge(n.situacao)}${n.cancelamento ? `<div class="sub">${esc(n.cancelamento.motivo)}</div>` : ''}`],
+    ['', (n) => `<div class="actions">${n.situacao === 'pendente' ? `<button class="sm primary" data-nf-em="${n.id}">Emitir</button>` : `<button class="sm" data-nf-ver="${n.id}">Ver</button>`}
+      ${n.situacao === 'pendente' || (n.situacao === 'emitida' && admin) ? `<button class="sm" data-nf-cn="${n.id}">Cancelar</button>` : ''}</div>`],
+  ], r.notas) : '<p class="muted">Nenhuma nota nesse filtro.</p>';
+  document.querySelectorAll('[data-nf-ver]').forEach((b) => b.onclick = () => nfEmitir(b.dataset.nfVer));
+  document.querySelectorAll('[data-nf-em]').forEach((b) => b.onclick = () => nfEmitir(b.dataset.nfEm));
+  document.querySelectorAll('[data-nf-cn]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Cancelar nota', '<p class="muted small">As contas voltam a ficar sem nota. Se a NFS-e já foi emitida, cancele também no Emissor Nacional.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const n = await api('POST', `/nfse/${b.dataset.nfCn}/cancel`, f);
+    toast(n.avisos?.[0] ?? `DPS ${n.dps} cancelada`); loadNfse();
+  }));
+});
+const nfCampo = (rotulo, valor) => `<tr><th style="text-align:left;padding-right:1em">${rotulo}</th><td><code>${esc(valor ?? '—')}</code></td></tr>`;
+const nfEmitir = run(async (id) => {
+  const n = await api('GET', `/nfse/${id}`), e = n.emissor, v = e.valores;
+  const dados = `<table class="small">${nfCampo('Competência', diaBR(e.dps.competencia))}${nfCampo('DPS (série/número)', `${e.dps.serie}/${e.dps.numero}`)}
+    ${nfCampo(`Tomador (${e.tomador.tipo})`, e.tomador.documento ?? 'não identificado')}${nfCampo('Nome do tomador', e.tomador.nome)}
+    ${nfCampo('Município da prestação (IBGE)', e.servico.municipio_prestacao_ibge)}${nfCampo('Código de tributação nacional', e.servico.codigo_tributacao_nacional)}
+    ${e.servico.nbs ? nfCampo('NBS', e.servico.nbs) : ''}${nfCampo('Descrição do serviço', e.servico.discriminacao)}
+    ${nfCampo('Valor do serviço', v.servico.toFixed(2).replace('.', ','))}${nfCampo('Alíquota do ISS', `${v.aliquota_iss.toFixed(2).replace('.', ',')}%`)}
+    ${nfCampo('ISS', `${v.iss.toFixed(2).replace('.', ',')}${v.iss_retido ? ' (retido pelo tomador)' : ''}`)}
+    ${v.irrf ? nfCampo('IRRF retido', v.irrf.toFixed(2).replace('.', ',')) : ''}${v.csrf ? nfCampo('CSRF retida (PIS/COFINS/CSLL)', v.csrf.toFixed(2).replace('.', ',')) : ''}
+    ${nfCampo('Valor líquido', v.liquido.toFixed(2).replace('.', ','))}</table>
+    <p class="small">Contas: ${n.itens.map((i) => `${esc(i.protocolo)} (${diaBR(i.data)}, ${brl(i.valor)})`).join('; ')}</p>`;
+  if (n.situacao !== 'pendente') {
+    return ask(`NFS-e ${n.nfse ? `nº ${n.nfse.numero}` : `DPS ${n.dps}`} · ${NF_SIT[n.situacao]}`, `${n.nfse ? `<p class="small">Chave de acesso: <code>${esc(n.nfse.chave)}</code> · emitida em ${diaBR(n.nfse.emitida_em)}</p>` : ''}${dados}`, []);
+  }
+  const f = await ask(`Emitir a DPS ${n.dps} no Emissor Nacional`, `<p class="muted small">Prestador: CNPJ ${esc(e.prestador.cnpj)} · IM ${esc(e.prestador.inscricao_municipal ?? '—')} · ${esc(e.prestador.regime)}. Copie os campos abaixo no Emissor Nacional e, depois de emitir, registre o número e a chave de acesso da NFS-e.</p>${dados}`, [
+    { name: 'numero', label: 'Número da NFS-e', required: true }, { name: 'chave', label: 'Chave de acesso (50 dígitos)', required: true },
+    { name: 'emitida_em', label: 'Data de emissão', type: 'date', value: today(), required: true }]);
+  if (!f) return;
+  const r = await api('POST', `/nfse/${id}/issued`, f);
+  toast(r.avisos?.length ? r.avisos.join(' · ') : `NFS-e ${r.nfse.numero} registrada`, !!r.avisos?.length); loadNfse();
+});
+$('#nfRefresh').onclick = () => loadNfse();
+$('#nfMes').onchange = () => loadNfse();
+$('#nfSit').onchange = () => loadNfse();
+$('#nfLivro').onclick = run(async () => {
+  const r = await baixarArquivo(`/nfse/book?mes=${$('#nfMes').value || today().slice(0, 7)}`, 'nfse.csv');
+  toast(`Livro baixado: ${r.headers.get('x-total-notas')} nota(s)`);
+});
+$('#nfGerar').onclick = run(async () => {
+  const mes = $('#nfMes').value || today().slice(0, 7);
+  const fim = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5)), 0)).toISOString().slice(0, 10);   // último dia do mês
+  const { convenios } = await api('GET', '/insurers');
+  const f = await ask('Gerar DPS', '<p class="muted small">Particular: uma DPS por conta paga no período. Convênio: uma DPS por operadora, com as contas faturadas no período. Primeiro você vê a prévia.</p>', [
+    { name: 'tipo', label: 'Contas', options: [['particular', 'Particulares pagas'], ['convenio', 'Convênios faturados']] },
+    { name: 'convenio_id', label: 'Operadora (só convênio)', options: [['', 'Todas'], ...convenios.filter((c) => c.tipo === 'convenio').map((c) => [c.id, c.nome])] },
+    { name: 'de', label: 'De', type: 'date', value: `${mes}-01`, required: true }, { name: 'ate', label: 'Até', type: 'date', value: fim > today() ? today() : fim, required: true }]);
+  if (!f) return;
+  const b = { tipo: f.tipo, de: f.de, ate: f.ate, convenio_id: f.tipo === 'convenio' && f.convenio_id ? f.convenio_id : undefined };
+  const s = await api('POST', '/nfse', { ...b, simular: true });
+  const ok = await ask('Prévia das DPS', `${s.configuracao_pendente.length ? `<p class="err small">Falta configurar: ${s.configuracao_pendente.map(esc).join(', ')}</p>` : ''}
+    <p><b>${s.resumo.notas}</b> nota(s) · ${brl(s.resumo.valor)} · ISS ${brl(s.resumo.iss)}${s.resumo.retencoes ? ` · retenções ${brl(s.resumo.retencoes)}` : ''}</p>
+    ${table([['Tomador', (n) => `${esc(n.tomador.nome)}<div class="sub">${esc(n.tomador.documento ?? 'sem documento')}</div>`], ['Valor', (n) => brl(n.valor)], ['Líquido', (n) => brl(n.liquido)],
+             ['Avisos', (n) => n.avisos.map(esc).join('<br>') || '—']], s.notas.slice(0, 30))}
+    ${s.pendencias.length ? `<p class="err small">${s.pendencias.map((p) => `${esc(p.convenio)}: ${esc(p.motivo)} (${p.contas} conta(s), ${brl(p.valor)})`).join('<br>')}</p>` : ''}`, []);
+  if (!ok || !s.resumo.notas) return;
+  const r = await api('POST', '/nfse', b);
+  toast(`${r.notas.length} DPS gerada(s): ${r.notas.map((n) => n.dps).join(', ')}`); loadNfse();
+});
+$('#nfConfig').onclick = run(async () => {
+  const c = await api('GET', '/nfse/config');
+  const f = await ask('Configuração da NFS-e', `<p class="muted small">CNPJ ${esc(c.cnpj ?? 'não cadastrado')} · ${esc(c.razao_social ?? '')}. Código de tributação nacional 04.01.01 = medicina (LC 116, item 4.01); confira com o contador o código e a alíquota do município.</p>`, [
+    { name: 'inscricao_municipal', label: 'Inscrição municipal', value: c.inscricao_municipal ?? '' },
+    { name: 'municipio_ibge', label: 'Município (código IBGE, 7 dígitos)', value: c.municipio_ibge ?? '' },
+    { name: 'regime', label: 'Regime tributário', options: [['simples_nacional', 'Simples Nacional'], ['mei', 'MEI'], ['lucro_presumido', 'Lucro presumido'], ['lucro_real', 'Lucro real']], value: c.regime },
+    { name: 'aliquota_iss', label: 'Alíquota do ISS (%)', type: 'number', step: '0.01', value: c.aliquota_iss },
+    { name: 'codigo_servico', label: 'Código de tributação nacional (6 dígitos)', value: c.codigo_servico },
+    { name: 'nbs', label: 'NBS (9 dígitos, opcional)', value: c.nbs ?? '' }, { name: 'serie', label: 'Série da DPS', value: c.serie },
+    { name: 'discriminacao', label: 'Descrição padrão do serviço', value: c.discriminacao },
+    { name: 'iss_retido', label: 'Convênio retém o ISS?', options: [['nao', 'Não'], ['sim', 'Sim']], value: c.convenio.iss_retido ? 'sim' : 'nao' },
+    { name: 'irrf', label: 'IRRF retido pelo convênio (%)', type: 'number', step: '0.01', value: c.convenio.irrf },
+    { name: 'csrf', label: 'CSRF retida pelo convênio (%)', type: 'number', step: '0.01', value: c.convenio.csrf }]);
+  if (!f) return;
+  await api('PUT', '/nfse/config', { inscricao_municipal: f.inscricao_municipal || null, municipio_ibge: f.municipio_ibge || null, regime: f.regime,
+    aliquota_iss: Number(f.aliquota_iss), codigo_servico: f.codigo_servico, nbs: f.nbs || null, serie: f.serie, discriminacao: f.discriminacao,
+    convenio: { iss_retido: f.iss_retido === 'sim', irrf: Number(f.irrf), csrf: Number(f.csrf) } });
+  toast('Configuração da NFS-e salva'); loadNfse();
 });
 
 // ------------------------------------------------------------------ DMED (ADR-084)

@@ -5304,6 +5304,125 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT (SELECT count(*) FROM privacy_requests)::int + (SELECT count(*) FROM patient_consents)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga pedidos nem consentimentos', lgVida === 0, lgVida);
+    section('98zf. NFS-e: configuração, DPS de particular e de convênio, retenções, emissão no Emissor Nacional, cancelamento, estorno e livro do mês');
+    const nfP = (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/nfse', b);
+    const nfDia = addD(crHoje, -747);
+    const nfPac = async (nome: string, cpf: string | null, pront: string) =>
+      (await q1(`INSERT INTO patients (tenant_id, name, cpf, medical_record) VALUES ($1, $2, $3, $4) RETURNING id`, [T1, nome, cpf, pront]))[0].id as string;
+    const nfCa = dmCpf('531864207'), nfCr = dmCpf('418027365');
+    const nfA = await nfPac('Paciente NFSE E2E Alfa', nfCa, 'NFSE-E2E-A');
+    const nfB = await nfPac('Paciente NFSE E2E Beta', null, 'NFSE-E2E-B');
+    const nfC = await nfPac('Paciente NFSE E2E Gama', dmCpf('620497318'), 'NFSE-E2E-C');
+    await call('recepcao', 'PUT', '/api/v1/patients/by-record/NFSE-E2E-C/payer', { nome: 'Responsável NFSE Gama', cpf: nfCr, parentesco: 'mãe' });
+    const nfA1 = await cbConta(nfA, 300, 747, 'particular_pago'), nfA2 = await cbConta(nfA, 200, 747, 'particular_pago');
+    const nfB1 = await cbConta(nfB, 150, 747, 'particular_pago'), nfC1 = await cbConta(nfC, 400, 747, 'particular_pago');
+    const nfA3 = await cbConta(nfA, 100, 747);                                   // não pago: não entra
+    check('recepção não vê NFS-e → 403; faturamento não configura → 403', (await call('recepcao', 'GET', '/api/v1/nfse')).status === 403
+          && (await call('faturamento', 'PUT', '/api/v1/nfse/config', { aliquota_iss: 3 })).status === 403);
+    const nfS = await nfP({ tipo: 'particular', de: nfDia, ate: nfDia, simular: true });
+    const nfSc = nfS.body?.notas?.find((n: any) => n.tomador.nome === 'Responsável NFSE Gama');
+    check('simulação sem configuração: uma DPS por conta paga, tomador é o responsável (CPF mascarado), aviso de tomador sem CPF', nfS.status === 200
+          && nfS.body.simulacao === true && nfS.body.configuracao_pendente.length === 2 && nfS.body.notas.length === 4 && nfS.body.resumo.valor === 1050
+          && nfS.body.resumo.iss === 21 && nfSc?.tomador.documento === `***.${nfCr.slice(3, 6)}.${nfCr.slice(6, 9)}-**`
+          && nfS.body.notas.filter((n: any) => n.avisos.length).length === 1, nfS.body);
+    check('gerar sem configuração → 422', (await nfP({ tipo: 'particular', de: nfDia, ate: nfDia })).body?.erro?.codigo === 'NFSE_NAO_CONFIGURADA');
+    const nfCfg = (b: any) => call('admin', 'PUT', '/api/v1/nfse/config', b);
+    check('lucro presumido com ISS abaixo de 2% → 422; IBGE inválido → 400', (await nfCfg({ regime: 'lucro_presumido', aliquota_iss: 1 })).body?.erro?.codigo === 'ALIQUOTA_MINIMA'
+          && (await nfCfg({ municipio_ibge: '355030' })).status === 400);
+    const nfC0 = await nfCfg({ inscricao_municipal: '1234567', municipio_ibge: '3550308', regime: 'lucro_presumido', aliquota_iss: 3,
+                               convenio: { iss_retido: true, irrf: 1.5, csrf: 4.65 } });
+    check('configuração salva pelo admin', nfC0.status === 200 && nfC0.body.pendencias.length === 0 && nfC0.body.aliquota_iss === 3 && nfC0.body.serie === '1'
+          && nfC0.body.convenio.csrf === 4.65, nfC0.body);
+    check('contas de dois pacientes numa nota → 422; conta não paga → 422', (await nfP({ tipo: 'particular', registros: [nfA1, nfB1] })).body?.erro?.codigo === 'MAIS_DE_UM_PACIENTE'
+          && (await nfP({ tipo: 'particular', registros: [nfA1, nfA3] })).body?.erro?.codigo === 'CONTA_FORA_DO_TIPO');
+    const nfG1 = await nfP({ tipo: 'particular', registros: [nfA1, nfA2] });
+    const nfN1 = nfG1.body?.notas?.[0];
+    check('DPS com duas contas do mesmo paciente: série/número, ISS de 3%, sem retenção para pessoa física', nfG1.status === 201 && nfN1?.dps === '1/1'
+          && nfN1.valor === 500 && nfN1.iss === 15 && nfN1.iss_retido === false && nfN1.liquido === 500 && nfN1.contas === 2 && nfN1.situacao === 'pendente', nfG1.body);
+    const nfG2 = await nfP({ tipo: 'particular', de: nfDia, ate: nfDia });
+    check('no período, só as contas ainda sem nota; de novo → 422', nfG2.status === 201 && nfG2.body.notas.map((n: any) => n.dps).join() === '1/2,1/3'
+          && (await nfP({ tipo: 'particular', de: nfDia, ate: nfDia })).body?.erro?.codigo === 'SEM_CONTAS'
+          && (await nfP({ tipo: 'particular', registros: [nfA1] })).body?.erro?.codigo === 'CONTA_INDISPONIVEL', nfG2.body);
+    const nfIdC = nfG2.body?.notas?.find((n: any) => n.tomador.nome === 'Responsável NFSE Gama')?.id;
+    const nfVc = (await call('faturamento', 'GET', `/api/v1/nfse/${nfIdC}`)).body;
+    const [nfProc] = await q1(`SELECT name FROM procedures WHERE id = $1`, [ONCP]);
+    check('dados para o Emissor Nacional: CPF completo do responsável, paciente na discriminação, sem o procedimento', nfVc?.emissor?.tomador?.documento === nfCr
+          && nfVc.emissor.tomador.tipo === 'CPF' && nfVc.emissor.prestador.cnpj === '11222333000181' && nfVc.emissor.servico.codigo_tributacao_nacional === '040101'
+          && nfVc.emissor.servico.municipio_prestacao_ibge === '3550308' && /Paciente NFSE E2E Gama/.test(nfVc.emissor.servico.discriminacao)
+          && /responsável pelo pagamento: Responsável NFSE Gama/.test(nfVc.emissor.servico.discriminacao)
+          && !nfVc.emissor.servico.discriminacao.includes(nfProc.name) && nfVc.itens.length === 1, nfVc);
+    const nfChave = (cnpj: string, num: string) => `3550308` + '1' + '2' + cnpj + num.padStart(13, '0') + crHoje.slice(2, 4) + crHoje.slice(5, 7) + '123456789' + '7';
+    const nfEm = (id: string, b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', `/api/v1/nfse/${id}/issued`, b);
+    check('emissão: data futura → 422; antes da competência → 422; chave curta → 400',
+          (await nfEm(nfN1.id, { numero: '123', chave: nfChave('11222333000181', '123'), emitida_em: addD(crHoje, 1) })).body?.erro?.codigo === 'DATA_FUTURA'
+          && (await nfEm(nfN1.id, { numero: '123', chave: nfChave('11222333000181', '123'), emitida_em: addD(nfDia, -1) })).body?.erro?.codigo === 'EMISSAO_ANTES_DA_COMPETENCIA'
+          && (await nfEm(nfN1.id, { numero: '123', chave: '123', emitida_em: crHoje })).status === 400);
+    const nfE1 = await nfEm(nfN1.id, { numero: '123', chave: nfChave('11222333000181', '123'), emitida_em: crHoje });
+    check('NFS-e registrada: número, chave e data; chave confere com o CNPJ e o número', nfE1.status === 200 && nfE1.body.situacao === 'emitida'
+          && nfE1.body.nfse.numero === '123' && nfE1.body.nfse.emitida_em === crHoje && nfE1.body.avisos.length === 0, nfE1.body);
+    const nfIdB = nfG2.body?.notas?.find((n: any) => n.tomador.nome === 'Paciente NFSE E2E Beta')?.id;
+    check('mesma chave em outra DPS → 409; emitir de novo → 409', (await nfEm(nfIdB, { numero: '123', chave: nfChave('11222333000181', '123'), emitida_em: crHoje })).body?.erro?.codigo === 'CHAVE_JA_USADA'
+          && (await nfEm(nfN1.id, { numero: '124', chave: nfChave('11222333000181', '124'), emitida_em: crHoje })).body?.erro?.codigo === 'NFSE_NAO_PENDENTE');
+    const nfE2 = await nfEm(nfIdB, { numero: '125', chave: nfChave('99888777000166', '125'), emitida_em: crHoje });
+    check('chave de outro CNPJ: registra com aviso', nfE2.status === 200 && nfE2.body.avisos.length === 1 && /CNPJ/.test(nfE2.body.avisos[0]), nfE2.body);
+    const nfCn = (id: string, key: keyof typeof KEYS) => call(key, 'POST', `/api/v1/nfse/${id}/cancel`, { motivo: 'Valor lançado errado na nota' });
+    check('nota emitida: faturamento não cancela → 403', (await nfCn(nfN1.id, 'faturamento')).body?.erro?.codigo === 'SO_ADMIN_CANCELA_EMITIDA');
+    const nfX = await nfCn(nfN1.id, 'admin');
+    check('admin cancela a emitida: aviso do Emissor Nacional e as contas voltam a ficar sem nota', nfX.body?.situacao === 'cancelada' && nfX.body.cancelamento.era_emitida === true
+          && nfX.body.avisos.length === 1 && nfX.body.nfse.numero === '123' && (await nfP({ tipo: 'particular', registros: [nfA1, nfA2], simular: true })).status === 200
+          && (await nfCn(nfN1.id, 'admin')).body?.erro?.codigo === 'NFSE_JA_CANCELADA', nfX.body);
+    check('DPS pendente: faturamento descarta', (await nfCn(nfIdC, 'faturamento')).body?.situacao === 'cancelada');
+    // convênio: operadora tomadora, guias na discriminação e retenções
+    const [nfOp] = await q1(`INSERT INTO insurers (tenant_id, name, kind) VALUES ($1, 'Operadora NFSE E2E', 'convenio') RETURNING id`, [T1]);
+    const nfK = async (valor: number, guia: string) => {
+      const id = await cbConta(nfA, valor, 747, 'faturado');
+      await q1(`UPDATE financial_records SET insurer_id = $2, guide_number = $3, billed_at = ($4::date + time '12:00') AT TIME ZONE 'America/Sao_Paulo' WHERE id = $1`, [id, nfOp.id, guia, nfDia]);
+      return id;
+    };
+    await nfK(500, 'G-NF-001'); await nfK(1000, 'G-NF-002');
+    const nfKb = { tipo: 'convenio', de: nfDia, ate: nfDia, convenio_id: nfOp.id };
+    check('operadora sem CNPJ: pendência na simulação e 422 ao gerar', (await nfP({ ...nfKb, simular: true })).body?.pendencias?.[0]?.codigo === 'CONVENIO_SEM_CNPJ'
+          && (await nfP(nfKb)).body?.erro?.codigo === 'CONVENIO_SEM_CNPJ');
+    check('CNPJ da operadora: inválido → 400; válido salvo', (await call('faturamento', 'PATCH', `/api/v1/insurers/${nfOp.id}`, { cnpj: '11444777000100' })).status === 400
+          && (await call('faturamento', 'PATCH', `/api/v1/insurers/${nfOp.id}`, { cnpj: '11.444.777/0001-61' })).body?.cnpj === '11444777000161');
+    const nfGk = await nfP(nfKb);
+    const nfNk = nfGk.body?.notas?.[0];
+    const nfVk = (await call('faturamento', 'GET', `/api/v1/nfse/${nfNk?.id}`)).body;
+    check('DPS de convênio: uma por operadora, ISS retido, IRRF 1,5% e CSRF 4,65%, líquido e guias', nfGk.status === 201 && nfGk.body.notas.length === 1
+          && nfNk.tomador.tipo === 'pj' && nfNk.valor === 1500 && nfNk.iss === 45 && nfNk.iss_retido === true && nfNk.irrf === 22.5 && nfNk.csrf === 69.75
+          && nfNk.liquido === 1362.75 && nfVk.emissor.tomador.documento === '11444777000161' && /G-NF-001, G-NF-002/.test(nfVk.emissor.servico.discriminacao), nfGk.body);
+    // estorno do recebimento: DPS pendente é descartada; nota emitida bloqueia
+    const nfCx = (await call('admin', 'POST', '/api/v1/cash/registers', { nome: 'Guichê NFS-e' })).body?.caixas?.find((c: any) => c.nome === 'Guichê NFS-e');
+    const nfTurno = await call('admin', 'POST', '/api/v1/cash/sessions', { caixa_id: nfCx?.id, troco: 0 });
+    const nfE = await cbConta(nfA, 77.77, 0);
+    const nfRec = async () => {
+      const r = await call('admin', 'POST', `/api/v1/cash/sessions/${nfTurno.body?.id}/receive`, { registro_id: nfE, forma: 'pix' });
+      return (r.body?.turno?.movimentos ?? []).filter((m: any) => m.tipo === 'recebimento' && m.valor === 77.77 && !m.estornado).at(-1)?.id as string;
+    };
+    const nfM1 = await nfRec();
+    const nfGe = await nfP({ tipo: 'particular', registros: [nfE] });
+    const nfEs = await call('admin', 'POST', `/api/v1/cash/movements/${nfM1}/reverse`, { motivo: 'PIX devolvido ao paciente' });
+    const nfVe = (await call('faturamento', 'GET', `/api/v1/nfse/${nfGe.body?.notas?.[0]?.id}`)).body;
+    check('estorno com DPS pendente: estorna e descarta a DPS', nfTurno.status === 201 && nfEs.status === 200 && nfVe?.situacao === 'cancelada'
+          && /estornado/.test(nfVe.cancelamento?.motivo ?? ''), { t: nfTurno.body, es: nfEs.body, ve: nfVe?.cancelamento });
+    const nfM2 = await nfRec();
+    const nfGe2 = await nfP({ tipo: 'particular', registros: [nfE] });
+    await nfEm(nfGe2.body?.notas?.[0]?.id, { numero: '130', chave: nfChave('11222333000181', '130'), emitida_em: crHoje });
+    check('estorno com NFS-e emitida → 409', (await call('admin', 'POST', `/api/v1/cash/movements/${nfM2}/reverse`, { motivo: 'PIX devolvido ao paciente' })).body?.erro?.codigo === 'NFSE_EMITIDA');
+    const nfL = (await call('faturamento', 'GET', `/api/v1/nfse?mes=${crHoje.slice(0, 7)}`)).body;
+    check('painel do mês: emitidas, valor, ISS e canceladas', nfL?.resumo?.emitidas === 2 && nfL.resumo.valor === 227.77 && nfL.resumo.canceladas === 3
+          && nfL.resumo.iss_a_recolher === 6.83 && nfL.resumo.pendentes === 1 && nfL.notas.some((n: any) => n.situacao === 'pendente'), nfL?.resumo);
+    const nfBk = await fetch(`${BASE}/api/v1/nfse/book?mes=${crHoje.slice(0, 7)}`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+    const nfTx = await nfBk.text();
+    check('livro do mês em CSV: emitidas e canceladas no mês, CPF mascarado', nfBk.status === 200 && /nfse-\d{4}-\d{2}\.csv/.test(nfBk.headers.get('content-disposition') ?? '')
+          && nfTx.split('\r\n').filter(Boolean).length === 4 && nfTx.includes('\r\n123;') && nfTx.includes('cancelada') && !nfTx.includes(nfCa)
+          && nfTx.includes(`***.${nfCa.slice(3, 6)}`), nfTx);
+    const nfAud = (await q1(`SELECT action FROM audit_logs WHERE entity = 'service_invoice'`)).map((e: any) => e.action);
+    check('auditoria: inclusão, emissão e cancelamento', ['inclusao', 'emissao', 'cancelamento'].every((x) => nfAud.includes(x)), nfAud);
+    const nfVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM service_invoices)::int + (SELECT count(*) FROM service_invoice_items)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga as notas', nfVida === 0, nfVida);
   }
 
   section('99. Desempenho: consultas por leitura');

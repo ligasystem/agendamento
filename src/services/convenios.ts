@@ -9,6 +9,7 @@ import type { Db } from '../db.js';
 import type { Ctx } from '../middleware/auth.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { audit } from './audit.js';
+import { cnpjValido } from './compras.js';
 
 const nome = z.string().trim().min(2).max(120);
 const ans = z.string().transform((v) => v.replace(/\D/g, '')).refine((v) => /^\d{6}$/.test(v), 'registro ANS com 6 dígitos');
@@ -19,8 +20,9 @@ export const convenioSchema = z.object({
   planos: z.array(nome).max(50).default([]),
 });
 const codigoTiss = z.string().trim().min(1).max(14);   // código do hospital na operadora (TISS); sem ele vai o CNPJ
+const cnpj = z.string().transform((v) => v.replace(/\D/g, '')).refine(cnpjValido, 'CNPJ inválido');   // tomador da NFS-e (ADR-087)
 export const convenioUpdateSchema = z.object({ nome: nome.optional(), ans: ans.nullable().optional(), ativo: z.boolean().optional(),
-                                               codigo_prestador: codigoTiss.nullable().optional() });
+                                               codigo_prestador: codigoTiss.nullable().optional(), cnpj: cnpj.nullable().optional() });
 export const planoSchema = z.object({ nome });
 export const coberturaQuerySchema = z.object({ plano_id: z.string().uuid().optional() });
 const regra = z.object({
@@ -60,7 +62,7 @@ async function planoLivre(db: Db, insurerId: string, n: string, exceto: string |
 
 export async function listarConvenios(db: Db) {
   const { rows } = await db.query(
-    `SELECT i.id, i.name AS nome, i.kind AS tipo, i.ans_code AS ans, i.tiss_provider_code AS codigo_prestador, i.active AS ativo,
+    `SELECT i.id, i.name AS nome, i.kind AS tipo, i.ans_code AS ans, i.tiss_provider_code AS codigo_prestador, i.cnpj, i.active AS ativo,
             coalesce((SELECT json_agg(json_build_object('id', pl.id, 'nome', pl.name) ORDER BY pl.name) FROM insurance_plans pl WHERE pl.insurer_id = i.id), '[]') AS planos,
             (SELECT count(*) FROM coverage_rules r WHERE r.insurer_id = i.id AND r.covered)::int AS procedimentos_cobertos,
             (SELECT count(*) FROM patients p WHERE p.insurer_id = i.id)::int AS pacientes
@@ -87,12 +89,13 @@ export async function atualizarConvenio(db: Db, ctx: Ctx, id: string, b: z.infer
   if (b.ativo === true && !i.active && i.kind === 'sus' && (await db.query(`SELECT 1 FROM insurers WHERE kind = 'sus' AND active`)).rowCount)
     throw new AppError(409, 'SUS_JA_CADASTRADO', 'Já há outro SUS ativo');
   const novo = { nome: b.nome ?? i.name, ans: b.ans === undefined ? i.ans_code : b.ans, ativo: b.ativo ?? i.active,
-                 codigo_prestador: b.codigo_prestador === undefined ? i.tiss_provider_code : b.codigo_prestador };
-  await db.query(`UPDATE insurers SET name = $2, ans_code = $3, active = $4, tiss_provider_code = $5 WHERE id = $1`,
-                 [id, novo.nome, novo.ans, novo.ativo, novo.codigo_prestador]);
+                 codigo_prestador: b.codigo_prestador === undefined ? i.tiss_provider_code : b.codigo_prestador,
+                 cnpj: b.cnpj === undefined ? i.cnpj : b.cnpj };
+  await db.query(`UPDATE insurers SET name = $2, ans_code = $3, active = $4, tiss_provider_code = $5, cnpj = $6 WHERE id = $1`,
+                 [id, novo.nome, novo.ans, novo.ativo, novo.codigo_prestador, novo.cnpj]);
   await audit(db, ctx, { entity: 'insurer', entityId: id, action: novo.ativo !== i.active ? (novo.ativo ? 'reativacao' : 'desativacao') : 'atualizacao',
                          oldStatus: i.active ? 'ativo' : 'inativo', newStatus: novo.ativo ? 'ativo' : 'inativo',
-                         diff: { antes: { nome: i.name, ans: i.ans_code, codigo_prestador: i.tiss_provider_code }, depois: { nome: novo.nome, ans: novo.ans, codigo_prestador: novo.codigo_prestador } } });
+                         diff: { antes: { nome: i.name, ans: i.ans_code, codigo_prestador: i.tiss_provider_code, cnpj: i.cnpj }, depois: { nome: novo.nome, ans: novo.ans, codigo_prestador: novo.codigo_prestador, cnpj: novo.cnpj } } });
   const out = (await listarConvenios(db)).convenios.find((c: any) => c.id === id);
   return { ...out, avisos: !novo.ativo && out.pacientes ? [`${out.pacientes} paciente(s) têm esse convênio no cadastro: novos agendamentos com ele serão recusados`] : [] };
 }
