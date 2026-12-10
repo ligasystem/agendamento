@@ -1410,6 +1410,19 @@ const mgSimRodar = run(async () => {
         ['Para empatar', (p) => reaj(p.simulado.reajuste_para_empatar_pct, p)],
         ...(alvo ? [[`Para ${alvo.toLocaleString('pt-BR')}% de margem`, (p) => reaj(p.simulado.reajuste_para_alvo_pct, p)]] : [])], c.procedimentos)}</details>`).join('')}
     <p class="muted small">${esc(s.aviso)} "Para empatar" e "para a margem alvo" são o reajuste sobre o preço de hoje, com a glosa do cenário.</p>`;
+  $('#mgSimRes').querySelectorAll('details.mg-conv').forEach((d) => {
+    const c = s.por_convenio.find((x) => x.id === d.dataset.conv);
+    if (!c?.cenario || c.id === 'particular') return;
+    d.querySelector('summary').insertAdjacentHTML('beforeend', ` <button class="sm" data-sim-ad="${c.id}">Registrar como aditivo…</button>`);
+    d.querySelector('[data-sim-ad]').onclick = run(async (ev) => {
+      ev.preventDefault();   // o botão fica no resumo: não abre nem fecha o convênio
+      const proprios = c.procedimentos.filter((p) => p.id && mgState.proprios.has(`${c.id}|${p.id}`)).map((p) => `${p.codigo}; ${mgState.proprios.get(`${c.id}|${p.id}`)}%`);
+      const out = await registrarAditivoUI({ id: c.id, nome: c.nome }, c.procedimentos.filter((p) => p.id).map((p) => ({ id: p.id, codigo: p.codigo })), {
+        reajuste: c.cenario.reajuste_pct || '', itens: proprios.join('\n'), motivo: `Simulação ${r.periodo.de} a ${r.periodo.ate}`,
+        nota: 'O aditivo reajusta o preço do convênio; a coparticipação não muda. A meta de glosa da simulação não entra no aditivo.' });
+      if (out) { $('#mgSimRes').insertAdjacentHTML('afterbegin', `<div class="small">Aditivo ${esc(out.aditivo.numero)} registrado: ${out.contas.atualizadas} conta(s) atualizada(s)${out.contas.faturadas_preco_antigo.length ? `, ${out.contas.faturadas_preco_antigo.length} faturada(s) com preço antigo (complemento ${brl(out.contas.complemento)})` : ''}. Veja em Convênios › Cobertura.</div>`); }
+    });
+  });
   $('#mgSimRes').querySelectorAll('[data-sim-p]').forEach((i) => i.onchange = () => {
     const v = mgNum(i.value); if (v === undefined) mgState.proprios.delete(i.dataset.simP); else mgState.proprios.set(i.dataset.simP, v); mgSimRodar();
   });
@@ -1758,9 +1771,10 @@ async function abrirCobertura(conv, planoId) {
       <td><input type="checkbox" data-f="coberto" ${r?.coberto ? 'checked' : ''} ${off}></td>
       <td><input type="checkbox" data-f="exige_autorizacao" ${r?.exige_autorizacao ? 'checked' : ''} ${off}></td>
       <td><input type="number" min="0" max="60" step="1" style="width:4.5rem" data-f="prazo_autorizacao_dias" value="${v(r?.prazo_autorizacao_dias || '')}" ${off}></td>
-      <td><input type="number" min="0" step="0.01" style="width:7rem" data-f="valor" placeholder="particular" value="${v(r?.valor)}" ${off}></td>
+      <td><input type="number" min="0" step="0.01" style="width:7rem" data-f="valor" placeholder="particular" value="${v(r?.valor)}" ${off}
+        ${p.efetiva?.aditivo_vigente || p.efetiva?.proximo_reajuste ? 'readonly title="Preço base antes dos aditivos: para mudar o preço, registre um aditivo com a data de início"' : ''}></td>
       <td><input type="number" min="0" step="0.01" style="width:6rem" data-f="coparticipacao" value="${v(r?.coparticipacao || '')}" ${off}></td>
-      <td>${p.efetiva ? (p.efetiva.coberto ? `<b>${brl(p.efetiva.valor_previsto)}</b>${p.efetiva.exige_autorizacao ? '<div class="sub">com autorização</div>' : ''}` : badge('nao_coberto')) : '<span class="muted">não coberto</span>'}</td>
+      <td>${p.efetiva ? (p.efetiva.coberto ? `<b>${brl(p.efetiva.valor_previsto)}</b>${p.efetiva.exige_autorizacao ? '<div class="sub">com autorização</div>' : ''}${p.efetiva.aditivo_vigente ? `<div class="sub">aditivo ${esc(p.efetiva.aditivo_vigente.numero)} desde ${diaBR(p.efetiva.aditivo_vigente.vigencia)}</div>` : ''}${p.efetiva.proximo_reajuste ? `<div class="sub ps-alerta">${brl(p.efetiva.proximo_reajuste.valor)} a partir de ${diaBR(p.efetiva.proximo_reajuste.vigencia)} (${esc(p.efetiva.proximo_reajuste.numero)})</div>` : ''}` : badge('nao_coberto')) : '<span class="muted">não coberto</span>'}</td>
     </tr>`;
   };
   $('#cvTabela').innerHTML = `<table><thead><tr><th>Procedimento</th>${planoId ? '<th>Regra própria</th>' : ''}<th>Coberto</th><th>Autorização</th>
@@ -1768,8 +1782,70 @@ async function abrirCobertura(conv, planoId) {
   $('#cvTabela').querySelectorAll('[data-f="propria"]').forEach((cb) => cb.onchange = () => {
     cb.closest('tr').querySelectorAll('[data-f]:not([data-f="propria"])').forEach((el) => { el.disabled = !cb.checked; });
   });
+  await cvAditivos();
   $('#cvCob').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+// ------------------------------------------------------------------ aditivos de reajuste com vigência (ADR-076)
+async function cvAditivos() {
+  if (!cvAtual) return;
+  const r = await api('GET', `/insurers/${cvAtual.convenio.id}/amendments`);
+  $('#cvAditivos').innerHTML = r.aditivos.length ? table([
+    ['Aditivo', (a) => `<b>${esc(a.numero)}</b>${a.motivo ? `<div class="sub">${esc(a.motivo)}</div>` : ''}`],
+    ['Vigência', (a) => diaBR(a.vigencia)], ['Reajuste', (a) => (a.reajuste_pct === null ? 'por item' : `${a.reajuste_pct.toLocaleString('pt-BR')}% geral`)],
+    ['Preços', (a) => (a.situacao === 'cancelado' ? '—' : a.itens)], ['Situação', (a) => `${esc(a.situacao)}${a.motivo_cancelamento ? `<div class="sub">${esc(a.motivo_cancelamento)}</div>` : ''}`],
+    ['Registrado', (a) => `<span class="sub">${esc(a.registrado_por)}</span>`],
+    ['', (a) => (a.situacao === 'agendado' ? `<button class="sm" data-ad-cancel="${a.id}" data-num="${esc(a.numero)}">Cancelar</button>` : '')],
+  ], r.aditivos) : '<p class="muted small">Nenhum aditivo registrado.</p>';
+  $('#cvAditivos').querySelectorAll('[data-ad-cancel]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask(`Cancelar o aditivo ${b.dataset.num}`, '<p class="muted small">Os preços dele saem da tabela e as contas ainda abertas voltam ao preço anterior.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const out = await api('POST', `/insurers/${cvAtual.convenio.id}/amendments/${b.dataset.adCancel}/cancel`, f);
+    toast(`Aditivo cancelado · ${out.contas.atualizadas} conta(s) voltaram ao preço anterior`);
+    await abrirCobertura(cvAtual.convenio, $('#cvPlano').value || null);
+  }));
+}
+/** Itens "código; 350,00" (preço novo) ou "código; 8%" (reajuste próprio), um por linha. */
+function adItens(texto, procs) {
+  return String(texto || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [cod, val] = l.split(';').map((x) => x.trim());
+    const p = procs.find((x) => x.codigo === cod);
+    if (!p) throw new Error(`Procedimento ${cod} não está na tabela do convênio`);
+    if (!val) throw new Error(`Informe o preço ou o % de ${cod}`);
+    return val.endsWith('%') ? { procedimento_id: p.id, reajuste_pct: reaisCampo(val.slice(0, -1)) } : { procedimento_id: p.id, preco: reaisCampo(val) };
+  });
+}
+async function registrarAditivoUI(conv, procs, preset = {}) {
+  const f = await ask(`Registrar aditivo · ${conv.nome}`, `<p class="muted small">Reajuste geral vale para todos os procedimentos cobertos; os itens valem no lugar dele. ${preset.nota ? esc(preset.nota) : ''}</p>`, [
+    { name: 'numero', label: 'Número do aditivo', required: true, value: preset.numero ?? '' },
+    { name: 'vigencia', label: 'Vigência (início)', type: 'date', required: true, value: preset.vigencia ?? today() },
+    { name: 'reajuste_pct', label: 'Reajuste geral (%) — opcional', value: preset.reajuste ?? '' },
+    { name: 'itens', label: 'Itens: "código; preço novo" ou "código; %", um por linha — opcional', type: 'textarea', rows: 4, value: preset.itens ?? '' },
+    { name: 'motivo', label: 'Motivo / observação', value: preset.motivo ?? '' }]);
+  if (!f) return null;
+  const corpo = { numero: f.numero, vigencia: f.vigencia, itens: adItens(f.itens, procs), ...(f.motivo ? { motivo: f.motivo } : {}),
+                  ...(String(f.reajuste_pct).trim() !== '' ? { reajuste_pct: reaisCampo(f.reajuste_pct) } : {}) };
+  const out = await api('POST', `/insurers/${conv.id}/amendments`, corpo);
+  const c = out.contas;
+  toast(`Aditivo ${out.aditivo.numero} registrado: ${out.aditivo.precos.length} preço(s), ${c.atualizadas} conta(s) atualizada(s)`);
+  return out;
+}
+function adResultado(out) {
+  const c = out.contas;
+  $('#cvAdRes').innerHTML = `<div class="${c.faturadas_preco_antigo.length || c.valor_diferente.length ? 'warn' : ''} small"><b>Aditivo ${esc(out.aditivo.numero)} (${out.aditivo.situacao}, vigência ${diaBR(out.aditivo.vigencia)}):</b>
+      ${out.aditivo.precos.length} preço(s) · ${c.atualizadas} conta(s) aberta(s) atualizada(s) (${brl(c.valor_atualizado)})
+      ${c.valor_diferente.length ? ` · ${c.valor_diferente.length} com valor fora da tabela, não alteradas` : ''}
+      ${c.faturadas_preco_antigo.length ? ` · <b>${c.faturadas_preco_antigo.length} faturada(s) ou em lote com o preço antigo: complemento de ${brl(c.complemento)}</b>` : ''}</div>`
+    + (c.faturadas_preco_antigo.length ? table([['Conta', (x) => `${esc(x.protocolo)}<div class="sub">${diaBR(x.data)} · ${x.em_lote ? 'em lote' : esc(x.situacao)}</div>`],
+        ['Cobrado', (x) => brl(x.valor_conta)], ['Preço vigente', (x) => brl(x.preco_novo)], ['Diferença', (x) => `<b>${brl(x.diferenca)}</b>`]], c.faturadas_preco_antigo) : '')
+    + table([['Procedimento', (p) => `${esc(p.procedimento)}<div class="sub">${esc(p.codigo)}${p.plano ? ` · plano ${esc(p.plano)}` : ''}</div>`],
+        ['Antes', (p) => brl(p.preco_antes)], ['Novo', (p) => `<b>${brl(p.preco_novo)}</b>`], ['Reajuste', (p) => (p.reajuste_pct === null ? '—' : `${p.reajuste_pct.toLocaleString('pt-BR')}%`)]], out.aditivo.precos);
+}
+$('#cvAditivo').onclick = run(async () => {
+  if (!cvAtual) return;
+  const out = await registrarAditivoUI(cvAtual.convenio, cvAtual.cobertura.procedimentos.map((p) => ({ id: p.id, codigo: p.codigo })));
+  if (!out) return;
+  await abrirCobertura(cvAtual.convenio, $('#cvPlano').value || null); adResultado(out);
+});
 $('#cvPlano').onchange = run(async () => { if (cvAtual) await abrirCobertura(cvAtual.convenio, $('#cvPlano').value || null); });
 $('#cvSalvar').onclick = run(async () => {
   if (!cvAtual) return;

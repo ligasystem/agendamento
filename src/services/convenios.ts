@@ -126,18 +126,29 @@ export async function coberturaConvenio(db: Db, insurerId: string, q: z.infer<ty
   if (q.plano_id && !(await db.query(`SELECT 1 FROM insurance_plans WHERE id = $1 AND insurer_id = $2`, [q.plano_id, insurerId])).rowCount) throw notFound('Plano');
   const { rows } = await db.query(
     `SELECT pr.id, pr.code AS codigo, pr.name AS nome, pr.appointment_type AS tipo, pr.price_particular,
-            to_jsonb(g) AS geral, to_jsonb(pl) AS do_plano
+            to_jsonb(g) AS geral, to_jsonb(pl) AS do_plano,
+            to_char((now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date, 'YYYY-MM-DD') AS hoje
        FROM procedures pr
        LEFT JOIN coverage_rules g ON g.procedure_id = pr.id AND g.insurer_id = $1 AND g.plan_id IS NULL
        LEFT JOIN coverage_rules pl ON pl.procedure_id = pr.id AND pl.insurer_id = $1 AND $2::uuid IS NOT NULL AND pl.plan_id = $2
       WHERE pr.active ORDER BY pr.appointment_type, pr.name`, [insurerId, q.plano_id ?? null]);
+  // reajustes com vigência (ADR-076): preço de hoje e o próximo, da regra que vale
+  const hoje: string = rows[0]?.hoje ?? new Date().toISOString().slice(0, 10);
+  const { rows: hist } = await db.query(
+    `SELECT h.plan_id, h.procedure_id, h.price::float AS price, to_char(h.valid_from, 'YYYY-MM-DD') AS valid_from, a.number
+       FROM coverage_price_history h JOIN insurer_price_amendments a ON a.id = h.amendment_id WHERE h.insurer_id = $1 ORDER BY h.valid_from`, [insurerId]);
   return {
     convenio: { id: i.id, nome: i.name, tipo: i.kind, ativo: i.active }, plano_id: q.plano_id ?? null,
     procedimentos: rows.map((r: any) => {
       const geral = visaoRegra(r.geral), plano = visaoRegra(r.do_plano), vale = plano ?? geral;
+      const hs = hist.filter((h: any) => h.procedure_id === r.id && h.plan_id === (plano ? q.plano_id : null));
+      const ate = hs.filter((h: any) => h.valid_from <= hoje).at(-1), prox = hs.find((h: any) => h.valid_from > hoje);
+      const base = vale?.coberto ? (vale.valor ?? Number(r.price_particular)) : null;
       return { id: r.id, codigo: r.codigo, nome: r.nome, tipo: r.tipo, preco_particular: Number(r.price_particular), geral, do_plano: plano,
                origem: plano ? 'plano' : geral ? 'geral' : null,
-               efetiva: vale ? { ...vale, valor_previsto: vale.coberto ? (vale.valor ?? Number(r.price_particular)) : null } : null };
+               efetiva: vale ? { ...vale, valor_previsto: base === null ? null : (ate?.price ?? base), valor_base: base,
+                                 aditivo_vigente: ate ? { numero: ate.number, vigencia: ate.valid_from } : null,
+                                 proximo_reajuste: prox && vale.coberto ? { numero: prox.number, vigencia: prox.valid_from, valor: prox.price } : null } : null };
     }),
   };
 }
@@ -151,13 +162,18 @@ export async function salvarCobertura(db: Db, ctx: Ctx, insurerId: string, b: z.
   if (procs.length !== ids.length) throw new AppError(404, 'PROCEDIMENTO_NAO_ENCONTRADO', 'Procedimento não encontrado');
   const resumo = { gravadas: 0, removidas: 0 };
   for (const r of b.regras) {
-    const atual = (await db.query(`SELECT id FROM coverage_rules WHERE insurer_id = $1 AND plan_id IS NOT DISTINCT FROM $2 AND procedure_id = $3 FOR UPDATE`,
+    const atual = (await db.query(`SELECT id, negotiated_price FROM coverage_rules WHERE insurer_id = $1 AND plan_id IS NOT DISTINCT FROM $2 AND procedure_id = $3 FOR UPDATE`,
                                   [insurerId, b.plano_id, r.procedimento_id])).rows[0];
     if (r.seguir_geral) {
       if (!b.plano_id) throw new AppError(422, 'SEM_PLANO', 'Seguir a regra geral só vale para a regra de um plano');
       if (atual) { await db.query(`DELETE FROM coverage_rules WHERE id = $1`, [atual.id]); resumo.removidas++; }
       continue;
     }
+    if (atual && r.coberto && (r.valor ?? null) !== (atual.negotiated_price === null ? null : Number(atual.negotiated_price))
+        && (await db.query(`SELECT 1 FROM coverage_price_history WHERE insurer_id = $1 AND plan_id IS NOT DISTINCT FROM $2 AND procedure_id = $3 LIMIT 1`,
+                           [insurerId, b.plano_id, r.procedimento_id])).rowCount)
+      throw new AppError(422, 'PRECO_COM_ADITIVO', 'Esse preço já tem reajuste com vigência: registre um aditivo com o preço novo e a data de início',
+                         { procedimento_id: r.procedimento_id });
     const vals = [r.coberto, r.coberto && r.exige_autorizacao, r.coberto && r.exige_autorizacao ? r.prazo_autorizacao_dias : 0,
                   r.coberto ? r.coparticipacao : 0, r.coberto ? r.valor ?? null : null, r.obs ?? null];
     if (atual) {
