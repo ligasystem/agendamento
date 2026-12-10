@@ -2506,7 +2506,11 @@ async function main() {
         && (await ck_post(`/items/${ck_it(ck_o.body, '10101012-MAS1')?.id}/waive`, { motivo: 'Paciente não quer a consulta de devolutiva' })).body?.erro?.codigo === 'DEVOLUTIVA_OBRIGATORIA');
   const ck_wv = await ck_post(`/items/${ck_it(ck_o.body, '40304361-LAB')?.id}/waive`, { motivo: 'Exame feito há 15 dias em outro laboratório' });
   check('item dispensado com motivo; etapa em exames', ck_it(ck_wv.body, '40304361-LAB')?.etapa === 'dispensado' && ck_wv.body.etapa === 'em_exames', ck_wv.body?.resumo);
-  check('devolutiva antes do último exame → 422', (await ck_link(ck_o.body, '10101012-MAS1', await ck_book('10101012-MAS1', ck_C0, 960))).body?.erro?.codigo === 'DEVOLUTIVA_ANTES_DOS_EXAMES');
+  // devolutiva num dia antes dos exames (dia 20): o primeiro dia útil, a partir do 14, com horário de mastologia
+  let ck_dv0: any, ck_dia0 = ck_C0;
+  for (let n = 14; n < 20 && !(ck_dv0?.status === 201); n++) { ck_dia0 = weekday(n); if (ck_dia0 < ck_E) ck_dv0 = await ck_book('10101012-MAS1', ck_dia0, 960); }
+  const ck_dv0l = await ck_link(ck_o.body, '10101012-MAS1', ck_dv0);
+  check('devolutiva antes do último exame → 422', ck_dv0l.body?.erro?.codigo === 'DEVOLUTIVA_ANTES_DOS_EXAMES', [ck_dia0, ck_dv0?.body?.erro ?? ck_dv0?.body?.inicio, ck_dv0l.body?.erro]);
   const ck_cons = await ck_book('10101012-MAS1', ck_C, 960, 1);
   const ck_l3 = await ck_link(ck_o.body, '10101012-MAS1', ck_cons);
   check('devolutiva vinculada depois dos exames', ck_it(ck_l3.body, '10101012-MAS1')?.etapa === 'agendado' && ck_l3.body.etapa === 'em_exames', ck_l3.body?.erro ?? ck_l3.body?.resumo);
@@ -4179,7 +4183,7 @@ async function main() {
          AND NOT EXISTS (SELECT 1 FROM insurer_payment_items x WHERE x.financial_record_id = f.id) AND NOT EXISTS (SELECT 1 FROM claim_denials d WHERE d.financial_record_id = f.id)
        LIMIT 1`))[0];
     await q1(`UPDATE financial_records f SET billed_at = now() - interval '30 days' FROM appointments a WHERE a.id = f.appointment_id AND a.protocol = $1`, [parada?.protocol]);
-    await q1(`UPDATE claim_denials SET appeal_deadline = current_date + 2 WHERE id = $1`, [gMan.body.id]);
+    await q1(`UPDATE claim_denials SET appeal_deadline = $2::date + 2 WHERE id = $1`, [gMan.body.id, today()]);   // dia do hospital, não o current_date (UTC) do banco
     const pn = await call('faturamento', 'GET', '/api/v1/faturamento/painel');
     const pu = pn.body?.por_convenio?.find((c: any) => c.id === uni.id);
     const somaEtapas = (x: any) => Math.round(Object.values(x.etapas).reduce((s: number, e: any) => s + e.valor, 0) * 100) / 100;
