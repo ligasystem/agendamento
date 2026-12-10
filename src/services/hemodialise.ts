@@ -96,7 +96,7 @@ async function estadoMaquinas(db: Db) {
             (SELECT s.id FROM dialysis_sessions s WHERE s.machine_id = m.id AND s.status IN ('concluida','interrompida') AND s.disinfected_at IS NULL
               ORDER BY s.finished_at DESC LIMIT 1) AS sem_desinfeccao,
             (SELECT max(s.disinfected_at) FROM dialysis_sessions s WHERE s.machine_id = m.id) AS ultima_desinfeccao,
-            (SELECT count(*)::int FROM dialysis_sessions s WHERE s.machine_id = m.id AND s.session_date > current_date - 30) AS sessoes_30_dias
+            (SELECT count(*)::int FROM dialysis_sessions s WHERE s.machine_id = m.id AND s.session_date > (now() AT TIME ZONE (SELECT timezone FROM tenants WHERE id = current_tenant()))::date - 30) AS sessoes_30_dias
        FROM dialysis_machines m ORDER BY m.status = 'inativa', m.dedicated DESC, m.code`);
   return rows.map((m: any) => ({
     id: m.id, codigo: m.code, modelo: m.model, serie: m.serial, dedicada: m.dedicated, situacao: m.status, nota: m.status_note,
