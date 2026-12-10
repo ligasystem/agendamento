@@ -1577,13 +1577,15 @@ const loadPayables = run(async () => {
       : t.dias_para_vencer !== null && t.dias_para_vencer <= 7 ? `<div class="sub">${t.dias_para_vencer === 0 ? 'vence hoje' : `em ${t.dias_para_vencer} dia(s)`}</div>` : ''}`],
     ['Conta', (t) => `${esc(t.descricao)}${t.parcelas > 1 ? ` <span class="muted">(${t.parcela}/${t.parcelas})</span>` : ''}
       <div class="sub">${CATEGORIA_CONTA[t.categoria]}${t.fornecedor ? ` · ${esc(t.fornecedor.nome)}` : ''}${t.documento ? ` · ${esc(t.documento)}` : ''}</div>`],
-    ['Valor', (t) => `<b>${brl(t.valor)}</b>`],
+    ['Valor', (t) => `<b>${brl(t.valor)}</b>${t.bruto ? `<div class="sub">bruto ${brl(t.bruto)} · retido ${t.retencoes.map((x) => `${RET_NOME[x.tributo]} ${brl(x.valor)}`).join(', ')}</div>` : ''}${
+      t.guia_retencao ? `<div class="sub">guia de ${RET_NOME[t.guia_retencao.tributo]} ${mmaaBR(t.guia_retencao.competencia)}</div>` : ''}`],
     ['Situação', (t) => `${badge(t.situacao)}${t.pagamento ? `<div class="sub">${brl(t.pagamento.valor)} em ${diaBR(t.pagamento.data)} · ${esc(FORMA_PAG.find((f) => f[0] === t.pagamento.forma)?.[1] ?? t.pagamento.forma)}${t.pagamento.comprovante ? ` · ${esc(t.pagamento.comprovante)}` : ''}</div>` : ''}
       ${t.motivo_cancelamento ? `<div class="sub">${esc(t.motivo_cancelamento)}</div>` : ''}`],
     ['', (t) => t.situacao === 'aberto' ? `<div class="actions"><button class="sm" data-cp-pag="${t.id}">Pagar</button>${state.me?.papel === 'admin'
       ? `<button class="sm" data-cp-can="${t.id}">Cancelar</button>` : ''}</div>` : ''],
   ], r.titulos);
 
+  loadWithholdings();
   const acao = (attr, fn) => document.querySelectorAll(`[${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadPayables(); }));
   acao('data-cp-ped', async (id) => {
     const p = cpCache.pedidos_sem_titulo.find((x) => x.id === id);
@@ -1622,11 +1624,47 @@ $('#cpNova').onclick = run(async () => {
     { name: 'documento', label: 'Documento: NF, boleto, contrato (opcional)' },
     { name: 'valor', label: 'Valor total (R$)', type: 'number', step: '0.01', required: true },
     { name: 'vencimento', label: 'Vencimento (1ª parcela)', type: 'date', required: true },
-    { name: 'parcelas', label: 'Parcelas', type: 'number', value: '1' }]);
+    { name: 'parcelas', label: 'Parcelas', type: 'number', value: '1' },
+    { name: 'emissao', label: 'Emissão da nota (opcional)', type: 'date' },
+    { name: 'irrf', label: 'Retenção IRRF % (serviço PJ, ex.: 1,5)', type: 'number', step: '0.01' },
+    { name: 'csrf', label: 'Retenção PIS/COFINS/CSLL % (ex.: 4,65)', type: 'number', step: '0.01' },
+    { name: 'inss', label: 'Retenção INSS % (cessão de mão de obra, ex.: 11)', type: 'number', step: '0.01' },
+    { name: 'iss', label: 'Retenção ISS % (conforme o município)', type: 'number', step: '0.01' }]);
   if (!f) return;
+  const retencoes = Object.fromEntries(['irrf', 'csrf', 'inss', 'iss'].filter((k) => Number(f[k]) > 0).map((k) => [k, Number(f[k])]));
   const r = await api('POST', '/payables', { descricao: f.descricao, categoria: f.categoria, fornecedor_id: f.fornecedor_id || undefined, documento: f.documento || undefined,
-    valor: reaisCampo(f.valor), vencimento: f.vencimento, parcelas: Number(f.parcelas) || 1 });
-  toast(`${r.titulos.length} título(s) lançado(s)`); loadPayables();
+    valor: reaisCampo(f.valor), vencimento: f.vencimento, parcelas: Number(f.parcelas) || 1, emissao: f.emissao || undefined,
+    retencoes: Object.keys(retencoes).length ? retencoes : undefined });
+  const t = r.titulos[0], disp = r.retencoes_dispensadas ?? [];
+  toast(t.bruto ? `Título lançado pelo líquido ${brl(t.valor)} (bruto ${brl(t.bruto)}; retido ${brl(t.bruto - t.valor)})` : `${r.titulos.length} título(s) lançado(s)`);
+  if (disp.length) toast(`Retenção dispensada (até R$ 10): ${disp.map((d) => `${RET_NOME[d.tributo]} ${brl(d.valor)}`).join(', ')}`);
+  loadPayables();
+});
+
+// ------------------------------------------------------------------ retenções na fonte e guias (ADR-081)
+const RET_NOME = { irrf: 'IRRF', csrf: 'PIS/COFINS/CSLL', inss: 'INSS', iss: 'ISS' };
+let retCache = null;
+const loadWithholdings = run(async () => {
+  if (!$('#cpRetComp').value) { const d = new Date(`${today().slice(0, 7)}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); $('#cpRetComp').value = d.toISOString().slice(0, 7); }
+  const r = retCache = await api('GET', `/payables/withholdings?competencia=${$('#cpRetComp').value}`);
+  $('#cpRetResumo').innerHTML = `<div><b>${brl(r.total_retido)}</b>retido na competência</div><div class="${r.total_pendente ? 'err' : ''}"><b>${brl(r.total_pendente)}</b>sem guia</div>
+    <div><b>${brl(r.aguardando_pagamento.valor)}</b>IRRF/CSRF de notas a pagar (${r.aguardando_pagamento.notas})</div>`;
+  $('#cpRetList').innerHTML = table([
+    ['Tributo', (t) => `<b>${esc(t.nome)}</b><div class="sub">${esc(t.guia)}${t.codigo ? ` ${t.codigo}` : ''} · pelo mês ${t.fato === 'pagamento' ? 'do pagamento' : 'da emissão'}</div>`],
+    ['Notas', (t) => t.notas], ['Retido', (t) => brl(t.retido)], ['Sem guia', (t) => (t.pendente ? `<b>${brl(t.pendente)}</b> (${t.notas_pendentes})` : '—')],
+    ['Guias', (t) => t.guias.map((g) => `${esc(g.documento)} · ${brl(g.valor)} · vence ${diaBR(g.vencimento)} ${badge(g.situacao)}`).join('<br>') || '—'],
+  ], r.tributos);
+  $('#cpRetGerar').disabled = !r.total_pendente;
+});
+$('#cpRetComp').onchange = () => loadWithholdings();
+$('#cpRetCsv').onclick = run(async () => baixarCsv(`/payables/withholdings.csv?competencia=${$('#cpRetComp').value}`));
+$('#cpRetGerar').onclick = run(async () => {
+  const comp = $('#cpRetComp').value, pend = retCache.tributos.filter((t) => t.pendente > 0);
+  const f = await ask(`Guias de retenção ${mmaaBR(comp)}`, '<p class="muted">Um título de impostos por tributo, com as notas ainda sem guia. Vencimento sugerido: dia 20 (federais) e dia 10 (ISS) do mês seguinte, antecipado no fim de semana; confira feriados e o calendário do município.</p>',
+    pend.map((t) => ({ name: t.tributo, label: `${t.nome}: ${brl(t.pendente)} · vencimento`, type: 'date', value: t.vencimento_padrao, required: true })));
+  if (!f) return;
+  const r = await api('POST', '/payables/withholdings/guides', { competencia: comp, tributos: pend.map((t) => t.tributo), vencimentos: f });
+  toast(`${r.guias.length} guia(s) lançada(s) em contas a pagar · ${brl(r.total)}`); loadPayables();
 });
 
 // ------------------------------------------------------------------ retorno de convênio
@@ -5207,9 +5245,13 @@ $('#hnApurar').onclick = run(async () => {
   const comp = $('#hnComp').value || today().slice(0, 7);
   const [a, m] = comp.split('-').map(Number), venc = new Date(Date.UTC(a, m, 10)).toISOString().slice(0, 10);
   const f = await ask(`Apurar honorários de ${mmaaBR(comp)}`, '<p class="muted">Lança um título em contas a pagar por profissional com valor a receber. Quem já foi apurado no mês fica de fora.</p>',
-                      [{ name: 'vencimento', label: 'Vencimento dos títulos', type: 'date', value: venc, required: true }]);
+                      [{ name: 'vencimento', label: 'Vencimento dos títulos', type: 'date', value: venc, required: true },
+                       { name: 'irrf', label: 'Retenção IRRF % (médico PJ; vazio se PF ou sem retenção)', type: 'number', step: '0.01' },
+                       { name: 'csrf', label: 'Retenção PIS/COFINS/CSLL %', type: 'number', step: '0.01' },
+                       { name: 'iss', label: 'Retenção ISS %', type: 'number', step: '0.01' }]);
   if (!f) return;
-  const r = await api('POST', '/honorarios/apuracoes', { competencia: comp, vencimento: f.vencimento });
+  const retencoes = Object.fromEntries(['irrf', 'csrf', 'iss'].filter((k) => Number(f[k]) > 0).map((k) => [k, Number(f[k])]));
+  const r = await api('POST', '/honorarios/apuracoes', { competencia: comp, vencimento: f.vencimento, retencoes: Object.keys(retencoes).length ? retencoes : undefined });
   toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
 });
 

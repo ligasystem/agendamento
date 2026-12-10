@@ -38,7 +38,7 @@ export const CHAVES = {
   despesa_utilidades: 'Despesa: água, luz e telefone', despesa_impostos: 'Despesa: impostos e taxas', despesa_pessoal: 'Despesa: pessoal',
   despesa_outros: 'Despesa: outros', despesas_financeiras: 'Despesas financeiras (juros)', receitas_financeiras: 'Receitas financeiras (descontos)',
   depreciacao_despesa: 'Despesa de depreciação', depreciacao_acumulada: 'Depreciação acumulada',
-  tributos_retidos: 'Tributos retidos na fonte a compensar',
+  tributos_retidos: 'Tributos retidos na fonte a compensar', retencoes_recolher: 'Tributos retidos de terceiros a recolher',
 } as const;
 type Chave = keyof typeof CHAVES;
 const GRUPOS: Record<string, string> = { 1: 'Ativo', 2: 'Passivo', 3: 'Patrimônio líquido', 4: 'Receitas', 5: 'Custos e despesas' };
@@ -56,6 +56,7 @@ const PLANO_PADRAO: [string, string, Chave?, boolean?][] = [
   ['1.2.01.003', '(-) Depreciação acumulada', 'depreciacao_acumulada', true],
   ['2', 'Passivo'], ['2.1', 'Passivo circulante'], ['2.1.01', 'Fornecedores'], ['2.1.01.001', 'Fornecedores', 'fornecedores'],
   ['2.1.02', 'Obrigações trabalhistas'], ['2.1.02.001', 'Salários a pagar'], ['2.1.03', 'Obrigações fiscais'], ['2.1.03.001', 'Impostos a recolher'],
+  ['2.1.03.002', 'Tributos retidos de terceiros a recolher', 'retencoes_recolher'],
   ['3', 'Patrimônio líquido'], ['3.1', 'Capital social'], ['3.1.01', 'Capital'], ['3.1.01.001', 'Capital social integralizado'],
   ['3.2', 'Resultados'], ['3.2.01', 'Lucros ou prejuízos'], ['3.2.01.001', 'Lucros ou prejuízos acumulados'],
   ['4', 'Receitas'], ['4.1', 'Receita de serviços hospitalares'], ['4.1.01', 'Serviços de saúde'], ['4.1.01.001', 'Receita de convênios', 'receita_convenios'],
@@ -383,12 +384,16 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
   const ini = `${ord[0]}-01`, fim = fimDoMes(ord[ord.length - 1]);
   const fatos: Fato[] = [];
   const { rows: prov } = await db.query(
-    `SELECT p.id, p.category, p.description, p.amount::float AS amount, p.due_date::text AS d, s.name AS fornecedor, p.installment, p.installments
+    `SELECT p.id, p.category, p.description, p.amount::float AS amount, p.gross_amount::float AS gross, p.withholding_tax, p.due_date::text AS d,
+            s.name AS fornecedor, p.installment, p.installments
        FROM payables p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.status <> 'cancelado' AND p.due_date BETWEEN $1 AND $2 ORDER BY p.due_date`, [ini, fim]);
   for (const p of prov) {
     const parc = p.installments > 1 ? ` (${p.installment}/${p.installments})` : '';
-    fatos.push({ origem: 'contas_pagar_provisao', ref: p.id, data: p.d, historico: `Provisão: ${p.description}${parc}${p.fornecedor ? ` · ${p.fornecedor}` : ''}`,
-      partidas: [[CAT_CHAVE[p.category], p.amount, 'D'], ['fornecedores', p.amount, 'C']] });
+    // nota com retenção: despesa pelo bruto, fornecedor pelo líquido e o retido a recolher; guia de retenção: baixa o a recolher (ADR-081)
+    const partidas: Fato['partidas'] = p.withholding_tax ? [['retencoes_recolher', p.amount, 'D'], ['fornecedores', p.amount, 'C']]
+      : p.gross ? [[CAT_CHAVE[p.category], p.gross, 'D'], ['fornecedores', p.amount, 'C'], ['retencoes_recolher', r2(p.gross - p.amount), 'C']]
+      : [[CAT_CHAVE[p.category], p.amount, 'D'], ['fornecedores', p.amount, 'C']];
+    fatos.push({ origem: 'contas_pagar_provisao', ref: p.id, data: p.d, historico: `Provisão: ${p.description}${parc}${p.fornecedor ? ` · ${p.fornecedor}` : ''}`, partidas });
   }
   const { rows: pagos } = await db.query(
     `SELECT p.id, p.description, p.amount::float AS amount, p.paid_amount::float AS paid, p.paid_on::text AS d, p.payment_method

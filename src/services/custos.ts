@@ -98,7 +98,7 @@ export async function desativarCentro(db: Db, ctx: Ctx, id: string) {
 }
 
 export async function ratear(db: Db, ctx: Ctx, payableId: string, b: z.infer<typeof rateioSchema>) {
-  const { rows: [p] } = await db.query(`SELECT id, status, amount, description FROM payables WHERE id = $1 FOR UPDATE`, [payableId]);
+  const { rows: [p] } = await db.query(`SELECT id, status, coalesce(gross_amount, amount) AS amount, description FROM payables WHERE id = $1 FOR UPDATE`, [payableId]);
   if (!p) throw notFound('Conta a pagar');
   if (p.status === 'cancelado') throw new AppError(422, 'CONTA_CANCELADA', 'Conta cancelada não entra no custo');
   const ids = b.rateio.map((x) => x.centro_id);
@@ -134,11 +134,11 @@ export async function relatorio(db: Db, ctx: Ctx, q: z.infer<typeof competenciaS
   const dep = await depreciacaoCompetencia(db, q.competencia);
 
   const [{ rows: desp }, { rows: semRateio }, { rows: baixas }, { rows: ats }, { rows: rec }, { rows: itensProc }] = await Promise.all([
-    db.query(`SELECT a.cost_center_id AS centro, sum(p.amount * a.percent / 100)::float AS valor
+    db.query(`SELECT a.cost_center_id AS centro, sum(coalesce(p.gross_amount, p.amount) * a.percent / 100)::float AS valor
                 FROM payables p JOIN payable_allocations a ON a.payable_id = p.id
-               WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2 GROUP BY 1`, [ini, fim]),
-    db.query(`SELECT count(*)::int AS n, coalesce(sum(p.amount), 0)::float AS valor FROM payables p
-               WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2
+               WHERE p.status <> 'cancelado' AND p.withholding_tax IS NULL AND p.due_date >= $1 AND p.due_date < $2 GROUP BY 1`, [ini, fim]),
+    db.query(`SELECT count(*)::int AS n, coalesce(sum(coalesce(p.gross_amount, p.amount)), 0)::float AS valor FROM payables p
+               WHERE p.status <> 'cancelado' AND p.withholding_tax IS NULL AND p.due_date >= $1 AND p.due_date < $2
                  AND NOT EXISTS (SELECT 1 FROM payable_allocations a WHERE a.payable_id = p.id)`, [ini, fim]),
     db.query(`SELECT m.inventory_item_id AS item, i.name, m.quantity::float AS qtd, r.kind::text AS sala
                 FROM inventory_movements m JOIN inventory_items i ON i.id = m.inventory_item_id
@@ -248,12 +248,12 @@ export async function realizadoDireto(db: Db, ctx: Ctx, competencias: string[]) 
   const preco = await custoMedio(db);
   const deps = await depreciacaoCompetencias(db, ord);
   const { rows: desp } = await db.query(
-    `SELECT to_char(p.due_date, 'YYYY-MM') AS comp, a.cost_center_id AS centro, sum(p.amount * a.percent / 100)::float AS valor
+    `SELECT to_char(p.due_date, 'YYYY-MM') AS comp, a.cost_center_id AS centro, sum(coalesce(p.gross_amount, p.amount) * a.percent / 100)::float AS valor
        FROM payables p JOIN payable_allocations a ON a.payable_id = p.id
-      WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2 GROUP BY 1, 2`, [ini, fim]);
+      WHERE p.status <> 'cancelado' AND p.withholding_tax IS NULL AND p.due_date >= $1 AND p.due_date < $2 GROUP BY 1, 2`, [ini, fim]);
   const { rows: semRateio } = await db.query(
-    `SELECT to_char(p.due_date, 'YYYY-MM') AS comp, count(*)::int AS n, coalesce(sum(p.amount), 0)::float AS valor FROM payables p
-      WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2
+    `SELECT to_char(p.due_date, 'YYYY-MM') AS comp, count(*)::int AS n, coalesce(sum(coalesce(p.gross_amount, p.amount)), 0)::float AS valor FROM payables p
+      WHERE p.status <> 'cancelado' AND p.withholding_tax IS NULL AND p.due_date >= $1 AND p.due_date < $2
         AND NOT EXISTS (SELECT 1 FROM payable_allocations a WHERE a.payable_id = p.id) GROUP BY 1`, [ini, fim]);
   const { rows: baixas } = await db.query(
     `SELECT to_char(m.created_at AT TIME ZONE $3, 'YYYY-MM') AS comp, m.inventory_item_id AS item, i.name, m.quantity::float AS qtd, r.kind::text AS sala
@@ -289,11 +289,11 @@ export async function contasParaRatear(db: Db, _ctx: Ctx, q: z.infer<typeof comp
   const [ano, mes] = q.competencia.split('-').map(Number);
   const ini = `${q.competencia}-01`, fim = new Date(Date.UTC(ano, mes, 1)).toISOString().slice(0, 10);
   const { rows } = await db.query(
-    `SELECT p.id, p.description, p.category, p.amount::float AS valor, p.due_date, p.status, s.name AS fornecedor,
+    `SELECT p.id, p.description, p.category, coalesce(p.gross_amount, p.amount)::float AS valor, p.due_date, p.status, s.name AS fornecedor,
             coalesce(json_agg(json_build_object('codigo', c.code, 'percentual', a.percent::float) ORDER BY a.percent DESC) FILTER (WHERE a.id IS NOT NULL), '[]') AS rateio
        FROM payables p LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN payable_allocations a ON a.payable_id = p.id
        LEFT JOIN cost_centers c ON c.id = a.cost_center_id
-      WHERE p.status <> 'cancelado' AND p.due_date >= $1 AND p.due_date < $2
+      WHERE p.status <> 'cancelado' AND p.withholding_tax IS NULL AND p.due_date >= $1 AND p.due_date < $2
       GROUP BY p.id, s.name ORDER BY (count(a.id) = 0) DESC, p.due_date`, [ini, fim]);
   return { contas: rows.map((r: any) => ({ id: r.id, descricao: r.description, categoria: r.category, fornecedor: r.fornecedor, valor: r.valor,
                                             vencimento: r.due_date instanceof Date ? r.due_date.toISOString().slice(0, 10) : String(r.due_date).slice(0, 10),

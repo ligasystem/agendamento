@@ -52,6 +52,7 @@ import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } fro
 import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, listaComplementosSchema, listarComplementos, registrarComplementos } from '../services/complementos.js';
 import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
 import * as hon from '../services/honorarios.js';
+import * as ret from '../services/retencoes.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -806,6 +807,19 @@ api.post('/payables/from-order/:id', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = doPedidoSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => lancarDoPedido(db, req.ctx, id, b)));
+}));
+// retenções na fonte das notas de serviço e guias de recolhimento (ADR-081); antes de /payables/:id
+api.get('/payables/withholdings', allow('faturamento'), h(async (req, res) => {
+  const q = ret.listaRetencoesSchema.parse(req.query);
+  res.json(await tx(req, (db) => ret.listarRetencoes(db, req.ctx, q)));
+}));
+api.get('/payables/withholdings.csv', allow('faturamento'), h(async (req, res) => {
+  const q = ret.listaRetencoesSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.retencoesPagarCsv(db, req.ctx, q.competencia)));
+}));
+api.post('/payables/withholdings/guides', allow('faturamento'), h(async (req, res) => {
+  const b = ret.gerarGuiasSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ret.gerarGuias(db, req.ctx, b)));
 }));
 api.post('/payables/:id/pay', allow('faturamento'), h(async (req, res) => {
   const id = uuidParam(req);
