@@ -49,6 +49,7 @@ import {
 } from '../services/convenios.js';
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
 import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } from '../services/margemConvenio.js';
+import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, listaComplementosSchema, listarComplementos, registrarComplementos } from '../services/complementos.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -962,6 +963,20 @@ api.get('/faturamento/margem', allow('faturamento'), h(async (req, res) => {
 api.post('/faturamento/margem/simulacao', allow('faturamento'), h(async (req, res) => {
   const b = simulacaoSchema.parse(req.body);
   res.json(await tx(req, (db) => simularReajuste(db, req.ctx, b)));
+}));
+// cobrança complementar de reajuste (ADR-077)
+api.get('/faturamento/complementos', allow('faturamento'), h(async (req, res) => {
+  const q = listaComplementosSchema.parse(req.query);
+  res.json(await tx(req, (db) => listarComplementos(db, req.ctx, q)));
+}));
+api.post('/faturamento/complementos', allow('faturamento'), h(async (req, res) => {
+  const b = complementoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => registrarComplementos(db, req.ctx, b)));
+}));
+api.post('/faturamento/complementos/:id/cancel', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = cancelarComplementoSchema.parse(req.body);
+  res.json(await tx(req, (db) => cancelarComplemento(db, req.ctx, id, b)));
 }));
 api.get('/faturamento/margem.csv', allow('faturamento'), h(async (req, res) => {
   const q = exp.margemCsvSchema.parse(req.query);

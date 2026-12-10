@@ -146,6 +146,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
     - Contas ainda não faturadas são atualizadas. As faturadas com o preço antigo aparecem com a diferença, para cobrança complementar.
     - Aditivo com vigência futura pode ser cancelado. A auditoria de contas compara com o preço vigente.
     - O simulador de reajuste registra o cenário como aditivo. Ver ADR-076.
+  - **Cobrança complementar:** a conta faturada e em lote com o preço de antes do aditivo ganha o complemento (preço vigente − cobrado).
+    - O valor da conta sobe para o preço novo, então saldo a receber, painel e margem já contam com ele.
+    - A diferença vai à operadora numa guia própria, no lote TISS complementar, citando a guia original.
+    - O demonstrativo soma as duas guias da conta. Ver ADR-077.
 - **Retorno de convênio:** o faturamento registra o demonstrativo de pagamento da operadora (número, data e crédito)
   com o valor pago em cada atendimento; o que veio a menos pode virar glosa na hora. Saldo a receber = faturado − pago −
   glosa não recuperada, por convênio e por idade (até 30, 31–60, 61–90, mais de 90 dias). Estorno só pelo admin. Ver ADR-018.

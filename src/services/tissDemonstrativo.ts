@@ -88,13 +88,21 @@ export async function importarDemonstrativo(db: Db, ctx: Ctx, b: z.infer<typeof 
         ORDER BY k.chave, k.em DESC`,
       [conv.id, lidas.map((l) => l.guia), lidas.map((l) => l.guia_operadora).filter(Boolean)]);
     const porChave = new Map(contas.map((c) => [c.chave, c]));
-    const vistas = new Set<string>();
+    // guia original e guia de cobrança complementar (ADR-077) da mesma conta: os valores se somam na primeira
+    const primeira = new Map<string, any>();
+    const daConta = new Map<any, any>();
     for (const l of lidas) {
       const c = porChave.get(l.guia) ?? (l.guia_operadora ? porChave.get(`op:${l.guia_operadora}`) : undefined);
       if (!FINAL.has(l.situacao)) { l.motivo = `Guia ${SITUACAO[l.situacao] ?? `situação ${l.situacao}`}: entra num próximo demonstrativo`; continue; }
       if (!c) { l.motivo = 'Nenhuma conta faturada deste convênio com esta guia'; continue; }
-      if (vistas.has(c.id)) { l.motivo = 'Guia repetida no demonstrativo'; continue; }
-      vistas.add(c.id);
+      const p = primeira.get(c.id);
+      if (!p) { primeira.set(c.id, l); daConta.set(l, c); continue; }
+      if (p.guia === l.guia) { l.motivo = 'Guia repetida no demonstrativo'; continue; }
+      p.informado = r2(p.informado + l.informado); p.liberado = r2(p.liberado + l.liberado); p.glosado = r2(p.glosado + l.glosado);
+      p.glosas = [...new Map([...p.glosas, ...l.glosas].map((g: any) => [g.codigo, g])).values()];
+      l.motivo = `Somada à guia ${p.guia}, da mesma conta`;
+    }
+    for (const [l, c] of daConta) {
       const saldo = await saldoAReceber(db, c.id);
       l.conta = { id: c.id, protocolo: c.protocol, paciente: c.paciente, saldo };
       if (saldo <= 0.004) { l.motivo = 'Conta já quitada'; continue; }

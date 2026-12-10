@@ -31,7 +31,7 @@ const CONTAS = `
     JOIN insurers i ON i.id = f.insurer_id AND i.kind = 'convenio'
     JOIN appointments a ON a.id = f.appointment_id JOIN patients p ON p.id = f.patient_id
     LEFT JOIN LATERAL (SELECT b.status, b.batch_number, b.protocol_date, b.created_at FROM tiss_batch_items it JOIN tiss_batches b ON b.id = it.batch_id
-                        WHERE it.financial_record_id = f.id AND it.active ORDER BY b.created_at DESC LIMIT 1) l ON true
+                        WHERE it.financial_record_id = f.id AND it.active AND it.complement_id IS NULL ORDER BY b.created_at DESC LIMIT 1) l ON true
     LEFT JOIN LATERAL (SELECT sum(pi.paid_amount) AS pago, max(ip.credit_date) AS ultimo_credito FROM insurer_payment_items pi
                          JOIN insurer_payments ip ON ip.id = pi.payment_id AND ip.status = 'registrado' WHERE pi.financial_record_id = f.id) pg ON true
     LEFT JOIN LATERAL (SELECT sum(g.amount) AS glosado, sum(coalesce(g.recovered_amount, 0)) AS recuperado,

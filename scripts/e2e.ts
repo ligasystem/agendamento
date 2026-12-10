@@ -4583,6 +4583,93 @@ async function main() {
       await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
       const r = await c.query(`SELECT (SELECT count(*) FROM coverage_price_history)::int + (SELECT count(*) FROM insurer_price_amendments)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga aditivos nem preços', adVida === 0, adVida);
+
+    section('98v. Cobrança complementar de reajuste: complemento da conta em lote, lote complementar no XSD, absorção no relote e demonstrativo somando as guias');
+    const cpConta = contaA?.id as string;
+    const cpPost = (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/faturamento/complementos', b);
+    const cpV = async (id: string) => Number((await q1(`SELECT amount_expected FROM financial_records WHERE id = $1`, [id]))[0]?.amount_expected);
+    const cpLista = async (qs = '') => (await call('faturamento', 'GET', `/api/v1/faturamento/complementos?convenio_id=${BRAD}${qs}`)).body;
+    const cpProntas = async () => (await call('faturamento', 'GET', `/api/v1/tiss/faturamento?convenio_id=${BRAD}`)).body;
+    const cpCancel = (id: string, motivo = 'Operadora pediu para refaturar') => call('faturamento', 'POST', `/api/v1/faturamento/complementos/${id}/cancel`, { motivo });
+    check('recepção não registra complemento → 403; sem contas → 400', (await cpPost({ contas: [cpConta] }, 'recepcao')).status === 403 && (await cpPost({ contas: [] })).status === 400);
+    const cpAntes = ad3F?.valor_conta;
+    const cpL = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', contas: [cpConta] });
+    const cpGuia = cpL.body?.itens?.[0]?.guia;
+    check('conta faturada com o preço de antes do aditivo retroativo vai para um lote de consultas', cpL.status === 201 && cpL.body.total === cpAntes, cpL.body);
+    const cpFora = ad3.body?.contas?.faturadas_preco_antigo?.find((c: any) => c.conta_id !== cpConta && !c.em_lote);
+    const cp1 = await cpPost({ contas: [cpConta, cpFora?.conta_id], aditivo_id: ad3.body?.aditivo?.id });
+    const cpR = cp1.body?.registrados?.[0];
+    check('complemento da conta em lote = preço vigente na data − valor cobrado; a faturada ainda fora de lote é atualizada direto',
+          cp1.status === 201 && cp1.body.registrados.length === 1 && cpR.conta_id === cpConta && cpR.preco_antes === cpAntes && cpR.preco_novo === adP3
+          && cpR.complemento === Math.round((adP3 - cpAntes) * 100) / 100 && cp1.body.total === cpR.complemento
+          && cp1.body.atualizadas.some((x: any) => x.conta_id === cpFora?.conta_id && x.preco_novo === adP3), cp1.body);
+    check('valor das duas contas já no preço vigente (entra no saldo a receber, painel e margem)', (await cpV(cpConta)) === adP3 && (await cpV(cpFora?.conta_id)) === adP3);
+    const cpDe2 = await cpPost({ contas: [cpConta] });
+    check('pedir de novo: ignorada (complemento aberto fora de lote); aditivo de outro convênio → 422',
+          cpDe2.body?.registrados?.length === 0 && /complemento aberto/.test(cpDe2.body?.ignoradas?.[0]?.motivo ?? '')
+          && (await cpPost({ contas: [contaRm.id], aditivo_id: ad3.body?.aditivo?.id })).body?.erro?.codigo === 'ADITIVO_DE_OUTRO_CONVENIO', cpDe2.body);
+    const cpP = await cpProntas();
+    const cpPr = cpP?.complementos?.find((c: any) => c.complemento?.id === cpR?.id);
+    check('complemento nas prontas para lote, com a guia original e o aditivo; a conta não volta às prontas',
+          cpPr?.valor === cpR?.complemento && cpPr.complemento.guia_original === cpGuia && cpPr.complemento.aditivo === 'AD-98U-3' && !cpP.contas.some((c: any) => c.conta_id === cpConta), cpPr);
+    const cpL2 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', complementar: true, contas: [cpR?.id] });
+    const cpB2 = await xmlLote(cpL2.body?.xml_url ?? '/x'), cpX2 = cpB2.toString('latin1');
+    check('lote complementar válido no XSD: guia nova com o valor da diferença, a guia original citada e o aditivo',
+          cpL2.status === 201 && cpL2.body.complementar === true && cpL2.body.total === cpR.complemento && cpL2.body.itens[0].complemento_id === cpR.id
+          && xsdOk(cpB2) === 'ok' && cpL2.body.itens[0].guia !== cpGuia && cpX2.includes(`<ans:valorProcedimento>${cpR.complemento.toFixed(2)}</ans:valorProcedimento>`)
+          && cpX2.includes(`Cobranca complementar da guia ${cpGuia}`) && cpX2.includes('AD-98U-3'), [cpL2.body, xsdOk(cpB2)]);
+    check('complemento em lote: lista mostra o lote; cancelar → 409', (await cpLista('&situacao=em_lote'))?.complementos?.some((c: any) => c.id === cpR.id && c.lote?.numero === cpL2.body.numero)
+          && (await cpCancel(cpR.id)).body?.erro?.codigo === 'COMPLEMENTO_EM_LOTE');
+    await call('faturamento', 'POST', `/api/v1/tiss/lotes/${cpL2.body.id}/cancelar`, { motivo: 'Refazer o complemento' });
+    const cpC = await cpCancel(cpR.id);
+    check('lote complementar cancelado devolve o complemento; cancelado, o valor da conta volta ao de antes',
+          cpC.status === 200 && cpC.body.situacao === 'cancelado' && (await cpV(cpConta)) === cpAntes && (await cpCancel(cpR.id)).body?.erro?.codigo === 'COMPLEMENTO_ENCERRADO', cpC.body);
+    // complemento pendente e a guia original relotada: ela já sai pelo preço novo e o complemento é absorvido
+    const cp2 = (await cpPost({ contas: [cpConta] })).body?.registrados?.[0];
+    await call('faturamento', 'POST', `/api/v1/tiss/lotes/${cpL.body.id}/cancelar`, { motivo: 'Relote pelo preço novo' });
+    check('guia original fora de lote: o complemento sai das prontas', !(await cpProntas())?.complementos?.some((c: any) => c.complemento?.id === cp2?.id));
+    const cpL4 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', contas: [cpConta] });
+    check('relote da guia original: mesmo número, preço novo, complemento absorvido', cpL4.status === 201 && cpL4.body.itens[0].guia === cpGuia && cpL4.body.total === adP3
+          && cpL4.body.complementos_absorvidos === 1 && (await cpLista('&situacao=absorvido'))?.complementos?.some((c: any) => c.id === cp2?.id), cpL4.body);
+    // outro aditivo retroativo: a conta, agora em lote pelo preço de AD-98U-3, ganha novo complemento
+    const ad4 = await ad({ numero: 'AD-98V-1', vigencia: addD(today(), -5), itens: [{ procedimento_id: ONC1, reajuste_pct: 2 }] });
+    const ad4F = ad4.body?.contas?.faturadas_preco_antigo?.find((c: any) => c.conta_id === cpConta);
+    const cp3 = (await cpPost({ contas: [cpConta], aditivo_id: ad4.body?.aditivo?.id })).body?.registrados?.[0];
+    check('segundo aditivo: novo complemento sobre o preço já cobrado', ad4F?.em_lote === true && cp3?.complemento === ad4F.diferenca && cp3.preco_antes === adP3, [ad4F, cp3]);
+    const cpL5 = await call('faturamento', 'POST', '/api/v1/tiss/lotes', { convenio_id: BRAD, tipo_guia: 'consulta', complementar: true });
+    const cpG5 = cpL5.body?.itens?.find((i: any) => i.complemento_id === cp3?.id)?.guia;
+    check('lote complementar com todas as prontas do convênio', cpL5.status === 201 && !!cpG5 && cpL5.body.total === cp3.complemento, cpL5.body);
+    // demonstrativo da operadora pagando a guia original e a complementar (com glosa de R$ 5 no complemento)
+    const cpSaldo = async () => (await call('faturamento', 'GET', `/api/v1/receivables?situacao=todos&convenio_id=${BRAD}`)).body?.atendimentos?.find((a: any) => a.protocolo === ad3F?.protocolo)?.saldo;
+    const cpS0 = await cpSaldo();   // a conta já teve pagamento/glosa nas seções anteriores: a guia original paga o que falta dela
+    const cpLib = Math.round((cp3.complemento - 5) * 100) / 100, cpLibO = Math.round((cpS0 - cp3.complemento) * 100) / 100;
+    const cpTot = Math.round((adP3 + cp3.complemento) * 100) / 100, cpLibT = Math.round((cpLibO + cpLib) * 100) / 100;
+    const cpDem = demonstrativo('DEM-98V-1', `<ans:demonstrativoAnaliseConta>
+        <ans:cabecalhoDemonstrativo><ans:registroANS>005711</ans:registroANS><ans:numeroDemonstrativo>DEM-98V-1</ans:numeroDemonstrativo>
+          <ans:nomeOperadora>Bradesco</ans:nomeOperadora><ans:numeroCNPJ>11222333000181</ans:numeroCNPJ><ans:dataEmissao>${hojeSP}</ans:dataEmissao></ans:cabecalhoDemonstrativo>
+        <ans:dadosPrestador><ans:dadosContratado><ans:codigoPrestadorNaOperadora>HOSP-778</ans:codigoPrestadorNaOperadora></ans:dadosContratado><ans:CNES>2077485</ans:CNES></ans:dadosPrestador>
+        <ans:dadosConta><ans:dadosProtocolo><ans:numeroLotePrestador>${cpL4.body.numero}</ans:numeroLotePrestador>
+          <ans:numeroProtocolo>202600777</ans:numeroProtocolo><ans:dataProtocolo>2026-12-09</ans:dataProtocolo><ans:situacaoProtocolo>3</ans:situacaoProtocolo>
+          ${guiaDem({ guia: cpGuia, sit: '3', inf: adP3, lib: cpLibO, gl: adP3 - cpLibO > 0.004 ? Math.round((adP3 - cpLibO) * 100) / 100 : undefined, cod: adP3 - cpLibO > 0.004 ? codGl : undefined })}${guiaDem({ guia: cpG5, sit: '3', inf: cp3.complemento, lib: cpLib, gl: 5, cod: codGl })}
+          <ans:valorInformadoProtocolo>${cpTot.toFixed(2)}</ans:valorInformadoProtocolo><ans:valorProcessadoProtocolo>${cpTot.toFixed(2)}</ans:valorProcessadoProtocolo>
+          <ans:valorLiberadoProtocolo>${cpLibT.toFixed(2)}</ans:valorLiberadoProtocolo></ans:dadosProtocolo></ans:dadosConta>
+        <ans:valorInformadoGeral>${cpTot.toFixed(2)}</ans:valorInformadoGeral><ans:valorProcessadoGeral>${cpTot.toFixed(2)}</ans:valorProcessadoGeral>
+        <ans:valorLiberadoGeral>${cpLibT.toFixed(2)}</ans:valorLiberadoGeral><ans:valorGlosaGeral>${(cpTot - cpLibT).toFixed(2)}</ans:valorGlosaGeral>
+      </ans:demonstrativoAnaliseConta>`);
+    const cpPv = (await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: cpDem })).body?.demonstrativos?.[0];
+    const cpG1 = cpPv?.guias?.find((g: any) => g.guia === cpGuia), cpG2 = cpPv?.guias?.find((g: any) => g.guia === cpG5);
+    check('demonstrativo: guia original e complementar da mesma conta se somam (pago e glosa)', cpG1?.acao === 'registrar' && cpG1.liberado === cpLibT && cpS0 > cp3.complemento
+          && cpG1.glosado === Math.round((cpS0 - cpLibT) * 100) / 100 && cpG2?.acao === 'pular' && /Somada à guia/.test(cpG2.motivo), cpPv);
+    const cpCf = await call('faturamento', 'POST', '/api/v1/tiss/demonstrativos', { xml: cpDem, previa: false });
+    check('confirmado: conta quitada (preço novo pago, glosa de R$ 5 no complemento)', cpCf.status === 200 && (await cpSaldo()) === 0, [cpCf.body?.demonstrativos?.[0]?.retorno, cpCf.body?.erro]);
+    await call('faturamento', 'POST', `/api/v1/tiss/lotes/${cpL5.body.id}/cancelar`, { motivo: 'Teste: complemento já recebido' });
+    check('complemento já recebido não pode ser cancelado → 422', (await cpCancel(cp3.id)).body?.erro?.codigo === 'COMPLEMENTO_JA_RECEBIDO');
+    const cpAud = (await q1(`SELECT action FROM audit_logs WHERE entity = 'price_complement'`)).map((e: any) => e.action);
+    check('auditoria: complementos registrados e cancelado', cpAud.filter((x: string) => x === 'complemento_registrado').length >= 3 && cpAud.includes('complemento_cancelado'), cpAud);
+    const cpVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT count(*)::int AS n FROM price_complements`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga complementos', cpVida === 0, cpVida);
   }
 
   section('99. Desempenho: consultas por leitura');
