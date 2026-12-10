@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -5252,6 +5252,68 @@ async function crForm(m) {
   toast(m ? 'Maquininha atualizada' : 'Maquininha cadastrada'); return true;
 }
 $('#crRefresh').onclick = () => loadCards();
+
+// ------------------------------------------------------------------ DMED (ADR-084)
+const loadDmed = run(async () => {
+  if (!$('#dmAno').value) $('#dmAno').value = String(Number(today().slice(0, 4)) - 1);
+  const d = await api('GET', `/dmed?ano=${$('#dmAno').value}`), s = d.resumo;
+  $('#dmResumo').innerHTML = `<div><b>${brl(s.total)}</b>declarado (${s.pagamentos} pagamento(s))</div><div><b>${s.responsaveis}</b>responsável(is) pelo pagamento</div>
+    <div><b>${s.beneficiarios}</b>beneficiário(s) pago(s) por outra pessoa</div><div class="${s.pendencias ? 'err' : ''}"><b>${s.pendencias}</b>pendência(s) · ${brl(s.valor_pendente)}</div>
+    <div><b>${esc(d.declarante.cnpj ?? 'sem CNPJ')}</b>declarante${d.declarante.cnes ? ` · CNES ${esc(d.declarante.cnes)}` : ''}</div>`;
+  $('#dmPend').innerHTML = d.pendencias.length ? table([
+    ['Paciente', (p) => `${esc(p.paciente)}<div class="sub">prontuário ${esc(p.prontuario)}</div>`], ['Pago no ano', (p) => brl(p.valor)], ['Falta', (p) => esc(p.motivo)],
+    ['', (p) => `<button class="sm" data-dm-resp="${esc(p.prontuario)}">Responsável financeiro</button>`],
+  ], d.pendencias) + '<p class="muted small">Complete o CPF ou a data de nascimento no cadastro do paciente, ou informe quem pagou (responsável financeiro).</p>'
+    : '<p class="muted">Nenhuma pendência: o arquivo pode ser gerado.</p>';
+  $('#dmList').innerHTML = d.responsaveis.length ? table([
+    ['Responsável', (r) => `<b>${esc(r.nome)}</b><div class="sub">CPF ${esc(r.cpf)}</div>`],
+    ['Próprio atendimento', (r) => (r.proprio ? brl(r.proprio) : '—')],
+    ['Beneficiários', (r) => r.beneficiarios.map((b) => `${esc(b.nome)} · ${brl(b.valor)}<div class="sub">${b.cpf ? `CPF ${esc(b.cpf)}` : `nascido em ${diaBR(b.nascimento)}`} · prontuário ${esc(b.prontuario)}</div>`).join('') || '—'],
+    ['Total', (r) => `<b>${brl(r.total)}</b>`],
+  ], d.responsaveis) : '<p class="muted">Nenhum pagamento particular no ano.</p>';
+  document.querySelectorAll('[data-dm-resp]').forEach((b) => b.onclick = () => dmResponsavel(b.dataset.dmResp));
+});
+const dmResponsavel = run(async (prontuario) => {
+  if (!prontuario) {
+    const f = await ask('Responsável financeiro', '<p class="muted small">Quem paga os atendimentos particulares do paciente (pais de menor, cônjuge…). Vai na DMED como responsável, com o paciente como beneficiário.</p>',
+      [{ name: 'prontuario', label: 'Prontuário do paciente', required: true }]);
+    if (!f) return; prontuario = f.prontuario;
+  }
+  const v = await api('GET', `/patients/by-record/${encodeURIComponent(prontuario)}/payer`);
+  const f = await ask(`Responsável financeiro de ${v.paciente.nome}`, v.responsavel
+    ? `<p class="muted small">Atual: ${esc(v.responsavel.nome)} · CPF ${esc(v.responsavel.cpf)}${v.responsavel.parentesco ? ` · ${esc(v.responsavel.parentesco)}` : ''}. Para tirar, deixe o nome como REMOVER.</p>`
+    : '<p class="muted small">Sem responsável: quem paga é o próprio paciente.</p>', [
+    { name: 'nome', label: 'Nome completo', value: v.responsavel?.nome ?? '', required: true },
+    { name: 'cpf', label: 'CPF', required: !v.responsavel || undefined }, { name: 'parentesco', label: 'Parentesco (opcional)', value: v.responsavel?.parentesco ?? '' }]);
+  if (!f) return;
+  if (/^remover$/i.test(f.nome)) { await api('DELETE', `/patients/by-record/${encodeURIComponent(prontuario)}/payer`); toast('Responsável financeiro removido'); }
+  else {
+    if (!f.cpf) return toast('Informe o CPF do responsável', true);
+    await api('PUT', `/patients/by-record/${encodeURIComponent(prontuario)}/payer`, { nome: f.nome, cpf: f.cpf, parentesco: f.parentesco || undefined });
+    toast('Responsável financeiro salvo');
+  }
+  if (!$('#tab-dmed').hidden) loadDmed();
+});
+$('#dmRefresh').onclick = () => loadDmed();
+$('#dmAno').onchange = () => loadDmed();
+$('#dmResp').onclick = () => dmResponsavel();
+$('#dmGerar').onclick = run(async () => {
+  const ano = Number($('#dmAno').value);
+  const f = await ask(`DMED ${ano}: gerar o arquivo`, '<p class="muted small">Os dados de quem preenche (RESPO) e o responsável pelo CNPJ perante a Receita não ficam guardados. O arquivo é importado no PGD Dmed, que valida e transmite.</p>', [
+    { name: 'resp_cnpj', label: 'CPF do responsável pelo CNPJ perante a Receita', required: true },
+    { name: 'cpf', label: 'Quem preenche: CPF', required: true }, { name: 'nome', label: 'Quem preenche: nome', required: true },
+    { name: 'ddd', label: 'DDD', required: true }, { name: 'telefone', label: 'Telefone', required: true }, { name: 'email', label: 'E-mail (opcional)' },
+    { name: 'tipo', label: 'Declaração', options: [['N', 'Original'], ['S', 'Retificadora']] }, { name: 'recibo', label: 'Recibo da última entregue (só retificadora)' }]);
+  if (!f) return;
+  const body = { ano, retificadora: f.tipo === 'S', recibo: f.recibo || undefined, responsavel_cnpj_cpf: f.resp_cnpj,
+                 preenchimento: { cpf: f.cpf, nome: f.nome, ddd: f.ddd, telefone: f.telefone, email: f.email || undefined } };
+  const r = await fetch('/api/v1/dmed/file', { method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${state.key}`, 'content-type': 'application/json' } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? `DMED-${ano}.txt`;
+  const href = URL.createObjectURL(await r.blob());
+  Object.assign(document.createElement('a'), { href, download: nome }).click(); setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  toast(`Arquivo ${nome} baixado: ${r.headers.get('x-total-responsaveis')} responsável(is)`);
+});
 $('#crAntecipar').onclick = run(async () => {
   const { maquininhas } = crCache?.mq ?? await api('GET', '/card/acquirers');
   if (!maquininhas.length) return toast('Cadastre uma maquininha antes', 'err');

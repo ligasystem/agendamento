@@ -54,6 +54,7 @@ import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js
 import * as hon from '../services/honorarios.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
+import * as dmed from '../services/dmed.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -808,6 +809,27 @@ api.post('/payables/from-order/:id', allow('faturamento'), h(async (req, res) =>
   const id = uuidParam(req);
   const b = doPedidoSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => lancarDoPedido(db, req.ctx, id, b)));
+}));
+// DMED (ADR-084): responsável financeiro do paciente, prévia do ano e arquivo do PGD
+api.get('/patients/by-record/:prontuario/payer', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  res.json(await tx(req, (db) => dmed.verResponsavel(db, String(req.params.prontuario))));
+}));
+api.put('/patients/by-record/:prontuario/payer', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const b = dmed.responsavelSchema.parse(req.body);
+  res.json(await tx(req, (db) => dmed.definirResponsavel(db, req.ctx, String(req.params.prontuario), b)));
+}));
+api.delete('/patients/by-record/:prontuario/payer', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  res.json(await tx(req, (db) => dmed.removerResponsavel(db, req.ctx, String(req.params.prontuario))));
+}));
+api.get('/dmed', allow('faturamento'), h(async (req, res) => {
+  const { ano } = dmed.anoSchema.parse(req.query);
+  res.json(await tx(req, (db) => dmed.previa(db, req.ctx, ano)));
+}));
+api.post('/dmed/file', allow('faturamento'), h(async (req, res) => {
+  const b = dmed.arquivoSchema.parse(req.body);
+  const out = await tx(req, (db) => dmed.arquivo(db, req.ctx, b));
+  res.set('content-type', 'text/plain; charset=iso-8859-1').set('content-disposition', `attachment; filename="${out.nome}"`)
+     .set('x-total-responsaveis', String(out.responsaveis)).set('x-sha256', out.sha256).send(out.conteudo);
 }));
 // recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
 api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));

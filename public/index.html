@@ -69,6 +69,7 @@
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
+        <button data-tab="dmed" data-apac-fat>DMED</button>
         <button data-tab="contabilidade" data-apac-fat>Contabilidade</button>
         <button data-tab="custos" data-apac-fat>Custos</button>
         <button data-tab="orcamento" data-apac-fat>Orçamento</button>
@@ -538,6 +539,21 @@
         </div>
         <div id="cpRetResumo" class="ld-resumo"></div>
         <div id="cpRetList"></div>
+      </section>
+
+      <section id="tab-dmed" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">Ano-calendário <input type="number" id="dmAno" min="2018" max="2100" style="width:6em"></label>
+          <button id="dmRefresh">Atualizar</button>
+          <button id="dmResp">Responsável financeiro</button>
+          <button id="dmGerar" class="primary">Gerar arquivo do PGD</button>
+        </div>
+        <p class="muted small">Declaração de Serviços Médicos e de Saúde: o que cada pessoa física pagou de atendimento particular no ano (data do pagamento; estornos saem). Quem paga é o responsável financeiro do paciente ou, sem ele, o próprio paciente. Entrega até o último dia útil de fevereiro, importando o arquivo no PGD Dmed da Receita.</p>
+        <div id="dmResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Pendências</h3>
+        <div id="dmPend"></div>
+        <h3 class="mn-h">Responsáveis pelo pagamento</h3>
+        <div id="dmList"></div>
       </section>
 
       <section id="tab-cartoes" class="tab" hidden>

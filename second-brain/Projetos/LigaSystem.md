@@ -213,6 +213,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Retenções na fonte em contas a pagar: nota pelo bruto, título pelo líquido, guias por tributo e competência (complementar), relatório, contabilidade e custos → [[ADR-081 Retenções em contas a pagar]]
 - [x] Recebíveis de cartão: maquininha com taxa e prazo, recebível por parcela, conciliação do crédito, fluxo pelo líquido e contabilidade → [[ADR-082 Recebíveis de cartão]]
 - [x] Antecipação de recebíveis de cartão: simulação, desconto em reais ou taxa ao mês, crédito único conciliado, cancelamento e despesa de antecipação → [[ADR-083 Antecipação de recebíveis de cartão]]
+- [x] DMED: responsável financeiro do paciente (CPF cifrado), prévia do ano com pendências e arquivo no leiaute do PGD Dmed → [[ADR-084 DMED]]
+- [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
 - [x] Chaves de API pelo painel do admin: criar, trocar sem interrupção (transição de até 7 dias) e revogar, com auditoria
 - [x] Troca da chave de cifra de CPF/telefone: `private.pii_rotacionar()` (057) → [[Trocar a chave de cifra de pacientes]]
