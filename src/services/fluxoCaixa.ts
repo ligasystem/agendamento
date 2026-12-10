@@ -60,7 +60,11 @@ export async function fluxoDeCaixa(db: Db, ctx: Ctx, q: z.infer<typeof fluxoSche
   push((await db.query(
     `SELECT to_char(c.received_on, 'YYYY-MM-DD') AS data, 'Cartão ' || m.name AS origem, sum(c.net) AS valor
        FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
-      WHERE c.status = 'recebido' AND c.received_on BETWEEN $1 AND $2 GROUP BY 1, 2`, [de, ate])).rows, 'entrada', 'realizado');
+      WHERE c.status = 'recebido' AND c.advance_id IS NULL AND c.received_on BETWEEN $1 AND $2 GROUP BY 1, 2
+     UNION ALL
+     SELECT to_char(a.received_on, 'YYYY-MM-DD'), 'Antecipação cartão ' || m.name, sum(a.net)
+       FROM card_advances a JOIN card_acquirers m ON m.id = a.acquirer_id
+      WHERE a.status = 'recebida' AND a.received_on BETWEEN $1 AND $2 GROUP BY 1, 2`, [de, ate])).rows, 'entrada', 'realizado');
   push((await db.query(
     `SELECT to_char(paid_on, 'YYYY-MM-DD') AS data, category AS origem, sum(paid_amount) AS valor
        FROM payables WHERE status = 'pago' AND paid_on BETWEEN $1 AND $2 GROUP BY 1, 2`, [de, ate])).rows, 'saida', 'realizado');
@@ -73,9 +77,15 @@ export async function fluxoDeCaixa(db: Db, ctx: Ctx, q: z.infer<typeof fluxoSche
   push((await db.query(
     `SELECT to_char(c.expected_date, 'YYYY-MM-DD') AS data, 'Cartão ' || m.name AS origem, sum(c.net) AS valor
        FROM card_receivables c JOIN card_acquirers m ON m.id = c.acquirer_id
-      WHERE c.status = 'previsto' AND c.expected_date BETWEEN $1 AND $2 GROUP BY 1, 2`, [inicioPrev, ate])).rows, 'entrada', 'previsto');
+      WHERE c.status = 'previsto' AND c.advance_id IS NULL AND c.expected_date BETWEEN $1 AND $2 GROUP BY 1, 2
+     UNION ALL
+     SELECT to_char(a.expected_date, 'YYYY-MM-DD'), 'Antecipação cartão ' || m.name, sum(a.net)
+       FROM card_advances a JOIN card_acquirers m ON m.id = a.acquirer_id
+      WHERE a.status = 'aberta' AND a.expected_date BETWEEN $1 AND $2 GROUP BY 1, 2`, [inicioPrev, ate])).rows, 'entrada', 'previsto');
   const { rows: [cartaoAtrasado] } = await db.query(
-    `SELECT coalesce(sum(net), 0) AS valor, count(*)::int AS qtd FROM card_receivables WHERE status = 'previsto' AND expected_date < $1`, [hoje]);
+    `SELECT coalesce(sum(v), 0) AS valor, count(*)::int AS qtd FROM (
+       SELECT net AS v FROM card_receivables WHERE status = 'previsto' AND advance_id IS NULL AND expected_date < $1
+       UNION ALL SELECT net FROM card_advances WHERE status = 'aberta' AND expected_date < $1) x`, [hoje]);
   const { rows: [pagarAtrasado] } = await db.query(
     `SELECT coalesce(sum(amount), 0) AS valor, count(*)::int AS qtd FROM payables WHERE status = 'aberto' AND due_date < $1`, [hoje]);
 

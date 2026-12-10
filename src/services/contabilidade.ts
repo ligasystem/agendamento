@@ -39,7 +39,7 @@ export const CHAVES = {
   despesa_outros: 'Despesa: outros', despesas_financeiras: 'Despesas financeiras (juros)', receitas_financeiras: 'Receitas financeiras (descontos)',
   depreciacao_despesa: 'Despesa de depreciação', depreciacao_acumulada: 'Depreciação acumulada',
   tributos_retidos: 'Tributos retidos na fonte a compensar', retencoes_recolher: 'Tributos retidos de terceiros a recolher',
-  cartoes_receber: 'Cartões a receber', despesa_cartao: 'Taxas de cartão',
+  cartoes_receber: 'Cartões a receber', despesa_cartao: 'Taxas de cartão', despesa_antecipacao: 'Antecipação de recebíveis de cartão',
 } as const;
 type Chave = keyof typeof CHAVES;
 const GRUPOS: Record<string, string> = { 1: 'Ativo', 2: 'Passivo', 3: 'Patrimônio líquido', 4: 'Receitas', 5: 'Custos e despesas' };
@@ -70,6 +70,7 @@ const PLANO_PADRAO: [string, string, Chave?, boolean?][] = [
   ['5.2.01.003', 'Impostos e taxas', 'despesa_impostos'], ['5.2.01.004', 'Depreciação', 'depreciacao_despesa'], ['5.2.01.005', 'Outras despesas', 'despesa_outros'],
   ['5.3', 'Despesas financeiras'], ['5.3.01', 'Despesas financeiras'], ['5.3.01.001', 'Juros e tarifas bancárias', 'despesas_financeiras'],
   ['5.3.01.002', 'Taxas de cartão', 'despesa_cartao'],
+  ['5.3.01.003', 'Antecipação de recebíveis de cartão', 'despesa_antecipacao'],
 ];
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data no formato AAAA-MM-DD');
@@ -438,16 +439,19 @@ async function pendenciasDe(db: Db, ctx: Ctx, comps: string[]) {
     fatos.push({ origem: 'retencao_convenio', ref: r.ref, data: r.d, historico: `Retenção na fonte: repasse ${r.convenio ?? ''} de ${r.d.split('-').reverse().join('/')}`,
       partidas: [['tributos_retidos', r2(r.v), 'D'], ['bancos', r2(r.v), 'C']] });
   }
-  // crédito da adquirente conciliado no extrato: D bancos (líquido) + D taxas de cartão, C cartões a receber (bruto)
+  // crédito da adquirente conciliado no extrato: D bancos (líquido) + D taxas de cartão, C cartões a receber (bruto);
+  // na antecipação (ADR-083), o desconto vai a despesa financeira de antecipação
   const { rows: liq } = await db.query(
     `SELECT ${REF_RETENCAO} AS ref, l.posted_on::text AS d, l.amount::float AS v, sum(c.gross)::float AS bruto, sum(c.fee)::float AS taxa,
-            string_agg(DISTINCT m.name, ', ') AS maquininha, count(*)::int AS n
+            string_agg(DISTINCT m.name, ', ') AS maquininha, count(*)::int AS n,
+            (SELECT a.discount::float FROM card_advances a WHERE a.bank_line_id = l.id) AS desconto
        FROM bank_statement_lines l JOIN card_receivables c ON c.bank_line_id = l.id JOIN card_acquirers m ON m.id = c.acquirer_id
       WHERE l.match_kind = 'cartao' AND l.posted_on BETWEEN $1 AND $2 GROUP BY l.id`, [ini, fim]);
   for (const c of liq) {
     const partidas: Fato['partidas'] = [['bancos', r2(c.v), 'D'], ['cartoes_receber', r2(c.bruto), 'C']];
+    if (c.desconto > 0) partidas.splice(1, 0, ['despesa_antecipacao', r2(c.desconto), 'D']);
     if (c.taxa > 0) partidas.splice(1, 0, ['despesa_cartao', r2(c.taxa), 'D']);
-    fatos.push({ origem: 'cartao', ref: c.ref, data: c.d, historico: `Crédito de cartão ${c.maquininha}: ${c.n} recebível(is)`, partidas });
+    fatos.push({ origem: 'cartao', ref: c.ref, data: c.d, historico: `${c.desconto !== null ? 'Antecipação' : 'Crédito'} de cartão ${c.maquininha}: ${c.n} recebível(is)`, partidas });
   }
   const deps = await depreciacaoCompetencias(db, ord);
   for (const comp of ord) {

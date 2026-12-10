@@ -48,7 +48,7 @@ O caixa (ADR-042) registra o recebimento particular no cartão como se o dinheir
 
 ## Alternativas consideradas
 - **Importar a agenda da adquirente (arquivo EDI ou API de Stone, Cielo, Rede):** cada uma tem formato e credenciais próprios. A previsão pelo contrato resolve sem integração. O EDI pode vir depois para conferir as taxas.
-- **Antecipação de recebíveis:** muda a data e a taxa depois da venda. O crédito antecipado não casa exato e fica para ajuste manual. Fora do escopo.
+- **Antecipação de recebíveis:** muda a data e a taxa depois da venda. Fora deste escopo; tratada no [[ADR-083 Antecipação de recebíveis de cartão]].
 - **Conciliar com diferença (taxa diferente do contrato):** aceitar diferença esconderia cobrança errada da adquirente. Exige soma exata. A diferença se resolve corrigindo a taxa da maquininha ou com um ajuste no extrato.
 
 ## Consequências

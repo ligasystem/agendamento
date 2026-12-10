@@ -824,6 +824,21 @@ api.get('/card/receivables', allow('faturamento'), h(async (req, res) => {
   const q = car.listaRecebiveisSchema.parse(req.query);
   res.json(await tx(req, (db) => car.listarRecebiveis(db, req.ctx, q)));
 }));
+// antecipação de recebíveis (ADR-083): simular/criar, listar, cancelar a que ainda não foi creditada
+api.get('/card/advances', allow('faturamento'), h(async (req, res) => {
+  const q = car.listaAntecipacoesSchema.parse(req.query);
+  res.json(await tx(req, (db) => car.listarAntecipacoes(db, req.ctx, q)));
+}));
+api.post('/card/advances', allow('faturamento'), h(async (req, res) => {
+  const b = car.antecipacaoSchema.parse(req.body);
+  const r = await tx(req, (db) => car.antecipar(db, req.ctx, b));
+  res.status(r.simulacao ? 200 : 201).json(r);
+}));
+api.post('/card/advances/:id/cancel', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = car.cancelarAntecipacaoSchema.parse(req.body);
+  res.json(await tx(req, (db) => car.cancelarAntecipacao(db, req.ctx, id, b)));
+}));
 // retenções na fonte das notas de serviço e guias de recolhimento (ADR-081); antes de /payables/:id
 api.get('/payables/withholdings', allow('faturamento'), h(async (req, res) => {
   const q = ret.listaRetencoesSchema.parse(req.query);
