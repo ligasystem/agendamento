@@ -12,6 +12,7 @@ import { audit } from './audit.js';
 import { painel, painelSchema } from './painelFaturamento.js';
 import { analiseGlosas, analiseSchema } from './analiseGlosas.js';
 import { extrato, extratoSchema } from './banco.js';
+import { margemPorConvenio, margemSchema } from './margemConvenio.js';
 import { retencoes, periodoSchema, listaSchema, listarLancamentos, balancete, razao, razaoSchema, dre, balanco, balancoSchema } from './contabilidade.js';
 
 export type Arquivo = { nome: string; csv: string; linhas: number };
@@ -175,4 +176,21 @@ export async function balancoCsv(db: Db, ctx: Ctx, q: z.infer<typeof balancoCsvS
   const cols: Coluna<L>[] = [['Grupo', (l) => l.grupo], ['Conta', (l) => l.codigo, 'texto'], ['Nome', (l) => l.nome], ['Nível', (l) => l.nivel], ['Saldo', (l) => l.saldo]];
   await registrar(db, ctx, 'contabil_balanco', { competencia: q.competencia, ate: r.ate }, linhas.length);
   return { nome: `ligasystem-balanco-${q.competencia}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
+}
+
+// ---------------------------------------------------------------- margem por convênio (ADR-074)
+export const margemCsvSchema = margemSchema.and(z.object({ nivel: z.enum(['convenio', 'procedimento', 'convenio_procedimento']).default('convenio') }));
+export async function margemCsv(db: Db, ctx: Ctx, q: z.infer<typeof margemCsvSchema>): Promise<Arquivo> {
+  const r = await margemPorConvenio(db, ctx, q);
+  const valores: Coluna<any>[] = [['Atendimentos', (x) => x.atendimentos], ['Receita prevista', (x) => x.receita_prevista], ['Glosa perdida', (x) => x.glosa_perdida],
+    ['Em disputa', (x) => x.em_disputa], ['Receita líquida', (x) => x.receita_liquida], ['Recebido', (x) => x.recebido], ['Custo', (x) => x.custo],
+    ['Margem', (x) => x.margem], ['Margem (%)', (x) => x.margem_pct], ['Margem se perder a disputa', (x) => x.margem_se_perder_disputa],
+    ['Ticket líquido', (x) => x.ticket_liquido], ['Custo por atendimento', (x) => x.custo_por_atendimento], ['Atendimentos com custo incompleto', (x) => x.atendimentos_sem_custo]];
+  const [linhas, cols]: [any[], Coluna<any>[]] =
+    q.nivel === 'convenio' ? [[...r.por_convenio, { nome: 'TOTAL', registro_ans: null, ...r.total }], [['Convênio', (c) => c.nome], ['Registro ANS', (c) => c.registro_ans, 'texto'], ...valores]]
+    : q.nivel === 'procedimento' ? [r.por_procedimento, [['Código', (p) => p.codigo, 'texto'], ['Procedimento', (p) => p.nome], ['Convênios', (p) => p.convenios.join(', ')], ...valores]]
+    : [r.por_convenio.flatMap((c) => c.procedimentos.map((p) => ({ ...p, convenio: c.nome }))),
+       [['Convênio', (p) => p.convenio], ['Código', (p) => p.codigo, 'texto'], ['Procedimento', (p) => p.nome], ...valores]];
+  await registrar(db, ctx, `margem_${q.nivel}`, { de: r.periodo.de, ate: r.periodo.ate, convenio_id: q.convenio_id ?? null }, linhas.length);
+  return { nome: `ligasystem-margem-${q.nivel.replace('_', '-')}-${r.periodo.de}${r.periodo.de === r.periodo.ate ? '' : `-a-${r.periodo.ate}`}.csv`, csv: paraCsv(cols, linhas), linhas: linhas.length };
 }

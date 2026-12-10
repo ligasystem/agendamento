@@ -4444,6 +4444,45 @@ async function main() {
           fxPrz?.pagamentos === fxDias.length && fxPrz0?.pagamentos === fxPrz.pagamentos && fxPrz.prazo_dias === Math.max(0, fxMed)
           && typeof fxPrz.media_dias === 'number' && fxPrz.conciliados_no_banco >= 3 && /mediana de \d+ pagamento\(s\) em 12 meses, \d+ pela data do banco/.test(fxPrz.base),
           [fxPrz0, fxPrz, fxDias, fxMed]);
+
+    section('98s. Margem por convênio: receita líquida da glosa, custo por absorção do procedimento e margem');
+    const mgComp = today().slice(0, 7);
+    const mg = async (qs: string, key: keyof typeof KEYS = 'faturamento') => call(key, 'GET', `/api/v1/faturamento/margem?${qs}`);
+    check('recepção não vê a margem → 403', (await mg('', 'recepcao')).status === 403);
+    const mgPad = (await mg('')).body;
+    const mgAnt = (() => { const [a, m] = mgComp.split('-').map(Number); return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`; })();
+    check('padrão: a competência anterior (o mês corrente ainda não tem as despesas todas)', mgPad?.periodo?.de === mgAnt && mgPad.periodo.ate === mgAnt, mgPad?.periodo);
+    check('competência final antes da inicial → 400; mais de 12 → 400', (await mg(`de=${mgComp}&ate=${mgAnt}`)).body?.erro?.codigo === 'PERIODO_INVALIDO'
+          && (await mg(`de=${Number(mgComp.slice(0, 4)) - 2}-01&ate=${mgComp}`)).body?.erro?.codigo === 'PERIODO_LONGO');
+    const mgR = (await mg(`de=${mgComp}&ate=${mgComp}`)).body;
+    const [mgN] = await q1(`SELECT count(*)::int AS n FROM appointments a JOIN financial_records f ON f.appointment_id = a.id
+                             WHERE a.status = 'realizado' AND f.status NOT IN ('cancelado','negado') AND to_char((a.start_at AT TIME ZONE 'America/Sao_Paulo')::date, 'YYYY-MM') = $1`, [mgComp]);
+    const mgSoma = (k: string) => Math.round(mgR.por_convenio.reduce((s: number, c: any) => s + c[k], 0) * 100) / 100;
+    check('base: atendimentos realizados da competência; convênios somam o total', mgR?.total?.atendimentos === mgN.n && mgN.n > 0
+          && mgSoma('margem') === mgR.total.margem && mgSoma('custo') === mgR.total.custo && mgSoma('receita_liquida') === mgR.total.receita_liquida, [mgN, mgR?.total]);
+    check('receita líquida = prevista − glosa perdida; margem = líquida − custo; pior caso = margem − em disputa',
+          [mgR.total, ...mgR.por_convenio].every((x: any) => Math.abs(x.receita_liquida - (x.receita_prevista - x.glosa_perdida)) < 0.01
+            && Math.abs(x.margem - (x.receita_liquida - x.custo)) < 0.01 && Math.abs(x.margem_se_perder_disputa - (x.margem - x.em_disputa)) < 0.01), mgR?.total);
+    check('ordenado da pior margem para a melhor, com Particular à parte',
+          mgR.por_convenio.every((c: any, k: number, xs: any[]) => k === 0 || xs[k - 1].margem <= c.margem) && mgR.por_convenio.some((c: any) => c.id === 'particular' && c.nome === 'Particular'), mgR.por_convenio.map((c: any) => [c.nome, c.margem]));
+    const mgCst = (await call('faturamento', 'GET', `/api/v1/costs/report?competencia=${mgComp}`)).body;
+    const mgUni = mgR.por_convenio.find((c: any) => c.id === uni.id);
+    const mgP = mgUni?.procedimentos?.find((p: any) => p.id && mgCst?.procedimentos?.some((x: any) => x.id === p.id && x.custo_estimado > 0));
+    const mgPc = mgCst?.procedimentos?.find((x: any) => x.id === mgP?.id);
+    check('custo do procedimento no convênio = custo estimado da tela de custos × atendimentos', !!mgP && Math.abs(mgP.custo - mgPc.custo_estimado * mgP.atendimentos) < 0.02
+          && mgP.custo_por_atendimento === mgPc.custo_estimado, [mgP, mgPc]);
+    check('Unimed: glosa perdida e em disputa vindas das glosas das contas', mgUni && mgUni.glosa_perdida >= 0 && mgUni.glosa_perdida + mgUni.em_disputa > 0
+          && mgUni.procedimentos.every((p: any, k: number, xs: any[]) => k === 0 || xs[k - 1].margem <= p.margem), mgUni);
+    const mgPart = (await mg(`de=${mgComp}&ate=${mgComp}&convenio_id=particular`)).body;
+    check('filtro Particular: só o particular, recebido = particular pago', mgPart?.por_convenio?.length === 1 && mgPart.por_convenio[0].id === 'particular'
+          && mgPart.total.glosa_perdida === 0 && mgPart.total.recebido <= mgPart.total.receita_prevista, mgPart?.total);
+    check('prejuízo: só procedimentos com margem negativa, do pior ao melhor', mgR.prejuizo.every((p: any, k: number, xs: any[]) => p.margem < 0 && (k === 0 || xs[k - 1].margem <= p.margem)));
+    const xMg = await baixar(`/faturamento/margem.csv?de=${mgComp}&ate=${mgComp}`);
+    const xMgP = await baixar(`/faturamento/margem.csv?de=${mgComp}&ate=${mgComp}&nivel=convenio_procedimento`);
+    check('margem em CSV: por convênio com TOTAL e por convênio e procedimento', xMg.status === 200 && xMg.nome === `ligasystem-margem-convenio-${mgComp}.csv`
+          && xMg.linhas[0][0] === 'Convênio' && xMg.linhas.at(-1)![0] === 'TOTAL' && xMg.total === mgR.por_convenio.length + 1
+          && xMgP.total === mgR.por_convenio.reduce((s: number, c: any) => s + c.procedimentos.length, 0) && xMgP.linhas[0].slice(0, 3).join() === 'Convênio,Código,Procedimento', [xMg.nome, xMg.total, xMgP.total]);
+    check('exportação da margem na auditoria', (await q1(`SELECT 1 FROM audit_logs WHERE entity = 'exportacao' AND entity_id = 'margem_convenio_procedimento'`)).length === 1);
   }
 
   section('99. Desempenho: consultas por leitura');

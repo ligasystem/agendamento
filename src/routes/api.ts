@@ -48,6 +48,7 @@ import {
   criarPlano as criarPlanoConvenio, listarConvenios, planoSchema as planoConvenioSchema, renomearPlano, salvarCobertura,
 } from '../services/convenios.js';
 import { fluxoDeCaixa, fluxoSchema } from '../services/fluxoCaixa.js';
+import { margemPorConvenio, margemSchema } from '../services/margemConvenio.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
   listaEventosSchema, listarEventos, notificarEvento, notificarSchema, notivisaSchema, obterEvento, registrarNotivisa } from '../services/segurancaPaciente.js';
 import { cancelarLimpeza, cancelarLimpezaSchema, concluirLimpeza, concluirLimpezaSchema, gerarRotina, iniciarLimpeza, listaLimpezaSchema,
@@ -951,6 +952,15 @@ api.get('/accounting/reports/income.csv', allow('faturamento'), h(async (req, re
 api.get('/accounting/reports/balance-sheet.csv', allow('faturamento'), h(async (req, res) => {
   const q = exp.balancoCsvSchema.parse(req.query);
   enviarCsv(res, await tx(req, (db) => exp.balancoCsv(db, req.ctx, q)));
+}));
+// margem por convênio e procedimento: receita líquida da glosa menos o custo por absorção (ADR-074)
+api.get('/faturamento/margem', allow('faturamento'), h(async (req, res) => {
+  const q = margemSchema.parse(req.query);
+  res.json(await tx(req, (db) => margemPorConvenio(db, req.ctx, q)));
+}));
+api.get('/faturamento/margem.csv', allow('faturamento'), h(async (req, res) => {
+  const q = exp.margemCsvSchema.parse(req.query);
+  enviarCsv(res, await tx(req, (db) => exp.margemCsv(db, req.ctx, q)));
 }));
 // análise de glosas por motivo, convênio, procedimento e profissional (ADR-068)
 api.get('/faturamento/glosas/analise', allow('faturamento'), h(async (req, res) => {

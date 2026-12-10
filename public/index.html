@@ -61,6 +61,7 @@
         <button data-tab="fatpainel" data-apac-fat>Painel do faturamento</button>
         <button data-tab="glosas" data-apac-fat>Glosas</button>
         <button data-tab="glanalise" data-apac-fat>Análise de glosas</button>
+        <button data-tab="margem" data-apac-fat>Margem por convênio</button>
         <button data-tab="retorno" data-apac-fat>Retorno de convênio</button>
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
@@ -577,6 +578,24 @@
         <div id="gaProf"></div>
         <h3 class="mn-h">Por mês de faturamento</h3>
         <div id="gaMes"></div>
+      </section>
+      <section id="tab-margem" class="tab" hidden>
+        <div class="toolbar">
+          <select id="mgConvenio" aria-label="Convênio"><option value="">Todos os convênios</option></select>
+          <label class="inline">Competência de <input type="month" id="mgDe"></label>
+          <label class="inline">até <input type="month" id="mgAte"></label>
+          <button id="mgRefresh">Atualizar</button>
+          <button id="mgCsv">Baixar planilha</button>
+        </div>
+        <p class="muted small">Atendimentos realizados nas competências. Receita líquida = conta + coparticipação − glosa perdida; custo = custo estimado do procedimento na tela de Custos (material padrão + custo indireto do centro); margem = receita líquida − custo. A glosa em disputa fica à parte, com a margem no pior caso. Ordenado da pior margem para a melhor.</p>
+        <div id="mgAvisos"></div>
+        <div id="mgResumo" class="ld-resumo"></div>
+        <h3 class="mn-h">Por convênio</h3>
+        <div id="mgConv"></div>
+        <h3 class="mn-h">Procedimentos com prejuízo</h3>
+        <div id="mgPrejuizo"></div>
+        <h3 class="mn-h">Por procedimento (todos os convênios)</h3>
+        <div id="mgProc"></div>
       </section>
       <section id="tab-glosas" class="tab" hidden>
         <div class="toolbar">
