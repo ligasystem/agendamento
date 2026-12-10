@@ -704,6 +704,18 @@ const loadFin = run(async () => {
   if (!$('#loteBox').hidden) loadLotes();
 });
 
+// ------------------------------------------------------------------ planilhas (CSV) das telas financeiras (ADR-071)
+async function baixarCsv(path) {
+  const r = await fetch(`/api/v1${path}`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j?.erro?.mensagem ?? `HTTP ${r.status}`), { code: j?.erro?.codigo }); }
+  const nome = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? 'ligasystem.csv';
+  const href = URL.createObjectURL(await r.blob());
+  Object.assign(document.createElement('a'), { href, download: nome }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  toast(`Planilha baixada: ${r.headers.get('x-total-linhas') ?? '?'} linha(s)`);
+}
+const filtrosDe = (pares) => { const qs = new URLSearchParams(); for (const [k, id] of pares) if ($(id).value) qs.set(k, $(id).value); return qs; };
+
 // ------------------------------------------------------------------ TISS: guia SP/SADT e resposta da operadora
 const TISS_STATUS = { gerada: 'gerada (enviar à operadora)', em_analise: 'em análise', autorizada: 'autorizada', autorizada_parcial: 'autorizada parcialmente',
   negada: 'negada', aguardando_justificativa: 'aguardando justificativa', aguardando_documentacao: 'aguardando documentação', cancelada: 'cancelada' };
@@ -1295,6 +1307,7 @@ const loadBillingPanel = run(async () => {
   ], r.por_convenio);
 });
 ['#fpConvenio', '#fpDe', '#fpAte'].forEach((s) => $(s).onchange = loadBillingPanel); $('#fpRefresh').onclick = loadBillingPanel;
+$('#fpCsv').onclick = run(() => baixarCsv(`/faturamento/painel.csv?${filtrosDe([['de', '#fpDe'], ['ate', '#fpAte'], ['convenio_id', '#fpConvenio']])}`));
 
 // ------------------------------------------------------------------ análise de glosas (ADR-068)
 const SUGESTAO_GL = { recorrer: '↩ Recorrer', nao_insistir: '✋ Não insistir', corrigir_na_origem: '🔧 Corrigir na origem' };
@@ -1330,6 +1343,13 @@ const loadDenialAnalysis = run(async () => {
   $('#gaMes').innerHTML = table(cols('Mês', (x) => esc(x.mes.split('-').reverse().join('/'))), r.por_mes);
 });
 ['#gaConvenio', '#gaDe', '#gaAte'].forEach((s) => $(s).onchange = loadDenialAnalysis); $('#gaRefresh').onclick = loadDenialAnalysis;
+$('#gaCsv').onclick = run(async () => {
+  const f = await ask('Baixar planilha da análise de glosas', '<p class="muted small">Mesmo período e convênio da tela.</p>', [{ name: 'dimensao', label: 'Agrupar por',
+    options: [['motivo', 'Motivo (Tabela 38)'], ['convenio', 'Convênio'], ['procedimento', 'Procedimento'], ['profissional', 'Profissional'], ['mes', 'Mês de faturamento']] }]);
+  if (!f) return;
+  const qs = filtrosDe([['de', '#gaDe'], ['ate', '#gaAte'], ['convenio_id', '#gaConvenio']]); qs.set('dimensao', f.dimensao);
+  await baixarCsv(`/faturamento/glosas/analise.csv?${qs}`);
+});
 
 // ------------------------------------------------------------------ recurso de glosa TISS (ADR-066)
 const loadTissAppeals = run(async () => {
@@ -2876,6 +2896,7 @@ const loadAccounting = run(async () => {
     const t = r.total;
     alvo.innerHTML = `<p class="small muted">Impostos retidos na fonte pelos convênios nos repasses conciliados no banco, de ${fmtComp(r.periodo.de)} a ${fmtComp(r.periodo.ate)}.
         Confira com o informe de rendimentos de cada fonte pagadora e compense na apuração.</p>
+      <div class="toolbar"><button class="sm" data-ct-csv="convenio">Baixar planilha por convênio</button><button class="sm" data-ct-csv="creditos">Baixar planilha dos créditos</button></div>
       <div class="ld-resumo"><div><b>${ctMoeda(t.total_retido)}</b>retido em ${t.creditos} crédito(s)</div><div><b>${ctMoeda(t.ir)}</b>IR</div>
         <div><b>${ctMoeda(t.pis_cofins_csll)}</b>PIS/COFINS/CSLL</div><div><b>${ctMoeda(t.iss)}</b>ISS</div><div><b>${ctMoeda(t.outras)}</b>outras</div>
         <div><b>${ctMoeda(t.bruto)}</b>bruto · líquido ${ctMoeda(t.liquido)}</div></div>` + (r.creditos.length ? `<h3 class="mn-h">Por competência e convênio</h3>` + table([
@@ -2887,6 +2908,7 @@ const loadAccounting = run(async () => {
       ['Bruto', (c) => ctMoeda(c.bruto)], ['Retido', (c) => `<b>${ctMoeda(c.total_retido)}</b><div class="sub">${[['IR', c.ir], ['PCC', c.pis_cofins_csll], ['ISS', c.iss], ['outras', c.outras]].filter(([, v]) => v).map(([n, v]) => `${n} ${ctMoeda(v)}`).join(' · ')}</div>`],
       ['Líquido', (c) => ctMoeda(c.liquido)],
     ], r.creditos) : '<p class="muted small">Nenhum repasse conciliado com retenção no período. Na aba Banco, ao conciliar um crédito líquido de convênio, informe as retenções.</p>');
+    alvo.querySelectorAll('[data-ct-csv]').forEach((b) => b.onclick = run(() => baixarCsv(`/accounting/reports/withholdings.csv?de=${r.periodo.de}&ate=${r.periodo.ate}&nivel=${b.dataset.ctCsv}`)));
   } else {
     const r = await api('GET', '/accounting/periods');
     alvo.innerHTML = r.periodos.length ? table([
@@ -4894,7 +4916,7 @@ const loadBank = run(async () => {
   }));
   const conta = $('#bcConta').value;
   $('#bcSemConta').innerHTML = conta ? '' : `<p class="ps-alerta">Nenhuma conta bancária ativa.${admin ? ' Cadastre a conta com o saldo de abertura.' : ' O administrador cadastra as contas.'}</p>`;
-  ['#bcImport', '#bcAuto', '#bcManual'].forEach((s) => { $(s).disabled = !conta; });
+  ['#bcImport', '#bcAuto', '#bcManual', '#bcCsv'].forEach((s) => { $(s).disabled = !conta; });
   if (!conta) { $('#bcExtrato').innerHTML = ''; $('#bcLinhas').innerHTML = ''; return; }
   const e = await api('GET', `/bank/accounts/${conta}/statement?de=${$('#bcDe').value}&ate=${$('#bcAte').value}&situacao=${$('#bcSit').value}`);
   $('#bcExtrato').innerHTML = `<div><b>${brl(e.saldo_inicial)}</b>saldo em ${bcData(e.periodo.de)}</div><div><b>${brl(e.entradas)}</b>entradas</div>
@@ -4947,6 +4969,7 @@ const loadBank = run(async () => {
 });
 ['#bcConta', '#bcDe', '#bcAte', '#bcSit'].forEach((s) => { $(s).onchange = () => loadBank(); });
 $('#bcRefresh').onclick = () => loadBank();
+$('#bcCsv').onclick = run(() => baixarCsv(`/bank/accounts/${$('#bcConta').value}/statement.csv?${filtrosDe([['de', '#bcDe'], ['ate', '#bcAte'], ['situacao', '#bcSit']])}`));
 $('#bcImport').onclick = () => $('#bcArquivo').click();
 $('#bcArquivo').onchange = run(async () => {
   const file = $('#bcArquivo').files[0]; $('#bcArquivo').value = '';

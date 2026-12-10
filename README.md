@@ -370,6 +370,9 @@ rotas em `/api/v1/ligazap`, chave `api_bot_whatsapp`. Passo a passo, regras e o 
   - Também por convênio, procedimento, profissional e mês, com taxa de glosa sobre o faturado e taxa de reversão nos recursos.
   - Para cada motivo, uma sugestão: recorrer (os recursos costumam ser revertidos), não insistir (quase nunca revertem) ou corrigir na origem (glosa administrativa que se repete).
   - Decisão: ADR-068.
+- **Planilhas (CSV):** o botão "Baixar planilha" exporta os mesmos números da tela, prontos para o Excel em pt-BR (separador ";" e vírgula decimal).
+  - Telas: Painel do faturamento, Análise de glosas (por motivo, convênio, procedimento, profissional ou mês), extrato do Banco com a conciliação e as retenções, e Retenções na fonte (por convênio ou crédito a crédito).
+  - Cada exportação fica na auditoria. Decisão: ADR-071.
 
 ## FHIR R4 (leitura da agenda)
 Prontuário, RIS/PACS ou BI leem a agenda em `/fhir/R4`, somente leitura (ADR-061):

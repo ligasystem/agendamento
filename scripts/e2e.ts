@@ -4340,6 +4340,40 @@ async function main() {
     check('relatório: IR, PIS/COFINS/CSLL e ISS retidos por convênio, bruto e líquido', rtRel?.total?.ir === 12.75 && rtRel.total.pis_cofins_csll === 30 && rtRel.total.iss === 9.53
           && rtRel.total.total_retido === 52.28 && rtRel.total.bruto === 850 && rtRel.total.liquido === 797.72 && rtUni?.creditos === 1 && rtUni.competencia === rtComp
           && rtRel.creditos.length === 1 && rtRel.creditos[0].demonstrativos === 'DP-98N-3', rtRel);
+
+    section('98p. Exportação em planilha (CSV): painel do faturamento, análise de glosas, extrato conciliado e retenções');
+    const baixar = async (path: string, key: keyof typeof KEYS = 'faturamento') => {
+      const r = await fetch(`${BASE}/api/v1${path}`, { headers: { authorization: `Bearer ${KEYS[key]}` } });
+      const bytes = new Uint8Array(await r.arrayBuffer()), txt = new TextDecoder().decode(bytes);   // o decoder tira o BOM: confere nos bytes
+      const linhas = txt.replace(/^\uFEFF/, '').split('\r\n').filter(Boolean).map((l) => l.split(';'));
+      return { status: r.status, tipo: r.headers.get('content-type') ?? '', nome: /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? '',
+               total: Number(r.headers.get('x-total-linhas')), bom: bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf, linhas };
+    };
+    check('recepção não baixa as planilhas do faturamento → 403', (await baixar('/faturamento/painel.csv', 'recepcao')).status === 403
+          && (await baixar(`/bank/accounts/${bc_id}/statement.csv`, 'recepcao')).status === 403);
+    const xPn = await baixar(`/faturamento/painel.csv?convenio_id=${uni.id}`);
+    const xPnTot = xPn.linhas.at(-1)!, xPnCab = xPn.linhas[0];
+    check('painel em CSV: cabeçalho, uma linha por convênio e o total, vírgula decimal, BOM e nome com o período', xPn.status === 200 && /text\/csv/.test(xPn.tipo) && xPn.bom
+          && /^ligasystem-painel-faturamento-\d{4}-\d{2}-\d{2}-a-\d{4}-\d{2}-\d{2}\.csv$/.test(xPn.nome) && xPnCab[0] === 'Convênio' && xPn.linhas.length === 3 && xPn.total === 2
+          && xPn.linhas[1][0] === 'Unimed' && xPnTot[0] === 'TOTAL' && xPnTot[2] === xPn.linhas[1][2] && /^\d+(,\d+)?$/.test(xPnTot[2]), [xPn.nome, xPn.tipo, xPn.total, xPn.bom, xPn.linhas.length]);
+    const xGl = await baixar(`/faturamento/glosas/analise.csv?convenio_id=${uni.id}`);
+    const xGl1801 = xGl.linhas.find((l) => l[0] === '1801');
+    check('glosas por motivo em CSV: descrição da Tabela 38 e sugestão', xGl.status === 200 && xGl.linhas[0][0] === 'Código TISS' && xGl1801?.[1] === 'PROCEDIMENTO INVÁLIDO'
+          && !!xGl1801.at(-1)?.includes('vale recorrer'), xGl1801);
+    const xGp = await baixar(`/faturamento/glosas/analise.csv?convenio_id=${uni.id}&dimensao=procedimento`);
+    check('glosas por procedimento em CSV; dimensão inválida → 400', xGp.status === 200 && xGp.linhas[0][0] === 'Código' && xGp.linhas[0].includes('Taxa de glosa (%)') && xGp.linhas.length > 1
+          && (await baixar('/faturamento/glosas/analise.csv?dimensao=paciente')).status === 400, xGp.linhas[0]);
+    const xEx = await baixar(`/bank/accounts/${bc_id}/statement.csv?de=${bc_d(-30)}`);
+    const xExR2 = xEx.linhas.find((l) => l[1] === 'TED UNIMED LIQUIDO'), xExNeg = xEx.linhas.find((l) => l[1] === 'PIX ENVIADO LAUDOS LTDA');
+    check('extrato em CSV: saída negativa como número (sem apóstrofo) e repasse com bruto e retenções', xEx.status === 200 && xExNeg?.[3] === '-1234,56'
+          && xExR2?.[3] === '797,72' && xExR2[5] === 'repasse_convenio' && xExR2[7] === '850' && xExR2[8] === '12,75' && xExR2[10] === '9,53', [xExNeg, xExR2]);
+    const xRt = await baixar(`/accounting/reports/withholdings.csv?de=${rtComp}&ate=${rtComp}`);
+    const xRc = await baixar(`/accounting/reports/withholdings.csv?de=${rtComp}&ate=${rtComp}&nivel=creditos`);
+    check('retenções em CSV por convênio e por crédito', xRt.status === 200 && xRt.linhas[1]?.[1] === 'Unimed' && xRt.linhas[1].at(-2) === '52,28'
+          && xRc.linhas[1]?.[3] === 'DP-98N-3' && xRc.linhas[1].at(-1) === '797,72', [xRt.linhas, xRc.linhas]);
+    const xAud = await q1(`SELECT entity_id, diff->>'linhas' AS linhas FROM audit_logs WHERE entity = 'exportacao' ORDER BY created_at`);
+    check('cada exportação fica na auditoria (qual, filtros e linhas)', ['painel_faturamento', 'analise_glosas_motivo', 'analise_glosas_procedimento', 'extrato_bancario', 'retencoes_convenio', 'retencoes_creditos']
+          .every((k) => xAud.some((a: any) => a.entity_id === k)) && xAud.find((a: any) => a.entity_id === 'painel_faturamento')?.linhas === '2', xAud);
   }
 
   section('99. Desempenho: consultas por leitura');
