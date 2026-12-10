@@ -4447,6 +4447,7 @@ async function main() {
 
     section('98s. Margem por convênio: receita líquida da glosa, custo por absorção do procedimento e margem');
     const mgComp = today().slice(0, 7);
+    const r2t = (v: number) => Math.round(v * 100) / 100;
     const mg = async (qs: string, key: keyof typeof KEYS = 'faturamento') => call(key, 'GET', `/api/v1/faturamento/margem?${qs}`);
     check('recepção não vê a margem → 403', (await mg('', 'recepcao')).status === 403);
     const mgPad = (await mg('')).body;
@@ -4483,6 +4484,42 @@ async function main() {
           && xMg.linhas[0][0] === 'Convênio' && xMg.linhas.at(-1)![0] === 'TOTAL' && xMg.total === mgR.por_convenio.length + 1
           && xMgP.total === mgR.por_convenio.reduce((s: number, c: any) => s + c.procedimentos.length, 0) && xMgP.linhas[0].slice(0, 3).join() === 'Convênio,Código,Procedimento', [xMg.nome, xMg.total, xMgP.total]);
     check('exportação da margem na auditoria', (await q1(`SELECT 1 FROM audit_logs WHERE entity = 'exportacao' AND entity_id = 'margem_convenio_procedimento'`)).length === 1);
+
+    section('98t. Simulador de reajuste: margem nova, reajuste para empatar e para a margem alvo, sem gravar nada');
+    const sim = async (b: any, key: keyof typeof KEYS = 'faturamento') => call(key, 'POST', '/api/v1/faturamento/margem/simulacao', { de: mgComp, ate: mgComp, ...b });
+    const [simAud0] = await q1(`SELECT count(*)::int AS n FROM audit_logs`);
+    check('recepção não simula → 403', (await sim({}, 'recepcao')).status === 403);
+    check('dois cenários para o mesmo convênio → 400; convênio sem atendimento → 422', (await sim({ cenarios: [{ convenio_id: uni.id }, { convenio_id: uni.id }] })).status === 400
+          && (await sim({ cenarios: [{ convenio_id: '00000000-0000-4000-8000-0000000000aa', reajuste_pct: 5 }] })).body?.erro?.codigo === 'CONVENIO_SEM_ATENDIMENTO');
+    const s0 = (await sim({})).body;
+    check('sem cenário: simulado = hoje em todos os convênios', s0?.total?.simulado?.margem === mgR.total.margem && s0.total.simulado.ganho === 0
+          && s0.por_convenio.every((c: any) => c.simulado.margem === c.atual.margem && c.cenario === null) && /nada foi gravado/.test(s0.aviso), s0?.total);
+    const sPre = mgUni.procedimentos.find((p: any) => p.margem < 0 && p.id);
+    const s10 = (await sim({ cenarios: [{ convenio_id: uni.id, reajuste_pct: 10 }] })).body;
+    const s10U = s10?.por_convenio?.find((c: any) => c.id === uni.id), s10P = s10U?.procedimentos?.find((p: any) => p.id === sPre?.id);
+    const s10B = s10?.por_convenio?.find((c: any) => c.id !== uni.id && c.atual.margem !== undefined);
+    check('reajuste de 10% na Unimed: receita prevista × 1,1, mesma taxa de glosa, custo igual; os outros convênios não mudam',
+          !!sPre && Math.abs(s10P.simulado.receita_prevista - r2t(sPre.receita_prevista * 1.1)) < 0.02 && s10P.simulado.custo === sPre.custo
+          && Math.abs(s10P.simulado.glosa_perdida - r2t(s10P.simulado.receita_prevista * sPre.glosa_perdida / sPre.receita_prevista)) < 0.02
+          && Math.abs(s10U.simulado.ganho - (s10U.simulado.margem - s10U.atual.margem)) < 0.01 && s10U.simulado.ganho > 0
+          && s10B?.simulado?.margem === s10B?.atual?.margem && s10U.cenario?.reajuste_pct === 10, [sPre, s10P]);
+    const emp = s10P?.simulado?.reajuste_para_empatar_pct;
+    const sEmp = (await sim({ margem_alvo_pct: 20, cenarios: [{ convenio_id: uni.id, reajuste_pct: 10, procedimentos: [{ procedimento_id: sPre?.id, reajuste_pct: emp }] }] })).body;
+    const sEmpP = sEmp?.por_convenio?.find((c: any) => c.id === uni.id)?.procedimentos?.find((p: any) => p.id === sPre?.id);
+    check('aplicar o "reajuste para empatar" no procedimento zera o prejuízo (por pouco); reajuste próprio vale sobre o geral',
+          emp > 0 && sEmpP?.simulado?.reajuste_pct === emp && sEmpP.simulado.margem >= 0 && sEmpP.simulado.margem <= sPre.receita_prevista * 0.0011 + 0.02
+          && !sEmp.ainda_com_prejuizo.some((p: any) => p.id === sPre.id && p.convenio === mgUni.nome), [emp, sEmpP?.simulado]);
+    const alvoR = sEmpP?.simulado?.reajuste_para_alvo_pct;
+    const sAlvo = (await sim({ margem_alvo_pct: 20, cenarios: [{ convenio_id: uni.id, procedimentos: [{ procedimento_id: sPre?.id, reajuste_pct: alvoR }] }] })).body;
+    const sAlvoP = sAlvo?.por_convenio?.find((c: any) => c.id === uni.id)?.procedimentos?.find((p: any) => p.id === sPre?.id);
+    check('"reajuste para a margem alvo" (20%) leva o procedimento a pelo menos 20% de margem', alvoR > emp && sAlvoP?.simulado?.margem_pct >= 20 && sAlvoP.simulado.margem_pct < 20.2, [alvoR, sAlvoP?.simulado]);
+    const sG0 = (await sim({ cenarios: [{ convenio_id: uni.id, glosa_meta_pct: 0 }] })).body?.por_convenio?.find((c: any) => c.id === uni.id);
+    check('meta de glosa zero: sem glosa perdida, margem sobe exatamente a glosa perdida de hoje', sG0?.simulado?.glosa_perdida === 0
+          && Math.abs(sG0.simulado.ganho - mgUni.glosa_perdida) < 0.02, [sG0?.simulado, mgUni.glosa_perdida]);
+    const [simAud] = await q1(`SELECT count(*)::int AS n FROM audit_logs`);
+    check('nada gravado: margem de hoje igual depois das simulações e nenhuma linha nova na auditoria', (await mg(`de=${mgComp}&ate=${mgComp}`)).body?.total?.margem === mgR.total.margem
+          && simAud.n === simAud0.n, [simAud0, simAud]);
+    check('reajuste acima de 1000% → 400', (await sim({ cenarios: [{ convenio_id: uni.id, reajuste_pct: 1001 }] })).status === 400);
   }
 
   section('99. Desempenho: consultas por leitura');
