@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   testes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # 26.04 (o novo ubuntu-latest) não achou o libxml2-utils no apt
     timeout-minutes: 15
     services:
       postgres:
@@ -36,7 +36,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - name: xmllint (o e2e valida as guias TISS no XSD da ANS)
-        run: command -v xmllint || (sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils)
+        run: |
+          command -v xmllint && exit 0
+          for i in 1 2 3; do sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils && break; sleep 10; done
+          command -v xmllint
       - name: Papéis do banco e .env de teste
         run: |
           PGUSER=postgres PGPASSWORD=postgres psql -q -v ON_ERROR_STOP=1 -d postgres -f db/roles.sql
