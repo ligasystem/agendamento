@@ -683,6 +683,22 @@
         <h3 class="mn-h">Recebíveis</h3>
         <p class="muted small">Cada venda no cartão vira um recebível por parcela, pelo líquido da taxa. O crédito da adquirente é conciliado na aba Bancos (tipo "Cartão").</p>
         <div id="crList"></div>
+        <h3 class="mn-h">Conferência das vendas da maquininha</h3>
+        <p class="muted small">Importe o relatório de vendas da adquirente (CSV com cabeçalho) para conferir com as vendas no cartão do sistema: taxa cobrada x contratada, valor, modalidade, parcelas e vendas que estão só de um lado.</p>
+        <div class="toolbar">
+          <select id="vaMaq"></select>
+          <label class="inline">De <input type="date" id="vaDe"></label>
+          <label class="inline">Até <input type="date" id="vaAte"></label>
+          <button id="vaImport">Importar relatório</button>
+          <input type="file" id="vaArquivo" accept=".csv,.txt,text/csv,text/plain" hidden>
+          <button id="vaConferir">Conferir de novo</button>
+        </div>
+        <div id="vaResumo" class="ld-resumo"></div>
+        <div id="vaList"></div>
+        <h4>Vendas só no sistema</h4>
+        <div id="vaSo"></div>
+        <h4>Relatórios importados</h4>
+        <div id="vaImps"></div>
       </section>
 
       <section id="tab-honorarios" class="tab" hidden>

@@ -5232,6 +5232,7 @@ const loadCards = run(async () => {
     const m = crCache.mq.maquininhas.find((x) => x.id === b.dataset.crAt);
     await api('PATCH', `/card/acquirers/${m.id}`, { ativa: !m.ativa }); toast(m.ativa ? 'Maquininha desativada' : 'Maquininha ativada'); loadCards();
   }));
+  loadVendas();
 });
 async function crForm(m) {
   const { contas } = await api('GET', '/bank/accounts').catch(() => ({ contas: [] }));
@@ -5965,6 +5966,68 @@ $('#crAntecipar').onclick = run(async () => {
   const r = await api('POST', '/card/advances', b);
   toast(`Antecipação registrada: ${brl(r.liquido)} em ${diaBR(r.credito_previsto)}`); loadCards();
 });
+const VA_SIT = { conferida: 'conferida', taxa_divergente: 'taxa divergente', divergente: 'divergente', so_na_maquininha: 'só na maquininha', pendente: 'pendente' };
+const VA_DIV = { valor: 'valor', modalidade: 'modalidade', parcelas: 'parcelas', taxa: 'taxa' };
+const vaPeriodo = () => {
+  if (!$('#vaDe').value) { $('#vaDe').value = addDays(today(), -30); $('#vaAte').value = today(); }
+  return { maquininha_id: $('#vaMaq').value, de: $('#vaDe').value, ate: $('#vaAte').value };
+};
+const loadVendas = run(async () => {
+  const { maquininhas } = crCache?.mq ?? await api('GET', '/card/acquirers');
+  const sel = $('#vaMaq').value || maquininhas[0]?.id || '';
+  $('#vaMaq').innerHTML = maquininhas.map((m) => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.nome)}</option>`).join('');
+  if (!maquininhas.length) { $('#vaResumo').innerHTML = ''; $('#vaList').innerHTML = '<p class="muted">Cadastre uma maquininha para conferir as vendas.</p>'; $('#vaSo').innerHTML = $('#vaImps').innerHTML = ''; return; }
+  const p = vaPeriodo();
+  const [r, im] = await Promise.all([api('GET', `/card/sales/reconciliation?${new URLSearchParams(p)}`), api('GET', `/card/sales/imports?maquininha_id=${p.maquininha_id}`)]);
+  const s = r.resumo;
+  $('#vaResumo').innerHTML = `<div><b>${s.vendas_maquininha}</b>vendas no relatório (${brl(s.bruto_maquininha)})</div><div><b>${s.conferidas}</b>conferidas</div>
+    <div class="${s.taxa_divergente ? 'err' : ''}"><b>${s.taxa_divergente}</b>taxa divergente</div><div class="${s.divergentes ? 'err' : ''}"><b>${s.divergentes}</b>divergentes</div>
+    <div class="${s.so_na_maquininha ? 'err' : ''}"><b>${s.so_na_maquininha}</b>só na maquininha</div><div class="${s.so_no_sistema ? 'err' : ''}"><b>${s.so_no_sistema}</b>só no sistema</div>
+    <div class="${s.taxa_a_mais > 0 ? 'err' : ''}"><b>${brl(s.taxa_a_mais)}</b>taxa cobrada a mais</div>`;
+  const atencao = r.linhas.filter((l) => l.situacao !== 'conferida');
+  $('#vaList').innerHTML = !r.dias_com_relatorio ? '<p class="muted">Nenhum relatório importado nesse período.</p>' : atencao.length ? table([
+    ['Venda', (l) => `${diaBR(l.data)}<div class="sub">${l.nsu ? `NSU ${esc(l.nsu)}` : ''}${l.autorizacao ? ` · aut. ${esc(l.autorizacao)}` : ''}${l.bandeira ? ` · ${esc(l.bandeira)}` : ''}</div>`],
+    ['Maquininha', (l) => `${brl(l.bruto)}<div class="sub">${l.modalidade ? CR_MOD[l.modalidade] : 'modalidade não informada'}${l.parcelas > 1 ? ` ${l.parcelas}x` : ''}</div>`],
+    ['Taxa', (l) => (l.taxa_cobrada === null ? '—' : `${brl(l.taxa_cobrada)}${l.taxa_contratada !== null ? `<div class="sub">contratada ${brl(l.taxa_contratada)}</div>` : ''}`)],
+    ['Sistema', (l) => (l.atendimento ? `${esc(l.atendimento)} · ${esc(l.paciente ?? '')}` : '<span class="muted">sem venda no sistema</span>')],
+    ['Situação', (l) => `${badge(VA_SIT[l.situacao])}${l.divergencias.length ? `<div class="sub">${l.divergencias.map((d) => VA_DIV[d] ?? d).join(', ')}</div>` : ''}${l.resolvida ? `<div class="sub">resolvida: ${esc(l.resolvida.observacao)}</div>` : ''}`],
+    ['', (l) => (l.resolvida ? '' : `<button class="sm" data-va-rs="${l.id}">Resolver</button>`)],
+  ], atencao) : '<p class="muted">Todas as vendas do relatório conferem com o sistema.</p>';
+  $('#vaSo').innerHTML = r.so_no_sistema.length ? table([
+    ['Venda', (v) => diaBR(v.data)], ['Atendimento', (v) => `${esc(v.atendimento ?? '—')} · ${esc(v.paciente ?? '')}${v.autorizacao ? `<div class="sub">NSU ${esc(v.autorizacao)}</div>` : ''}`],
+    ['Bruto', (v) => `${brl(v.bruto)}<div class="sub">${CR_MOD[v.modalidade]}${v.parcelas > 1 ? ` ${v.parcelas}x` : ''}</div>`],
+  ], r.so_no_sistema) : '<p class="muted">Nenhuma.</p>';
+  $('#vaImps').innerHTML = im.importacoes.length ? table([
+    ['Arquivo', (i) => `${esc(i.arquivo)}<div class="sub">${diaBR(i.de)} a ${diaBR(i.ate)} · ${esc(i.por)}</div>`],
+    ['Linhas', (i) => `${i.lidas} lida(s) · ${i.novas} nova(s)${i.ignoradas ? ` · ${i.ignoradas} fora` : ''}`],
+    ['', (i) => `<button class="sm" data-va-un="${i.id}">Desfazer</button>`],
+  ], im.importacoes) : '<p class="muted">Nenhum relatório importado.</p>';
+  document.querySelectorAll('[data-va-rs]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Resolver divergência', '<p class="muted small">Ex.: taxa promocional, venda estornada na maquininha, ajuste feito no sistema. Fica na auditoria.</p>', [{ name: 'observacao', label: 'Observação', required: true }]);
+    if (!f) return;
+    await api('POST', `/card/sales/lines/${b.dataset.vaRs}/resolve`, f); toast('Linha resolvida'); loadVendas();
+  }));
+  document.querySelectorAll('[data-va-un]').forEach((b) => b.onclick = run(async () => {
+    const f = await ask('Desfazer importação', '<p class="muted small">Apaga as linhas desse relatório (as de outros relatórios continuam).</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return;
+    const x = await api('POST', `/card/sales/imports/${b.dataset.vaUn}/undo`, f); toast(`Importação desfeita · ${x.linhas_apagadas} linha(s) apagada(s)`); loadVendas();
+  }));
+});
+$('#vaImport').onclick = () => { if (!$('#vaMaq').value) return toast('Cadastre uma maquininha antes', 'err'); $('#vaArquivo').click(); };
+$('#vaArquivo').onchange = run(async () => {
+  const file = $('#vaArquivo').files[0]; $('#vaArquivo').value = '';
+  if (!file) return;
+  if (file.size > 240_000) { toast('Arquivo grande demais: importe um período menor', 'err'); return; }
+  const r = await api('POST', '/card/sales/imports', { maquininha_id: $('#vaMaq').value, nome_arquivo: file.name.slice(0, 200), conteudo: await file.text() });
+  const c = r.conferencia;
+  toast(`${r.lidas} venda(s) lida(s), ${r.novas} nova(s) · ${c.conferidas} conferida(s), ${c.taxa_divergente + c.divergentes + c.so_na_maquininha} com divergência`);
+  $('#vaDe').value = r.periodo.de; $('#vaAte').value = r.periodo.ate; loadVendas();
+});
+$('#vaConferir').onclick = run(async () => {
+  if (!$('#vaMaq').value) return;
+  await api('POST', '/card/sales/reconciliation', vaPeriodo()); toast('Conferência refeita'); loadVendas();
+});
+['#vaMaq', '#vaDe', '#vaAte'].forEach((s) => { $(s).onchange = () => loadVendas(); });
 $('#crSituacao').onchange = () => loadCards();
 $('#crMaq').onchange = () => loadCards();
 $('#crNova').onclick = run(async () => { if (await crForm(null)) loadCards(); });
