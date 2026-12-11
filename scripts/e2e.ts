@@ -5728,6 +5728,110 @@ async function main() {
       const r = await c.query(`SELECT (SELECT count(*) FROM portal_links)::int + (SELECT count(*) FROM portal_sessions)::int AS n`);
       await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga os links do portal', ptVida === 0, ptVida);
+    section('98zj. Assinatura eletrônica: modelos, link com data de nascimento, assinatura, recusa, portal e comprovante');
+    const asPad = (await call('recepcao', 'GET', '/api/v1/signature/templates')).body;
+    const asMod = (b: any, key: keyof typeof KEYS = 'admin') => call(key, 'POST', '/api/v1/signature/templates', b);
+    check('modelos: recepção não cria → 403; campo desconhecido → 422', (await asMod({ titulo: 'X E2E', categoria: 'outro', texto: 'x'.repeat(60) }, 'recepcao')).status === 403
+          && (await asMod({ titulo: 'Campo ruim E2E', categoria: 'outro', texto: 'Eu, {{paciente.apelido}}, declaro que li tudo isto com muita atenção.' })).body?.erro?.codigo === 'CAMPO_DESCONHECIDO');
+    const asTcle = await asMod({ titulo: 'TCLE E2E', categoria: 'consentimento_procedimento', texto: asPad.padroes.consentimento_procedimento.texto });
+    const asAut = await asMod({ titulo: 'Autorização de imagem E2E', categoria: 'autorizacao',
+      texto: 'Eu, {{paciente.nome}}, prontuário {{paciente.prontuario}}, autorizo o uso de imagens do meu tratamento para fins de ensino, sem identificação. {{data}}' });
+    check('modelo criado (pede agendamento quando usa os campos); título repetido → 409', asTcle.status === 201 && asTcle.body.pede_agendamento === true
+          && asAut.body.pede_agendamento === false && (await asMod({ titulo: 'tcle e2e', categoria: 'outro', texto: 'y'.repeat(60) })).status === 409, asTcle.body);
+    const asSol = (b: any, key: keyof typeof KEYS = 'recepcao') => call(key, 'POST', '/api/v1/signatures', b);
+    check('solicitar: farmácia → 403; sem protocolo num modelo que pede → 422; agendamento de outro paciente → 422; sem data de nascimento → 422',
+          (await asSol({ prontuario: 'POR-E2E-A', modelo_id: asAut.body.id }, 'farmacia')).status === 403
+          && (await asSol({ prontuario: 'POR-E2E-A', modelo_id: asTcle.body.id })).body?.erro?.codigo === 'AGENDAMENTO_OBRIGATORIO'
+          && (await asSol({ prontuario: 'POR-E2E-A', modelo_id: asTcle.body.id, protocolo: ptOutro.protocol })).body?.erro?.codigo === 'AGENDAMENTO_DE_OUTRO_PACIENTE'
+          && (await asSol({ prontuario: 'POR-E2E-B', modelo_id: asAut.body.id })).body?.erro?.codigo === 'SEM_DATA_NASCIMENTO');
+    const as1 = await asSol({ prontuario: 'POR-E2E-A', modelo_id: asTcle.body.id, protocolo: ptLonge.protocol });
+    check('documento preenchido e congelado (SHA-256 do texto), link enviado (evento)', as1.status === 201 && /^ASS-\d{4}-000001$/.test(as1.body.codigo)
+          && as1.body.texto.includes('Paciente Portal E2E Alfa') && as1.body.texto.includes(ptLonge.protocol) && !as1.body.texto.includes('{{')
+          && as1.body.hash_texto === createHash('sha256').update(as1.body.texto).digest('hex') && as1.body.link_enviado === true
+          && (await q1(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'document.signature_requested' AND payload->'documento'->>'link' = $1`, [as1.body.link]))[0].n === 1, as1.body);
+    const asTok = (l: string) => String(l).split('/assinar/')[1];
+    const asPg = (tok: string, campos?: Record<string, string>) => fetch(`${BASE}/assinar/${tok}`, { redirect: 'manual',
+      ...(campos ? { method: 'POST', body: new URLSearchParams(campos).toString() } : {}),
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'E2E-Assina/1.0' } });
+    const as1t = asTok(as1.body.link);
+    const asG = await asPg(as1t); const asGh = await asG.text();
+    check('link abre pedindo a data de nascimento, sem mostrar o texto; link inválido → 404', asG.status === 200 && asGh.includes('data de nascimento')
+          && !asGh.includes('Recebi explicações') && !asGh.includes('<script') && (await asPg('w'.repeat(32))).status === 404, asGh.slice(0, 300));
+    const asE = await asPg(as1t, { etapa: 'conferir', nascimento: '1980-05-18' });
+    check('data errada → 422 com tentativas restantes', asE.status === 422 && (await asE.text()).includes('Restam 4'));
+    const asC = await asPg(as1t, { etapa: 'conferir', nascimento: '1980-05-17' }); const asCh = await asC.text();
+    const asTk = asCh.match(/name="ticket" value="([^"]+)"/)?.[1] ?? '';
+    check('data certa → mostra o texto e o formulário com o ticket da conferência', asC.status === 200 && asCh.includes('Recebi explicações') && !!asTk && asCh.includes(as1.body.hash_texto));
+    check('assinar sem ticket válido → 403; sem marcar o aceite → 422', (await asPg(as1t, { etapa: 'assinar', ticket: '1999999999.' + 'a'.repeat(43), nome: 'Paciente Alfa', vinculo: 'titular', aceito: 'sim' })).status === 403
+          && (await asPg(as1t, { etapa: 'assinar', ticket: asTk, nome: 'Paciente Alfa', vinculo: 'titular' })).status === 422);
+    const asA = await asPg(as1t, { etapa: 'assinar', ticket: asTk, nome: 'Paciente Portal E2E Alfa', vinculo: 'titular', aceito: 'sim' }); const asAh = await asA.text();
+    const [asR] = await q1(`SELECT status, signer_name, signer_role, signer_channel, signer_ua, signature_sha256 FROM signature_requests WHERE id = $1`, [as1.body.id]);
+    check('assinado: nome, vínculo, canal, navegador e hash da assinatura', asA.status === 200 && asAh.includes('Assinado em') && asR.status === 'assinado'
+          && asR.signer_role === 'titular' && asR.signer_channel === 'link' && asR.signer_ua === 'E2E-Assina/1.0' && /^[a-f0-9]{64}$/.test(asR.signature_sha256), asR);
+    check('assinado não assina de novo; o link mostra o resumo', (await (await asPg(as1t, { etapa: 'assinar', ticket: asTk, nome: 'Outro Nome', vinculo: 'titular', aceito: 'sim' })).text()).includes('Assinado em')
+          && (await q1(`SELECT signer_name FROM signature_requests WHERE id = $1`, [as1.body.id]))[0].signer_name === 'Paciente Portal E2E Alfa' && (await asPg(as1t)).status === 200);
+    const asImut = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN');
+      await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+      await c.query(`UPDATE signature_requests SET body = body || ' alterado' WHERE id = $1`, [as1.body.id]); return 'alterou';
+    } catch (e) { return String((e as Error).message); } finally { await c.query('ROLLBACK'); c.release(); } })();
+    check('documento assinado não muda nem pelo banco (gatilho)', asImut.includes('não pode ser alterado'), asImut);
+    // recusa pelo link
+    const as2 = await asSol({ prontuario: 'POR-E2E-A', modelo_id: asAut.body.id, enviar_link: false });
+    const as2t = asTok(as2.body.link);
+    const as2tk = (await (await asPg(as2t, { etapa: 'conferir', nascimento: '1980-05-17' })).text()).match(/name="ticket" value="([^"]+)"/)?.[1] ?? '';
+    const as2r = await asPg(as2t, { etapa: 'recusar', ticket: as2tk, motivo: 'Prefiro não autorizar' });
+    check('paciente recusa com motivo', as2.body.link_enviado === false && as2r.status === 200
+          && (await q1(`SELECT status, refuse_reason FROM signature_requests WHERE id = $1`, [as2.body.id]))[0].refuse_reason === 'Prefiro não autorizar',
+          { st: as2.status, b: as2.body?.erro, tk: !!as2tk, r: as2r.status, h: (await as2r.text()).slice(0, 300) });
+    // assinatura pelo portal do paciente
+    const as3 = await asSol({ prontuario: 'POR-E2E-A', modelo_id: asAut.body.id, enviar_link: false });
+    const asPl = await ptLk({ prontuario: 'POR-E2E-A', enviar_link: false });
+    const asPs = ((await ptPg(ptTok(asPl.body.link), 'nascimento=1980-05-17')).headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? '';
+    const asPcsrf = createHash('sha256').update(`${asPs}:csrf`).digest('hex').slice(0, 32);
+    const asPh = await (await fetch(`${BASE}/portal/`, { headers: { cookie: `lsportal=${asPs}` } })).text();
+    const asPd = await fetch(`${BASE}/portal/documento/${as3.body.id}`, { headers: { cookie: `lsportal=${asPs}` } }); const asPdh = await asPd.text();
+    check('portal lista o documento pendente e abre o texto (sessão já conferida)', asPh.includes('Documentos para assinar') && asPh.includes(as3.body.codigo)
+          && asPd.status === 200 && asPdh.includes('autorizo o uso de imagens') && asPdh.includes('name="csrf"'), asPh.slice(0, 200));
+    const asOutro = (await q1(`SELECT id FROM signature_requests WHERE patient_id <> $1 LIMIT 1`, [ptA]))[0];
+    check('portal: documento de outro paciente → 404', !asOutro || (await fetch(`${BASE}/portal/documento/${asOutro.id}`, { headers: { cookie: `lsportal=${asPs}` } })).status === 404);
+    const asPa = await fetch(`${BASE}/portal/documento/${as3.body.id}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lsportal=${asPs}` },
+      body: new URLSearchParams({ csrf: asPcsrf, etapa: 'assinar', nome: 'Responsável E2E Alfa', vinculo: 'responsavel_legal', aceito: 'sim' }).toString() });
+    const [as3r] = await q1(`SELECT status, signer_channel, signer_role FROM signature_requests WHERE id = $1`, [as3.body.id]);
+    check('assinado pelo portal, como responsável legal', asPa.status === 303 && asPa.headers.get('location') === '/portal/?m=assinado' && as3r.status === 'assinado'
+          && as3r.signer_channel === 'portal' && as3r.signer_role === 'responsavel_legal', as3r);
+    // bloqueio, novo link e cancelamento
+    const as4 = await asSol({ prontuario: 'POR-E2E-A', modelo_id: asAut.body.id, enviar_link: false });
+    for (let i = 0; i < 5; i++) await asPg(asTok(as4.body.link), { etapa: 'conferir', nascimento: '2002-02-02' });
+    check('5 datas erradas bloqueiam (410) e a lista mostra bloqueado', (await asPg(asTok(as4.body.link))).status === 410
+          && (await call('recepcao', 'GET', '/api/v1/signatures?prontuario=POR-E2E-A')).body?.documentos?.find((d: any) => d.id === as4.body.id)?.situacao === 'bloqueado');
+    const as4n = await call('recepcao', 'POST', `/api/v1/signatures/${as4.body.id}/link`);
+    check('novo link desbloqueia; o antigo deixa de valer', as4n.status === 200 && as4n.body.situacao === 'pendente' && as4n.body.tentativas_erradas === 0
+          && (await asPg(asTok(as4.body.link))).status === 404 && (await asPg(asTok(as4n.body.link))).status === 200, as4n.body);
+    check('cancelar: farmácia → 403; sem motivo → 400', (await call('farmacia', 'POST', `/api/v1/signatures/${as4.body.id}/cancel`, { motivo: 'Teste e2e' })).status === 403
+          && (await call('recepcao', 'POST', `/api/v1/signatures/${as4.body.id}/cancel`, {})).status === 400);
+    const as4c = await call('recepcao', 'POST', `/api/v1/signatures/${as4.body.id}/cancel`, { motivo: 'Gerado por engano' });
+    check('cancelado: link → 410; cancelar de novo ou reenviar → 409', as4c.status === 200 && as4c.body.situacao === 'cancelado' && (await asPg(asTok(as4n.body.link))).status === 410
+          && (await call('recepcao', 'POST', `/api/v1/signatures/${as4.body.id}/cancel`, { motivo: 'De novo aqui' })).status === 409
+          && (await call('recepcao', 'POST', `/api/v1/signatures/${as1.body.id}/link`)).body?.erro?.codigo === 'DOCUMENTO_FECHADO');
+    const asRc = await fetch(`${BASE}/api/v1/signatures/${as1.body.id}/receipt`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } }); const asRch = await asRc.text();
+    check('comprovante: texto, hashes, assinante e evidências', asRc.status === 200 && (asRc.headers.get('content-disposition') ?? '').includes(`${as1.body.codigo}-comprovante.html`)
+          && asRch.includes(as1.body.hash_texto) && asRch.includes(asR.signature_sha256) && asRch.includes('Paciente Portal E2E Alfa') && asRch.includes('Lei 14.063/2020'));
+    const asL = (await call('recepcao', 'GET', `/api/v1/signatures?situacao=todos&protocolo=${ptLonge.protocol}`)).body;
+    check('lista por agendamento e por situação', asL?.documentos?.length === 1 && asL.documentos[0].situacao === 'assinado'
+          && (await call('recepcao', 'GET', '/api/v1/signatures?situacao=recusados&prontuario=POR-E2E-A')).body?.documentos?.length === 1);
+    const asEd = await call('admin', 'PATCH', `/api/v1/signature/templates/${asAut.body.id}`, { texto: asAut.body.texto + ' Posso revogar a qualquer momento.' });
+    check('editar o texto sobe a versão; o assinado guarda a versão que foi lida', asEd.status === 200 && asEd.body.versao === 2
+          && (await call('recepcao', 'GET', `/api/v1/signatures/${as3.body.id}`)).body?.modelo?.versao === 1, asEd.body);
+    const asIn = await call('admin', 'PATCH', `/api/v1/signature/templates/${asAut.body.id}`, { ativo: false });
+    check('modelo inativo não gera documento', asIn.body?.ativo === false && (await asSol({ prontuario: 'POR-E2E-A', modelo_id: asAut.body.id })).body?.erro?.codigo === 'MODELO_INATIVO');
+    const asAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('signature_request', 'signature_template')`)).map((e: any) => e.action);
+    check('auditoria: modelo, solicitação, assinatura, recusa, bloqueio, novo link, cancelamento e comprovante',
+          ['inclusao', 'alteracao', 'assinatura', 'recusa', 'bloqueio', 'novo_link', 'cancelamento', 'comprovante'].every((x) => asAud.includes(x)), asAud);
+    const asVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM signature_requests)::int + (SELECT count(*) FROM signature_templates)::int AS n`);
+      await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga documentos nem modelos', asVida === 0, asVida);
   }
 
   section('99. Desempenho: consultas por leitura');

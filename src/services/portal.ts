@@ -18,6 +18,7 @@ import { audit } from './audit.js';
 import { enqueue } from './outbox.js';
 import { cancelAppointment, confirmAppointment } from './appointments.js';
 import * as lgpd from './lgpd.js';
+import { pendentesDoPaciente } from './assinatura.js';
 
 export const LINK_DIAS = 7;
 export const SESSAO_MIN = 30;
@@ -235,8 +236,10 @@ export async function painel(db: Db, s: Sessao) {
       `SELECT protocol, kind, status, received_on, due_on, answered_at FROM privacy_requests WHERE patient_id = $1 ORDER BY created_at DESC LIMIT 10`, [pid]),
   ]);
   const cons = await lgpd.consentimentos(db, s.paciente.prontuario);
+  const documentos = await pendentesDoPaciente(db, pid);
   const cancelMin = s.ctx.settings.bot_cancel_min_hours ?? 0, agora = Date.now();
   return {
+    documentos,
     proximos: prox.rows.map((a: any) => ({
       id: a.id, protocolo: a.protocol, tipo: a.type, situacao: a.status, inicio: a.start_at, procedimento: a.procedimento, profissional: a.profissional,
       sala: a.sala, teleconsulta: a.tele,

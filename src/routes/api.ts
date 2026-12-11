@@ -59,6 +59,7 @@ import * as nfse from '../services/nfse.js';
 import * as esc from '../services/escala.js';
 import * as tele from '../services/teleconsulta.js';
 import * as portalSvc from '../services/portal.js';
+import * as assSvc from '../services/assinatura.js';
 import * as cob from '../services/cobranca.js';
 import * as lgpd from '../services/lgpd.js';
 import { acaoFimSchema, acaoSchema, analiseSchema, analisarEvento, concluirEvento, criarAcao, descartarEvento, descartarSchema, encerrarAcao,
@@ -1045,6 +1046,48 @@ api.post('/portal/links/:id/revoke', allow('recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = portalSvc.revogarSchema.parse(req.body);
   res.json(await tx(req, (db) => portalSvc.revogarLink(db, req.ctx, id, b)));
+}));
+
+// Assinatura eletrônica de documentos pelo paciente (ADR-091)
+api.get('/signature/templates', allow(...STAFF), h(async (req, res) => {
+  const q = assSvc.listaModelosSchema.parse(req.query);
+  res.json(await tx(req, (db) => assSvc.listarModelos(db, q)));
+}));
+api.post('/signature/templates', allow('admin'), h(async (req, res) => {
+  const b = assSvc.modeloSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => assSvc.criarModelo(db, req.ctx, b)));
+}));
+api.patch('/signature/templates/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = assSvc.editarModeloSchema.parse(req.body);
+  res.json(await tx(req, (db) => assSvc.editarModelo(db, req.ctx, id, b)));
+}));
+api.get('/signatures', allow(...STAFF), h(async (req, res) => {
+  const q = assSvc.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => assSvc.listar(db, q)));
+}));
+api.post('/signatures', allow('recepcao'), h(async (req, res) => {
+  const b = assSvc.solicitarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => assSvc.solicitar(db, req.ctx, b, baseLink(req))));
+}));
+api.get('/signatures/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => assSvc.ver(db, id)));
+}));
+api.get('/signatures/:id/receipt', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const c = await tx(req, (db) => assSvc.comprovante(db, req.ctx, id));
+  res.type('html').setHeader('Content-Disposition', `attachment; filename="${c.nome}"`);
+  res.send(c.html);
+}));
+api.post('/signatures/:id/link', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => assSvc.reenviar(db, req.ctx, id, baseLink(req))));
+}));
+api.post('/signatures/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = assSvc.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => assSvc.cancelar(db, req.ctx, id, b)));
 }));
 // recebíveis de cartão: maquininhas (admin cadastra) e agenda de recebíveis (ADR-082)
 api.get('/card/acquirers', allow('faturamento', 'recepcao'), h(async (req, res) => { res.json(await tx(req, (db) => car.listarMaquininhas(db))); }));
