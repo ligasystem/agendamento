@@ -139,6 +139,10 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Tipos de regra: % do valor previsto (produção), valor fixo por atendimento ou % do que o hospital recebeu, já sem a glosa.
   - A apuração do mês lança um título por profissional em contas a pagar, com o extrato por atendimento e a planilha.
   - O que é pago pelo recebido entra só pela diferença, e o estorno vira desconto. Cancelamento só pelo admin. Ver ADR-080.
+- **Comissões:** para funcionários (recepção, comercial) e parceiros não médicos (empresas, corretoras), sobre atendimentos particulares pagos. Médico não recebe por encaminhar paciente (Código de Ética Médica).
+  - Regra por comissionado, com procedimento opcional e vigência: % do recebido (até 50%) ou valor fixo por venda paga.
+  - A recepção atribui o atendimento a quem vendeu ou indicou. O bot do WhatsApp atribui pelo código de indicação do parceiro.
+  - A apuração do mês paga a diferença do recebido (o estorno vira desconto). O parceiro recebe por um título em contas a pagar; a comissão do funcionário sai num extrato para a folha (encargos da CLT). Ver ADR-093.
 - **Retenções na fonte:** a nota de serviço PJ entra pelo bruto, com IRRF, PIS/COFINS/CSLL, INSS e ISS retidos, e o título sai pelo líquido.
   - IRRF e CSRF de até R$ 10 são dispensados.
   - "Gerar guias" lança um título de impostos por tributo e competência: IRRF e CSRF pelo mês do pagamento, INSS e ISS pelo mês da emissão.
