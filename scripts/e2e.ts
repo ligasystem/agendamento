@@ -66,6 +66,10 @@ const TETO_CONSULTAS_GET = 30;
 const consultasGet = new Map<string, number>();
 observarConsultas((rota, n) => { if (rota.startsWith('GET ')) consultasGet.set(rota, Math.max(n, consultasGet.get(rota) ?? 0)); });
 
+/** Duas consultas ao mesmo tempo no mesmo cliente do pg: obsoleto e quebra no pg@9 (a API usa conectar(), que enfileira). */
+const avisosPg: string[] = [];
+process.on('warning', (w) => { if (w.name === 'DeprecationWarning' && /client\.query\(\)|already executing a query/.test(w.message)) avisosPg.push(w.message); });
+
 async function main() {
   const server = buildApp().listen(3999);
   BASE = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -6435,6 +6439,7 @@ async function main() {
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
   check(`${consultasGet.size} rotas GET exercitadas, nenhuma acima de ${TETO_CONSULTAS_GET} consultas`, acima.length === 0, Object.fromEntries(acima));
+  check('nenhuma consulta disparada com outra em andamento no mesmo cliente do pg', avisosPg.length === 0, avisosPg);
 
   console.log(`\n${failed ? '❌' : '✅'} ${passed} verificações OK, ${failed} falha(s)`);
   worker.kill(); receiver.close(); server.close(); await pool.end();

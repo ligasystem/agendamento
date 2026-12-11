@@ -14,6 +14,26 @@ export const pool = new pg.Pool({
 });
 export type Db = pg.PoolClient;
 
+/**
+ * Tira um cliente do pool com as consultas em fila: cada client.query() só sai depois que a anterior terminar.
+ * O pg já manda uma consulta por vez pela conexão, mas chamar client.query() com outra em andamento
+ * (por exemplo, várias consultas num Promise.all) está obsoleto e deixa de funcionar no pg@9.
+ * A fila não muda o tempo: as consultas já iam uma depois da outra. Libere com release() como de costume.
+ */
+export async function conectar(): Promise<Db> {
+  const client = await pool.connect();
+  const original = client.query;
+  let fila: Promise<unknown> = Promise.resolve();
+  (client as any).query = function (this: Db, ...a: any[]) {
+    const vez = fila.then(() => (original as any).apply(client, a));
+    fila = vez.catch(() => {});   // uma consulta com erro não trava as próximas
+    return vez;
+  };
+  const release = client.release;
+  client.release = function (this: Db, ...a: any[]) { (client as any).query = original; client.release = release; return (release as any).apply(client, a); };
+  return client;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuid = (v: string) => { if (!UUID_RE.test(v)) throw new Error('tenant_id inválido'); return v; };
 
@@ -32,7 +52,7 @@ export function observarConsultas(fn: typeof observador) { observador = fn; }
 
 export async function withTenantTx<T>(tenantId: string, fn: (db: Db) => Promise<T>, label?: string): Promise<T> {
   for (let attempt = 1; ; attempt++) {
-    const client = await pool.connect();
+    const client = await conectar();
     let n = 0;
     const query = client.query;
     // Conta as consultas da transação (o próprio wrapper é removido no finally).

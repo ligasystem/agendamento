@@ -5,7 +5,7 @@
  *    O mesmo código serve para a receita (ADR-097): mostra a validade e os itens, para a farmácia notar rasura.
  */
 import express from 'express';
-import { pool, withTenantTx } from '../db.js';
+import { conectar, withTenantTx } from '../db.js';
 import * as atd from '../services/atestados.js';
 import * as rec from '../services/receituario.js';
 import { esc, pagina } from './assinar.js';
@@ -25,7 +25,7 @@ ${erro ? `<div class="card aviso">${esc(erro)}</div>` : ''}
 
 async function conferir(res: express.Response, codigo: string) {
   try {
-    const c = await pool.connect();
+    const c = await conectar();
     let r: Awaited<ReturnType<typeof atd.localizar>>, rc: Awaited<ReturnType<typeof rec.localizar>> = null;
     try { r = await atd.localizar(c, codigo); if (!r) rc = await rec.localizar(c, codigo); } finally { c.release(); }
     if (rc) return await receita(res, rc);
