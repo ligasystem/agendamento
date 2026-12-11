@@ -3,6 +3,7 @@
  *  - GET/POST /portal/l/:token → confere a data de nascimento e abre a sessão (cookie HttpOnly, SameSite=Lax, só em /portal).
  *  - GET /portal/ → agendamentos, laudos, histórico, financeiro e privacidade.
  *  - POST /portal/{confirmar,cancelar}/:id, /portal/consentimento, /portal/pedido, /portal/sair → com token anti-CSRF.
+ *  - GET /portal/marcar, POST /portal/marcar e /portal/fila → autoagendamento de consulta e exame (ADR-095).
  * As mensagens de volta vão por código fixo na URL (?m=...), nunca por texto livre.
  */
 import express, { type Request, type Response } from 'express';
@@ -12,6 +13,7 @@ import { AppError } from '../lib/errors.js';
 import * as portal from '../services/portal.js';
 import { TIPOS } from '../services/lgpd.js';
 import * as ass from '../services/assinatura.js';
+import * as agenda from '../services/portalAgenda.js';
 import { corpoDocumento, corpoFechado } from './assinar.js';
 
 export const portalRouter = express.Router();
@@ -30,6 +32,23 @@ const MSG: Record<string, [string, boolean]> = {
   consentimento: ['Preferência de privacidade registrada.', false],
   pedido: ['Pedido registrado. O hospital responde em até 15 dias.', false],
   assinado: ['Documento assinado. Obrigado!', false],
+  agendado: ['Agendamento marcado! Ele já aparece abaixo, com o preparo. Você também recebe a confirmação pelo WhatsApp.', false],
+  fila: ['Você entrou na fila de espera. Quando abrir um horário, o hospital avisa pelo WhatsApp.', false],
+  LIMITE_PORTAL: ['Você já tem o máximo de agendamentos marcados pelo portal. Para marcar mais, fale com a recepção.', true],
+  JA_AGENDADO: ['Você já tem esse procedimento marcado. Para trocar o horário, cancele o atual ou fale com a recepção.', true],
+  SLOT_INDISPONIVEL: ['Esse horário acabou de ser ocupado. Escolha outro.', true],
+  SLOT_TOKEN_EXPIRADO: ['A lista de horários ficou desatualizada. Escolha de novo.', true],
+  SLOT_TOKEN_INVALIDO: ['A lista de horários ficou desatualizada. Escolha de novo.', true],
+  SLOT_DESATUALIZADO: ['A lista de horários ficou desatualizada. Escolha de novo.', true],
+  PACIENTE_COM_CONFLITO: ['Você já tem outro agendamento nesse horário. Escolha outro.', true],
+  ANTECEDENCIA_INSUFICIENTE: ['Esse horário está perto demais para marcar pelo portal. Escolha outro ou fale com a recepção.', true],
+  REQUER_ATENDIMENTO_HUMANO: ['Esse procedimento é marcado somente pela equipe. Fale com a recepção.', true],
+  PROCEDIMENTO_INDISPONIVEL: ['Esse procedimento não está disponível para marcar pelo portal.', true],
+  PENDENCIA_FINANCEIRA: ['Há uma pendência financeira no seu cadastro. Fale com a recepção para marcar.', true],
+  NAO_COBERTO: ['Seu convênio não cobre esse procedimento. Fale com a recepção para ver as opções.', true],
+  CARTEIRINHA_VENCIDA: ['A carteirinha do convênio estará vencida na data. Atualize na recepção.', true],
+  CONVENIO_INVALIDO: ['Há um problema no convênio do seu cadastro. Fale com a recepção.', true],
+  ESTOQUE_INSUFICIENTE: ['Não há material disponível para esse horário. Escolha outro dia.', true],
   recusado: ['Documento recusado. A recepção foi avisada.', false],
   DOCUMENTO_FECHADO: ['Esse documento não está mais disponível para assinatura.', true],
   CANCELAMENTO_FORA_DO_PRAZO: ['Esse agendamento está perto demais para cancelar pelo portal. Fale com a recepção.', true],
@@ -175,7 +194,7 @@ ${f('consentimento', `<input type="hidden" name="finalidade" value="${esc(c.fina
   pagina(res, 200, 'Portal do paciente', `<div class="topo"><div><p class="muted">${esc(s.ctx.tenantName)}</p><h1>Olá, ${esc(s.paciente.nome.split(' ')[0])}</h1>
 <p class="muted">Prontuário ${esc(s.paciente.prontuario)} · link válido até ${esc(dia(s.vence_em, tz))}</p></div>${f('sair', '<button type="submit" class="sec">Sair</button>')}</div>
 ${msg}${p.documentos.length ? `<h2>Documentos para assinar</h2>${p.documentos.map((d) => `<div class="card aviso"><div class="topo"><div><b>${esc(d.titulo)}</b>
-<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}<h2>Próximos agendamentos</h2>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}<h2>Financeiro</h2>${fin}
+<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}<div class="topo"><h2>Próximos agendamentos</h2><a href="/portal/marcar" style="margin-top:28px">+ Marcar consulta ou exame</a></div>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}<h2>Financeiro</h2>${fin}
 <h2>Privacidade (LGPD)</h2><p class="muted">Avisos essenciais (confirmação, preparo, laudo) chegam sempre. Aqui você escolhe o resto.</p>${cons}${peds}
 <details class="card"><summary>Fazer um pedido sobre os meus dados</summary>${f('pedido', `<label>Pedido</label><select name="tipo">${tipos}</select>
 <label>Detalhes</label><textarea name="detalhes" rows="4" required minlength="5" maxlength="2000"></textarea><button type="submit">Enviar pedido</button>`)}</details>`);
@@ -238,6 +257,94 @@ portalRouter.post('/documento/:id', (req, res) => comSessao(req, res, async (db,
     throw e;
   }
 }));
+
+// ---------------------------------------------------------------- autoagendamento (ADR-095)
+
+const PERIODOS: Record<string, string> = { qualquer: 'Qualquer horário', manha: 'Manhã', tarde: 'Tarde' };
+const TIPO_NOME: Record<string, string> = { consulta: 'Consultas', exame: 'Exames' };
+const hora = (d: Date | string, tz: string) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+const diaLongo = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('pt-BR', { timeZone: tz, weekday: 'long', day: '2-digit', month: '2-digit' });
+
+function telaMarcar(res: Response, s: portal.Sessao, o: Awaited<ReturnType<typeof agenda.opcoes>>, h: Awaited<ReturnType<typeof agenda.horarios>> | null,
+                    q: { proc?: string; de?: string; periodo?: string }, csrf: string, m?: string) {
+  const tz = s.ctx.timezone;
+  const msg = m && MSG[m] ? `<div class="card ${MSG[m][1] ? 'erro' : 'ok'}">${esc(MSG[m][0])}</div>` : '';
+  const grupos = new Map<string, typeof o.procedimentos>();
+  for (const p of o.procedimentos) grupos.set(p.tipo, [...(grupos.get(p.tipo) ?? []), p]);
+  const opts = [...grupos].map(([t, ps]) => `<optgroup label="${esc(TIPO_NOME[t] ?? t)}">${ps.map((p: any) =>
+    `<option value="${p.id}"${p.id === q.proc ? ' selected' : ''}>${esc(p.nome)}${p.especialidade && !p.nome.includes(p.especialidade) ? ` · ${esc(p.especialidade)}` : ''}</option>`).join('')}</optgroup>`).join('');
+  const busca = o.procedimentos.length ? `<form method="get" action="/portal/marcar" class="card">
+<label for="proc">O que você quer marcar?</label><select id="proc" name="proc" required>${q.proc ? '' : '<option value="">Escolha…</option>'}${opts}</select>
+<label for="de">A partir de</label><input type="date" id="de" name="de" value="${esc(h?.de ?? q.de ?? agenda.hojeLocal(tz))}" min="${agenda.hojeLocal(tz)}">
+<label for="periodo">Período</label><select id="periodo" name="periodo">${Object.entries(PERIODOS).map(([k, v]) => `<option value="${k}"${(q.periodo ?? 'qualquer') === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
+<button type="submit">Ver horários livres</button></form>` : '<div class="card muted">No momento não há consultas ou exames para marcar pelo portal. Fale com a recepção ou pelo WhatsApp.</div>';
+  const conv = o.convenio ? `Convênio do cadastro: <b>${esc(o.convenio)}</b>${o.plano ? ` (${esc(o.plano)})` : ''}.` : 'Sem convênio no cadastro: o atendimento é particular.';
+  const limiteTxt = o.limite === 0 ? '<div class="card aviso">A marcação pelo portal está desligada neste hospital. Fale com a recepção ou pelo WhatsApp.</div>'
+    : `<p class="muted">${conv} Pelo portal você pode ter até ${o.limite} agendamento(s) futuro(s) marcado(s) por você${o.marcados ? ` (já tem ${o.marcados})` : ''}. Se o convênio mudou, avise a recepção antes.</p>`;
+  let corpo = '';
+  if (h) {
+    const ocultos = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="proc" value="${h.procedimento.id}">`;
+    const avisos: string[] = [];
+    if (h.ja_marcado) avisos.push(`Você já tem ${esc(h.procedimento.nome)} marcado para ${esc(quando(h.ja_marcado, tz))}. Para trocar o horário, cancele o atual no portal ou fale com a recepção.`);
+    else if (h.limite_atingido) avisos.push(MSG.LIMITE_PORTAL[0]);
+    for (const b of h.bloqueios) avisos.push(MSG[b.codigo]?.[0] ?? 'Esse procedimento não pode ser marcado pelo portal agora. Fale com a recepção.');
+    const travado = avisos.length > 0;
+    const cob = h.cobertura.particular ? `Particular: ${brl(h.cobertura.valor ?? 0)}, pago na recepção no dia.`
+      : `Pelo convênio ${esc(h.cobertura.convenio ?? '')}.${h.cobertura.coparticipacao ? ` Coparticipação: ${brl(h.cobertura.coparticipacao)}.` : ''}${h.cobertura.exige_autorizacao
+        ? ` Precisa de autorização do convênio: o hospital pede${h.cobertura.prazo_autorizacao_dias ? ` (até ${h.cobertura.prazo_autorizacao_dias} dia(s))` : ''} e avisa se faltar algo; leve o pedido médico.` : ''}`;
+    const dias = new Map<string, typeof h.slots>();
+    for (const x of h.slots) { const k = diaLongo(x.inicio, tz); dias.set(k, [...(dias.get(k) ?? []), x]); }
+    const lista = travado ? '' : h.slots.length ? [...dias].map(([d, xs]) => `<div class="card"><b>${esc(d)}</b><div class="linha">${xs.map((x) =>
+      `<form method="post" action="/portal/marcar">${ocultos}<input type="hidden" name="slot" value="${esc(x.token)}"><button type="submit" class="sec" title="${esc(x.profissional ?? '')}">${esc(hora(x.inicio, tz))}${x.profissional ? ` · ${esc(x.profissional)}` : ''}</button></form>`).join('')}</div></div>`).join('')
+      : `<div class="card aviso">Sem horário livre entre ${esc(dia(`${h.de}T12:00:00Z`, 'UTC'))} e ${esc(dia(`${h.ate}T12:00:00Z`, 'UTC'))}${h.periodo !== 'qualquer' ? ` (${esc(PERIODOS[h.periodo].toLowerCase())})` : ''}.
+<form method="post" action="/portal/fila">${ocultos}<input type="hidden" name="periodo" value="${esc(h.periodo)}"><button type="submit">Entrar na fila de espera</button></form></div>`;
+    const nav = (de: string | null, rot: string) => de ? `<a href="/portal/marcar?proc=${h.procedimento.id}&amp;de=${de}&amp;periodo=${esc(h.periodo)}">${rot}</a>` : '';
+    corpo = `<h2>${esc(h.procedimento.nome)}</h2><p class="muted">${h.procedimento.especialidade && !h.procedimento.nome.includes(h.procedimento.especialidade) ? `${esc(h.procedimento.especialidade)} · ` : ''}${cob}</p>
+${avisos.map((a) => `<div class="card aviso">${esc(a)}</div>`).join('')}
+${h.preparo && !travado ? `<details class="card"><summary>Preparo${h.preparo.jejum_horas ? ` · jejum de ${esc(h.preparo.jejum_horas)} h` : ''}</summary><div class="pre">${esc(h.preparo.titulo ?? '')}${h.preparo.instrucoes ? `\n${esc(h.preparo.instrucoes)}` : ''}</div></details>` : ''}
+${travado ? '' : `<p class="muted">Toque no horário para marcar. Horários de ${esc(dia(`${h.de}T12:00:00Z`, 'UTC'))} a ${esc(dia(`${h.ate}T12:00:00Z`, 'UTC'))}.</p>`}${lista}
+${travado ? '' : `<div class="linha" style="justify-content:space-between">${nav(h.anterior_de, '← Semanas anteriores')}${nav(h.proximo_de, 'Próximas semanas →')}</div>`}`;
+  }
+  pagina(res, 200, 'Marcar consulta ou exame', `<p><a href="/portal/">← Voltar ao portal</a></p><h1>Marcar consulta ou exame</h1>${msg}${limiteTxt}${o.limite === 0 ? '' : busca + corpo}`);
+}
+
+portalRouter.get('/marcar', (req, res) => comSessao(req, res, async (db, s, tok) => {
+  const m = typeof req.query.m === 'string' ? req.query.m : undefined;
+  const o = await agenda.opcoes(db, s);
+  const raw = { proc: typeof req.query.proc === 'string' ? req.query.proc : undefined, de: typeof req.query.de === 'string' ? req.query.de : undefined,
+                periodo: typeof req.query.periodo === 'string' ? req.query.periodo : undefined };
+  let h = null, erro: string | undefined;
+  if (raw.proc && o.limite > 0) {
+    const q = agenda.buscaSchema.safeParse(raw);
+    if (!q.success) erro = 'VALIDACAO';
+    else {
+      try { h = await agenda.horarios(db, s, q.data); } catch (e) { if (e instanceof AppError) erro = MSG[e.code] ? e.code : 'erro'; else throw e; }
+    }
+  }
+  telaMarcar(res, s, o, h, raw, csrfDe(tok), erro ?? m);
+}));
+
+/** Ação de agendamento: savepoint para que um erro no meio (estoque, conflito) não deixe nada gravado. */
+function acaoAgenda(caminho: string, fn: (db: any, s: portal.Sessao, req: Request) => Promise<string>) {
+  portalRouter.post(caminho, (req, res) => comSessao(req, res, async (db, s, tok) => {
+    if (req.body?.csrf !== csrfDe(tok)) return void simples(res, 403, 'Ação recusada', 'Abra o portal de novo e repita a ação.');
+    const proc = /^[0-9a-f-]{36}$/.test(String(req.body?.proc ?? '')) ? String(req.body.proc) : '';
+    await db.query('SAVEPOINT portal_agenda');
+    try {
+      const m = await fn(db, s, req);
+      await db.query('RELEASE SAVEPOINT portal_agenda');
+      res.redirect(303, `/portal/?m=${m}`);
+    } catch (e) {
+      await db.query('ROLLBACK TO SAVEPOINT portal_agenda');
+      const code = e instanceof AppError ? (MSG[e.code] ? e.code : 'erro') : (e as any)?.name === 'ZodError' ? 'VALIDACAO'
+        : (e as any)?.code === '23P01' ? 'SLOT_INDISPONIVEL' : null;
+      if (!code) throw e;
+      res.redirect(303, `/portal/marcar?${proc ? `proc=${proc}&` : ''}m=${code}`);
+    }
+  }));
+}
+acaoAgenda('/marcar', async (db, s, req) => { await agenda.marcar(db, s, agenda.marcarSchema.parse(req.body)); return 'agendado'; });
+acaoAgenda('/fila', async (db, s, req) => { await agenda.entrarNaFila(db, s, agenda.filaSchema.parse(req.body)); return 'fila'; });
 
 portalRouter.post('/sair', (req, res) => comSessao(req, res, async (db, s, tok) => {
   if (req.body?.csrf !== csrfDe(tok)) return void simples(res, 403, 'Ação recusada', 'Abra o portal de novo e repita a ação.');

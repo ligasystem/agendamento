@@ -6089,6 +6089,62 @@ async function main() {
         await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('isolamento (RLS): outro hospital não enxerga orçamentos', opVida === 0, opVida);
     })();
+    await (async () => {
+      section('98zn. Autoagendamento pelo portal: procedimentos do bot, horários livres, cobertura, marcação, duplicidade, limite, pendência e fila de espera');
+      const paA = await ptPac('Paciente Autoagenda E2E', '+5511988887781', 'PAG-E2E-A', '1977-02-03');
+      const paLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'PAG-E2E-A', enviar_link: false })).body.link as string;
+      const paOk = await fetch(`${BASE}/portal/l/${paLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1977-02-03',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const paS = (paOk.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? '';
+      const paCsrf = createHash('sha256').update(`${paS}:csrf`).digest('hex').slice(0, 32);
+      const paGet = async (qs = '') => { const r = await fetch(`${BASE}/portal/marcar${qs}`, { headers: { cookie: `lsportal=${paS}` } }); return { status: r.status, html: await r.text() }; };
+      const paPost = async (acao: string, campos: Record<string, string>, csrf = paCsrf) => {
+        const r = await fetch(`${BASE}/portal/${acao}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lsportal=${paS}` },
+                                                         body: new URLSearchParams({ csrf, ...campos }).toString() });
+        return { status: r.status, loc: r.headers.get('location') ?? '' };
+      };
+      const paSlots = (html: string) => [...html.matchAll(/name="slot" value="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+      const NAO_BOT = '70000000-0000-4000-8000-000000000005', CIRURG = '70000000-0000-4000-8000-000000000020', USG = '70000000-0000-4000-8000-000000000013', MAMO = '70000000-0000-4000-8000-000000000014';
+      const pa1 = await paGet();
+      check('sem sessão → 401; lista só consulta/exame liberados ao bot, sem script', (await fetch(`${BASE}/portal/marcar`)).status === 401 && pa1.status === 200
+            && pa1.html.includes(`value="${ONCP}"`) && !pa1.html.includes(`value="${NAO_BOT}"`) && !pa1.html.includes(`value="${CIRURG}"`) && !pa1.html.includes('<script')
+            && (await (await fetch(`${BASE}/portal/`, { headers: { cookie: `lsportal=${paS}` } })).text()).includes('Marcar consulta ou exame'), pa1.html.slice(0, 300));
+      const paDe = addD(crHoje, 21);
+      const pa2 = await paGet(`?proc=${ONCP}&de=${paDe}`);
+      const paTk = paSlots(pa2.html);
+      check('horários livres a partir da data, com preço particular e um formulário por horário', pa2.status === 200 && paTk.length >= 2 && pa2.html.includes('Particular')
+            && pa2.html.includes(`/portal/marcar?proc=${ONCP}&amp;de=${addD(paDe, 14)}`), pa2.html.slice(0, 400));
+      check('procedimento só da equipe ou cirurgia → indisponível, sem horários', paSlots((await paGet(`?proc=${NAO_BOT}`)).html).length === 0
+            && (await paGet(`?proc=${CIRURG}`)).html.includes('não está disponível para marcar pelo portal'));
+      check('CSRF errado → 403; slot adulterado → volta com SLOT_TOKEN_INVALIDO', (await paPost('marcar', { slot: paTk[0], proc: ONCP }, 'x'.repeat(32))).status === 403
+            && (await paPost('marcar', { slot: paTk[0].slice(0, -3) + 'AAA', proc: ONCP })).loc === `/portal/marcar?proc=${ONCP}&m=SLOT_TOKEN_INVALIDO`);
+      const pa3 = await paPost('marcar', { slot: paTk[0], proc: ONCP });
+      const [paAp] = await q1(`SELECT a.id, a.protocol, a.source::text, a.created_by, a.notes, f.status::text AS fin FROM appointments a JOIN financial_records f ON f.appointment_id = a.id
+                                WHERE a.patient_id = $1`, [paA]);
+      check('marca: agendamento do paciente pelo portal, particular pendente, auditoria e evento', pa3.loc === '/portal/?m=agendado' && paAp?.created_by === 'Paciente Autoagenda E2E (paciente)'
+            && paAp.source === 'sistema' && paAp.notes === 'Marcado pelo portal do paciente' && paAp.fin === 'particular_pendente'
+            && (await q1(`SELECT count(*)::int AS n FROM audit_logs WHERE entity = 'appointment' AND entity_id = $1 AND action = 'criacao' AND actor_type = 'paciente'`, [paAp.id]))[0].n === 1
+            && (await q1(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'appointment.created' AND payload->>'protocolo' = $1`, [paAp.protocol]))[0].n === 1
+            && (await (await fetch(`${BASE}/portal/?m=agendado`, { headers: { cookie: `lsportal=${paS}` } })).text()).includes(paAp.protocol), { pa3, paAp });
+      check('mesmo procedimento de novo → JA_AGENDADO (e a tela avisa); horário já tomado também não passa',
+            (await paPost('marcar', { slot: paTk[1], proc: ONCP })).loc.endsWith('m=JA_AGENDADO') && (await paGet(`?proc=${ONCP}&de=${paDe}`)).html.includes('Você já tem')
+            && paSlots((await paGet(`?proc=${ONCP}&de=${paDe}`)).html).length === 0);
+      const paMarca = async (proc: string) => { const t = paSlots((await paGet(`?proc=${proc}&de=${paDe}`)).html); return { n: t.length, r: await paPost('marcar', { slot: t[0] ?? 'x'.repeat(30), proc }) }; };
+      const paEx = await paMarca(USG), paEx2 = await paMarca(MAMO), paLim = await paMarca(ONCRT);
+      // com o limite atingido a tela não mostra horários; um slot antigo também é barrado pelo limite
+      check('até 3 agendamentos futuros marcados pelo portal (padrão): o 4º → LIMITE_PORTAL e a tela avisa', paEx.r.loc === '/portal/?m=agendado' && paEx2.r.loc === '/portal/?m=agendado'
+            && paLim.n === 0 && paLim.r.loc.endsWith('m=LIMITE_PORTAL') && (await paPost('marcar', { slot: paTk[2], proc: ONCP })).loc.endsWith('m=LIMITE_PORTAL') && (await paGet(`?proc=${ONCRT}&de=${paDe}`)).html.includes('o máximo de agendamentos'), { paEx, paEx2, paLim });
+      const paFila = await paPost('fila', { proc: NAO_BOT, periodo: 'tarde' });
+      const paF2 = await paPost('fila', { proc: ONCRT, periodo: 'tarde' });
+      check('fila de espera: procedimento só da equipe → recusa; liberado → entra na fila pelo portal', paFila.loc.endsWith('m=PROCEDIMENTO_INDISPONIVEL') && paF2.loc === '/portal/?m=fila'
+            && (await q1(`SELECT count(*)::int AS n FROM waitlist WHERE patient_id = $1 AND procedure_id = $2 AND preferred_period = 'tarde' AND notes LIKE '%portal%'`, [paA, ONCRT]))[0].n === 1);
+      const [paPend] = await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+                                 VALUES ($1, next_protocol(), 'consulta', 'retorno', 'realizado', $2, $3, $4, $5, now() - interval '30 days', now() - interval '30 days' + interval '30 min', 'recepcao', 'e2e')
+                                 RETURNING id`, [T1, paA, ONCRT, hnProf.id, hnSala.id]);
+      await q1(`INSERT INTO financial_records (tenant_id, appointment_id, patient_id, status, amount_expected) VALUES ($1, $2, $3, 'particular_pendente', 90)`, [T1, paPend.id, paA]);
+      const paP = await paGet(`?proc=${ONCRT}&de=${paDe}`);
+      check('pendência financeira aparece antes da escolha e não há horários para tocar', paP.html.includes('pendência financeira') && paSlots(paP.html).length === 0, paP.html.slice(0, 300));
+    })();
   }
 
 
