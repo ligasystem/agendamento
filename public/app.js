@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6122,6 +6122,95 @@ $('#hnApurar').onclick = run(async () => {
   const retencoes = Object.fromEntries(['irrf', 'csrf', 'iss'].filter((k) => Number(f[k]) > 0).map((k) => [k, Number(f[k])]));
   const r = await api('POST', '/honorarios/apuracoes', { competencia: comp, vencimento: f.vencimento, retencoes: Object.keys(retencoes).length ? retencoes : undefined });
   toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
+});
+
+// ------------------------------------------------------------------ orçamento particular (ADR-094)
+const OP_SIT = { aberto: 'aberto', aceito: 'aceito', recusado: 'recusado', cancelado: 'cancelado', vencido: 'vencido', bloqueado: 'bloqueado' };
+const OP_EXEC = { a_agendar: 'a agendar', parcial: 'agendado em parte', agendado: 'agendado' };
+async function opMostrarLink(d, titulo) {
+  await ask(titulo, `<p class="small">${esc(d.codigo)} · ${esc(d.paciente.nome)} · ${brl(d.total)} · válido até ${diaBR(d.validade)}</p>
+    <p class="small">${d.link_enviado ? '✅ Link enviado ao paciente pelo WhatsApp.' : 'O link <b>não</b> foi enviado pelo WhatsApp: copie e envie, ou abra num tablet na recepção.'}</p>
+    <p><input id="opLinkPac" readonly value="${esc(d.link)}" style="width:100%"></p><p><button type="button" id="opCopiar" class="sm">Copiar link</button></p>
+    ${(d.avisos ?? []).map((a) => `<p class="small warn">⚠ ${esc(a)}</p>`).join('')}`);
+}
+const opFecha = () => new Promise((ok) => { if (!$('#modal').open) return ok(); $('#modal').addEventListener('close', () => setTimeout(ok, 0), { once: true }); $('#modal').close(); });
+const loadQuotes = run(async () => {
+  const pr = $('#opBusca').value.trim();
+  const r = await api('GET', `/quotes?situacao=${$('#opSit').value}${pr ? `&prontuario=${encodeURIComponent(pr)}` : ''}`);
+  const s = r.resumo;
+  $('#opResumo').innerHTML = `<div><b>${s.abertos}</b>em aberto (${brl(s.valor_aberto)})</div><div><b>${s.aceitos_no_mes}</b>aceito(s) no mês (${brl(s.valor_aceito_no_mes)})</div>
+    <div><b>${s.recusados_no_mes}</b>recusado(s) no mês</div><div><b>${s.conversao_do_mes === null ? '—' : `${String(s.conversao_do_mes).replace('.', ',')}%`}</b>conversão dos criados no mês</div>`;
+  $('#opList').innerHTML = r.orcamentos.length ? table([
+    ['Orçamento', (o) => `<b>${esc(o.codigo)}</b><div class="sub">${new Date(o.criado_em).toLocaleDateString('pt-BR', { timeZone: state.tz })} · ${esc(o.criado_por)}</div>`],
+    ['Paciente', (o) => `${esc(o.paciente.nome)}<div class="sub">${esc(o.paciente.prontuario)}</div>`],
+    ['Total', (o) => `<b>${brl(o.total)}</b>${o.desconto ? `<div class="sub">desconto ${brl(o.desconto)}</div>` : ''}`],
+    ['Situação', (o) => `${badge(OP_SIT[o.situacao])}${o.execucao ? `<div class="sub">${OP_EXEC[o.execucao]}</div>` : ''}${o.situacao === 'aberto' ? `<div class="sub">${o.visto_em ? 'aberto pelo paciente' : 'ainda não aberto'} · válido até ${diaBR(o.validade)}</div>` : ''}
+      ${o.recusa?.motivo ? `<div class="sub">${esc(o.recusa.motivo)}</div>` : ''}${o.cancelamento ? `<div class="sub">${esc(o.cancelamento.motivo)}</div>` : ''}`],
+    ['', (o) => `<div class="actions"><button class="sm" data-op-ver="${o.id}">Ver</button>${['aberto', 'bloqueado'].includes(o.situacao) ? `<button class="sm" data-op-lk="${o.id}">Novo link</button>` : ''}${
+      ['aberto', 'aceito', 'vencido', 'bloqueado'].includes(o.situacao) ? `<button class="sm" data-op-cn="${o.id}">Cancelar</button>` : ''}</div>`],
+  ], r.orcamentos) : '<p class="muted">Nenhum orçamento.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#opList [${attr}]`).forEach((b) => b.onclick = run(async () => { await fn(b.getAttribute(attr)); }));
+  acao('data-op-ver', (id) => opVer(id));
+  acao('data-op-lk', async (id) => {
+    if (!(await ask('Gerar novo link', '<p class="small">O link anterior deixa de funcionar e as tentativas erradas são zeradas. A validade do orçamento não muda.</p>'))) return;
+    const d = await api('POST', `/quotes/${id}/link`); await opFecha(); await opMostrarLink(d, 'Novo link do orçamento'); loadQuotes();
+  });
+  acao('data-op-cn', async (id) => {
+    const o = r.orcamentos.find((x) => x.id === id);
+    const f = await ask('Cancelar orçamento', `<p class="small">${esc(o.codigo)} · ${esc(o.paciente.nome)} · ${brl(o.total)}</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/quotes/${id}/cancel`, f); toast('Orçamento cancelado'); loadQuotes(); }
+  });
+});
+async function opVer(id) {
+  const o = await api('GET', `/quotes/${id}`);
+  const aceito = o.situacao === 'aceito';
+  await ask(`${o.codigo} · ${o.paciente.nome}`, `<p class="small">${badge(OP_SIT[o.situacao])} ${o.execucao ? `· ${OP_EXEC[o.execucao]}` : ''} · válido até ${diaBR(o.validade)} · preço vale para atendimentos até ${diaBR(o.executar_ate)}</p>
+    ${table([['Item', (i) => `${esc(i.descricao)}${i.procedimento_id ? '' : '<div class="sub">item livre (rateado nos procedimentos)</div>'}`], ['Qtd.', (i) => i.quantidade],
+      ['Valor', (i) => `${brl(i.valor)}<div class="sub">${brl(i.valor_unitario)} cada</div>`], ['Parte do total', (i) => (i.parte_do_total === null ? '—' : brl(i.parte_do_total))],
+      ['Agendamentos', (i) => (i.procedimento_id ? `${i.agendamentos.map((a) => `<div>${esc(a.protocolo)} · ${diaBR(a.data)} · ${brl(a.parte)} ${aceito ? `<button type="button" class="sm" data-op-un="${a.id}">Desvincular</button>` : ''}</div>`).join('')}${
+        aceito && i.a_agendar > 0 ? `<button type="button" class="sm" data-op-vi="${i.id}">Vincular agendamento (${i.a_agendar})</button>` : ''}` : '')]], o.itens)}
+    <p class="small">Subtotal ${brl(o.subtotal)}${o.desconto ? ` · desconto ${brl(o.desconto)} (${esc(o.motivo_desconto)})` : ''} · <b>total ${brl(o.total)}</b>${o.condicoes ? ` · ${esc(o.condicoes)}` : ''}</p>
+    ${o.aceite ? `<p class="small">Aceito por <b>${esc(o.aceite.nome)}</b> em ${new Date(o.aceite.em).toLocaleString('pt-BR', { timeZone: state.tz })} · IP ${esc(o.aceite.ip ?? '—')}</p><p class="small muted">Navegador: ${esc(o.aceite.navegador ?? '—')}<br>SHA-256 do aceite: <code>${esc(o.aceite.hash)}</code></p>` : ''}
+    <p class="small muted">SHA-256 do orçamento: <code>${esc(o.hash)}</code></p>`);
+}
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (t?.id === 'opCopiar') navigator.clipboard?.writeText($('#opLinkPac').value).then(() => toast('Link copiado'));
+  if (t?.dataset?.opVi || t?.dataset?.opUn) run(async () => {
+    const vi = t.dataset.opVi, un = t.dataset.opUn;
+    await opFecha();
+    const f = vi ? await ask('Vincular agendamento', '<p class="small">Agendamento do mesmo paciente e procedimento, particular e em aberto. A conta passa a ser a parte do orçamento.</p>', [{ name: 'protocolo', label: 'Protocolo do agendamento', required: true }])
+                 : await ask('Desvincular agendamento', '<p class="small">A conta volta ao valor anterior.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return loadQuotes();
+    const o = vi ? await api('POST', `/quotes/items/${vi}/link`, f) : await api('POST', `/quotes/links/${un}/unlink`, f);
+    toast(vi ? 'Agendamento vinculado' : 'Agendamento desvinculado'); loadQuotes(); await opVer(o.id);
+  })();
+});
+$('#opRefresh').onclick = () => loadQuotes();
+$('#opSit').onchange = () => loadQuotes();
+$('#opBusca').onkeydown = (e) => { if (e.key === 'Enter') loadQuotes(); };
+$('#opNovo').onclick = run(async () => {
+  const f = await ask('Novo orçamento', `<p class="small">Um item por linha: <code>código do procedimento; quantidade; valor unitário</code> (sem valor, usa o preço particular do cadastro) ou <code>descrição; quantidade; valor</code> para material, diária ou taxa.<br>Desconto acima de ${state.me?.papel === 'admin' ? '20% permitido (admin)' : '20% só pelo administrador'}.</p>`, [
+    { name: 'prontuario', label: 'Prontuário do paciente', value: $('#opBusca').value.trim(), required: true },
+    { name: 'itens', label: 'Itens', type: 'textarea', rows: 6, required: true, placeholder: 'ONC-CONS; 2; 500,00\nMaterial descartável; 1; 200,00' },
+    { name: 'desconto', label: 'Desconto (R$ ou %; ex.: 150,00 ou 10%)' }, { name: 'motivo', label: 'Motivo do desconto' },
+    { name: 'validade_dias', label: 'Validade (dias)', type: 'number', step: '1', value: 15, required: true },
+    { name: 'condicoes', label: 'Condições de pagamento (opcional)' }, { name: 'observacao', label: 'Observação para o paciente (opcional)', type: 'textarea', rows: 2 },
+    { name: 'enviar', label: 'Enviar o link pelo WhatsApp', options: [['sim', 'Sim'], ['nao', 'Não (copio o link)']] }]);
+  if (!f) return;
+  const num = (v) => Number(String(v).replace(/\./g, '').replace(',', '.'));
+  const procs = state.catalog.procedimentos;
+  const itens = f.itens.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [a, q, v] = l.split(';').map((x) => (x ?? '').trim());
+    const p = procs.find((x) => x.codigo.toLowerCase() === a.toLowerCase());
+    const quantidade = q ? Math.max(1, parseInt(q, 10) || 1) : 1, valor_unitario = v ? num(v) : undefined;
+    return p ? { procedimento_id: p.id, quantidade, valor_unitario } : { descricao: a, quantidade, valor_unitario };
+  });
+  const d = f.desconto.trim();
+  const desconto = d ? { ...(d.endsWith('%') ? { percentual: num(d.slice(0, -1)) } : { valor: num(d) }), motivo: f.motivo } : undefined;
+  const o = await api('POST', '/quotes', { prontuario: f.prontuario, itens, desconto, validade_dias: Number(f.validade_dias), condicoes: f.condicoes || undefined,
+                                           observacao: f.observacao || undefined, enviar_link: f.enviar === 'sim' });
+  await opFecha(); await opMostrarLink(o, `Orçamento ${o.codigo} criado · ${brl(o.total)}`); loadQuotes();
 });
 
 // ------------------------------------------------------------------ comissões de equipe e parceiros (ADR-093)

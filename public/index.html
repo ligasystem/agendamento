@@ -67,6 +67,7 @@
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="honorarios" data-apac-fat>Honorários médicos</button>
         <button data-tab="comissoes" data-apac-sol>Comissões</button>
+        <button data-tab="orcamentos" data-apac-sol>Orçamentos</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -700,6 +701,19 @@
         <div id="vaSo"></div>
         <h4>Relatórios importados</h4>
         <div id="vaImps"></div>
+      </section>
+
+      <section id="tab-orcamentos" class="tab" hidden>
+        <div class="toolbar">
+          <select id="opSit"><option value="abertos">Em aberto</option><option value="aceitos">Aceitos</option><option value="recusados">Recusados</option>
+            <option value="vencidos">Vencidos ou bloqueados</option><option value="cancelados">Cancelados</option><option value="todos">Todos</option></select>
+          <input id="opBusca" placeholder="Prontuário">
+          <button id="opRefresh">Atualizar</button>
+          <button id="opNovo" class="primary">Novo orçamento</button>
+        </div>
+        <p class="muted small">Proposta de preço para o particular. O paciente abre o link, confere a data de nascimento e aceita ou recusa. Aceito, vincule cada procedimento ao agendamento: a conta passa a ser a parte do orçamento (desconto e itens livres rateados).</p>
+        <div id="opResumo" class="ld-resumo"></div>
+        <div id="opList"></div>
       </section>
 
       <section id="tab-comissoes" class="tab" hidden>

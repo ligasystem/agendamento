@@ -53,6 +53,7 @@ import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, list
 import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
 import * as hon from '../services/honorarios.js';
 import * as com from '../services/comissoes.js';
+import * as orp from '../services/orcamentoParticular.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1356,6 +1357,40 @@ api.post('/honorarios/apuracoes/:id/cancel', allow('admin'), h(async (req, res) 
   const id = uuidParam(req);
   const b = hon.cancelarApuracaoSchema.parse(req.body);
   res.json(await tx(req, (db) => hon.cancelarApuracao(db, req.ctx, id, b)));
+}));
+// orçamento particular (ADR-094): recepção ou faturamento propõe; o paciente aceita pelo link; aceito, vira agendamento
+api.get('/quotes', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const q = orp.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => orp.listar(db, req.ctx, q)));
+}));
+api.post('/quotes', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const b = orp.criarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => orp.criar(db, req.ctx, b, baseLink(req))));
+}));
+api.get('/quotes/:id', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await tx(req, (db) => orp.ver(db, req.ctx, id)));
+}));
+api.post('/quotes/:id/link', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await tx(req, (db) => orp.novoLink(db, req.ctx, id, baseLink(req))));
+}));
+api.post('/quotes/:id/cancel', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = orp.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => orp.cancelar(db, req.ctx, id, b)));
+}));
+api.post('/quotes/items/:id/link', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = orp.vincularSchema.parse(req.body);
+  res.json(await tx(req, (db) => orp.vincular(db, req.ctx, id, b)));
+}));
+api.post('/quotes/links/:id/unlink', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = orp.motivoSchema.parse(req.body);
+  res.json(await tx(req, (db) => orp.desvincular(db, req.ctx, id, b)));
 }));
 // comissões de equipe e parceiros (ADR-093): admin cadastra comissionados e regras; recepção (ou o bot, pelo código) atribui; faturamento apura
 api.get('/comissoes/comissionados', allow('recepcao', 'faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => com.listarComissionados(db))); }));

@@ -188,6 +188,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Assinatura eletrônica:** modelos de documento por hospital (TCLE e contrato particular prontos para adaptar; campos como `{{paciente.nome}}` e `{{procedimento}}`; editar o texto sobe a versão).
   - A recepção gera o documento para um paciente (e um agendamento, quando o modelo pede): o texto é preenchido e congelado com SHA-256, e o link pessoal vai pelo WhatsApp ou abre num tablet.
   - O paciente confere a data de nascimento, lê, digita o nome, diz se é o titular ou o responsável legal e assina (ou recusa com motivo); também pelo portal. Ficam data, IP, navegador e o hash da assinatura (assinatura eletrônica simples, Lei 14.063/2020); documento fechado não muda (gatilho). Comprovante em HTML. Ver ADR-091.
+- **Orçamento particular:** a recepção monta a proposta (`ORC-AAAA-NNNNNN`) com procedimentos (preço particular do cadastro ou outro), itens livres (material, diária), desconto com motivo (acima de 20% só o admin), validade e condições.
+  - O paciente recebe o link pelo WhatsApp, confere a data de nascimento e aceita (nome, data, IP, navegador e hash) ou recusa. O orçamento não muda depois de criado (gatilho).
+  - Aceito, cada procedimento é vinculado ao agendamento e a conta particular passa a ser a parte do orçamento (desconto e itens livres rateados). Resumo com a conversão do mês. Ver ADR-094.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

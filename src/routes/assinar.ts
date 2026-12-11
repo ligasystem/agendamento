@@ -23,7 +23,7 @@ label{display:block;margin:10px 0 4px;font-weight:600}input[type=text],input[typ
 .check{display:flex;gap:8px;align-items:flex-start;font-weight:400}button{background:#0f766e;color:#fff;border:0;border-radius:8px;padding:11px 18px;font-size:1rem;cursor:pointer;margin-top:10px}
 button.perigo{background:#fff;color:#b42318;border:1px solid #b42318}details{margin-top:8px}summary{cursor:pointer;color:#0f766e}code{word-break:break-all;font-size:.8rem}`;
 
-function pagina(res: Response, status: number, titulo: string, corpo: string) {
+export function pagina(res: Response, status: number, titulo: string, corpo: string) {
   res.status(status).type('html').setHeader('Referrer-Policy', 'no-referrer').setHeader('Cache-Control', 'no-store');
   res.send(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(titulo)}</title><style>${ESTILO}</style></head><body>${corpo}</body></html>`);
