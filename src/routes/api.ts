@@ -56,6 +56,7 @@ import * as com from '../services/comissoes.js';
 import * as orp from '../services/orcamentoParticular.js';
 import * as atd from '../services/atestados.js';
 import * as rec from '../services/receituario.js';
+import * as rtn from '../services/retornos.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1450,6 +1451,30 @@ api.post('/prescriptions/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const b = rec.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => rec.cancelar(db, req.ctx, id, b)));
 }));
+// ---------------------------------------------------------------- retorno programado (ADR-098)
+api.get('/follow-ups', allow(...STAFF), h(async (req, res) => {
+  const q = rtn.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => rtn.listar(db, req.ctx, q)));
+}));
+api.post('/follow-ups', allow('recepcao'), h(async (req, res) => {
+  const b = rtn.criarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rtn.criar(db, req.ctx, b)));
+}));
+api.get('/follow-ups/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => rtn.ver(db, req.ctx, id)));
+}));
+api.patch('/follow-ups/:id', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = rtn.alterarSchema.parse(req.body);
+  res.json(await tx(req, (db) => rtn.alterar(db, req.ctx, id, b)));
+}));
+api.post('/follow-ups/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = rtn.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => rtn.cancelar(db, req.ctx, id, b)));
+}));
+
 // comissões de equipe e parceiros (ADR-093): admin cadastra comissionados e regras; recepção (ou o bot, pelo código) atribui; faturamento apura
 api.get('/comissoes/comissionados', allow('recepcao', 'faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => com.listarComissionados(db))); }));
 api.post('/comissoes/comissionados', allow('admin'), h(async (req, res) => {

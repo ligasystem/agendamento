@@ -83,6 +83,8 @@ END $$;
 -- Agendamentos (cron.schedule com o mesmo nome substitui o job: idempotente)
 SELECT cron.schedule('ligasystem-webhooks', '10 seconds', 'SELECT public.webhook_tick()');
 SELECT cron.schedule('ligasystem-lembretes', '* * * * *', 'SELECT public.enqueue_reminders()');
+-- retorno programado (ADR-098; a migration 086 também agenda): aviso e busca ativa, só das 8h às 20h no fuso do hospital
+SELECT cron.schedule('ligasystem-retornos', '*/10 * * * *', 'SELECT public.enqueue_follow_up_reminders()');
 SELECT cron.schedule('ligasystem-limpeza', '17 * * * *',
   $$SELECT public.worker_housekeeping();
     DELETE FROM cron.job_run_details WHERE end_time < now() - interval '2 days'$$);

@@ -6320,6 +6320,115 @@ async function main() {
         const r = await c.query(`SELECT (SELECT count(*) FROM outpatient_prescriptions)::int + (SELECT count(*) FROM tenant_prescription)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (emissão e cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => rxAud.includes(x)) && rxRls === 0, { rxAud, rxRls });
     })();
+
+    await (async () => {
+      section('98zq. Retorno programado: registro no atendimento, situação pela agenda, aviso e busca ativa pelo WhatsApp (8h–20h), portal');
+      const fuA = await ptPac('Lucas Retorno Ferreira', '+5511988887771', 'RET-E2E-A', '1979-08-14');
+      const fuB = await ptPac('Beatriz Retorno Lima', null, 'RET-E2E-B', '1990-02-02');
+      const [fuMed] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Dra. Retorno E2E', 'medico', 'CRM-SP 777001') RETURNING id`, [T1]);
+      const fuAg = async (pac: string, proc: string, status: string, dia: string, hora = '10:00') => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', $2, $3, $4, $5, $6, ($7::date + $8::time) AT TIME ZONE 'America/Sao_Paulo',
+                 ($7::date + $8::time + interval '30 minutes') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, status, pac, proc, fuMed.id, hnSala.id, dia, hora]))[0] as { id: string; protocol: string };
+      const fuHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const fuOrig = await fuAg(fuA, ONCP, 'realizado', fuHoje);
+      const fuOrigB = await fuAg(fuB, ONCP, 'realizado', fuHoje);
+      const fuAgd = await fuAg(fuA, ONCP, 'agendado', addD(fuHoje, 3));
+      const fuVelho = await fuAg(fuA, ONCP, 'realizado', addD(fuHoje, -31));
+      const fuP = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/follow-ups', b);
+      const fuCod = async (b: any) => (await fuP(b)).body?.erro?.codigo;
+      check('permissões (farmácia e faturamento 403); atendimento não realizado; mais de 30 dias depois; dias e data juntos ou nenhum → 400; data de hoje → 422',
+            (await fuP({ protocolo: fuOrig.protocol, dias: 30 }, 'farmacia')).status === 403 && (await fuP({ protocolo: fuOrig.protocol, dias: 30 }, 'faturamento')).status === 403
+            && await fuCod({ protocolo: fuAgd.protocol, dias: 30 }) === 'ATENDIMENTO_NAO_REALIZADO' && await fuCod({ protocolo: fuVelho.protocol, dias: 30 }) === 'FORA_DO_PRAZO'
+            && (await fuP({ protocolo: fuOrig.protocol, dias: 30, data: addD(fuHoje, 30) })).status === 400 && (await fuP({ protocolo: fuOrig.protocol })).status === 400
+            && await fuCod({ protocolo: fuOrig.protocol, data: fuHoje }) === 'DATA_INVALIDA');
+      const fu1 = await fuP({ protocolo: fuOrig.protocol, dias: 30, procedimento_id: ONCRT, tolerancia_dias: 7, observacao: 'Trazer exames de imagem' });
+      check('retorno registrado: procedimento escolhido, profissional do atendimento, data e limite, pendente', fu1.status === 201 && fu1.body.situacao === 'pendente'
+            && fu1.body.procedimento.id === ONCRT && fu1.body.procedimento.portal === true && fu1.body.profissional?.id === fuMed.id
+            && fu1.body.data_prevista === addD(fuHoje, 30) && fu1.body.limite === addD(fuHoje, 37) && fu1.body.dias_para_data === 30
+            && fu1.body.origem.protocolo === fuOrig.protocol && fu1.body.avisos.length === 0, fu1.body);
+      check('o mesmo retorno de novo → 409', await fuCod({ protocolo: fuOrig.protocol, dias: 20, procedimento_id: ONCRT }) === 'RETORNO_JA_REGISTRADO');
+      const fu2 = await fuP({ protocolo: fuOrigB.protocol, data: addD(fuHoje, 15), profissional_id: null });
+      check('paciente sem WhatsApp: aviso na resposta; procedimento padrão (a consulta de retorno da especialidade); qualquer profissional', fu2.status === 201 && fu2.body.procedimento.id === ONCRT
+            && fu2.body.profissional === null && fu2.body.avisos.some((a: string) => a.includes('sem WhatsApp')), fu2.body);
+
+      // aviso e busca ativa: transação própria (desfeita), para o worker em segundo plano não interferir
+      const fuTx = async (fn: (c: any) => Promise<any>) => {
+        const c = new (await import('pg')).default.Client({ connectionString: process.env.WORKER_DATABASE_URL });   // papel do worker (BYPASSRLS)
+        await c.connect();
+        try { await c.query('BEGIN'); return await fn(c); } finally { await c.query('ROLLBACK').catch(() => {}); await c.end(); } };
+      const enq = async (c: any, hora: string) => (await c.query(`SELECT enqueue_follow_up_reminders(($1::date + $2::time) AT TIME ZONE 'America/Sao_Paulo') AS n`, [fuHoje, hora])).rows[0].n;
+      const outFu = async (c: any) => (await c.query(`SELECT payload FROM webhook_outbox WHERE event_type = 'follow_up.due' AND payload->'retorno'->>'id' = $1 ORDER BY id`, [fu1.body.id])).rows.map((r: any) => r.payload);
+      const fuAviso = await fuTx(async (c) => {
+        await c.query(`UPDATE follow_ups SET due_date = $2 WHERE id = $1`, [fu1.body.id, addD(fuHoje, 5)]);
+        const noite = await enq(c, '03:00'), dia1 = await enq(c, '12:00'), dia2 = await enq(c, '12:30');
+        return { noite, dia1, dia2, out: await outFu(c) };
+      });
+      const av = fuAviso.out[0];
+      check('aviso: 5 dias antes sai uma vez, só de dia; mensagem com o profissional e a data, sem o procedimento',
+            fuAviso.noite === 0 && fuAviso.dia1 === 1 && fuAviso.dia2 === 0 && fuAviso.out.length === 1 && av.retorno.etapa === 'aviso'
+            && av.paciente.telefone === '+5511988887771' && av.mensagem_whatsapp.includes('Dra. Retorno E2E') && av.mensagem_whatsapp.includes(addD(fuHoje, 5).split('-').reverse().join('/'))
+            && !/Oncologia|Retorno - /.test(av.mensagem_whatsapp), fuAviso);
+      const fuAtraso = await fuTx(async (c) => {
+        await c.query(`UPDATE follow_ups SET due_date = $2 WHERE id = $1`, [fu1.body.id, addD(fuHoje, -10)]);
+        const n1 = await enq(c, '12:00'), n2 = await enq(c, '13:00');
+        const { rows: [f] } = await c.query(`SELECT notified_at, recalled_at FROM follow_ups WHERE id = $1`, [fu1.body.id]);
+        return { n1, n2, f, out: await outFu(c) };
+      });
+      check('busca ativa: passou da tolerância sem agendar → mensagem de atraso uma vez', fuAtraso.n1 === 1 && fuAtraso.n2 === 0 && !!fuAtraso.f.recalled_at
+            && fuAtraso.out.length === 1 && fuAtraso.out[0].retorno.etapa === 'atraso' && fuAtraso.out[0].mensagem_whatsapp.includes('ainda não foi agendado'), fuAtraso);
+      const fuJaAg = await fuTx(async (c) => {
+        await c.query(`UPDATE follow_ups SET due_date = $2 WHERE id = $1`, [fu1.body.id, addD(fuHoje, 5)]);
+        await c.query(`UPDATE appointments SET procedure_id = $2 WHERE id = $1`, [fuAgd.id, ONCRT]);
+        return enq(c, '12:00');
+      });
+      check('com o retorno já agendado, não sai aviso', fuJaAg === 0, fuJaAg);
+
+      // portal: o retorno pendente aparece com o link para marcar
+      const fuLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'RET-E2E-A', enviar_link: false })).body.link as string;
+      const fuOkL = await fetch(`${BASE}/portal/l/${fuLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1979-08-14', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const fuCk = `lsportal=${(fuOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const fuHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: fuCk } })).text();
+      check('portal: retorno pendente com o profissional, a data e o link para marcar', fuHome.includes('<h2>Retornos</h2>') && fuHome.includes('Retorno com Dra. Retorno E2E')
+            && fuHome.includes(`/portal/marcar?proc=${ONCRT}&amp;de=${addD(fuHoje, 23)}`) && fuHome.includes(addD(fuHoje, 30).split('-').reverse().join('/')), fuHome.slice(0, 200));
+
+      // situação pela agenda: agendado → cancelado volta a pendente → realizado
+      const fuGet = async (id: string) => (await call('faturamento', 'GET', `/api/v1/follow-ups/${id}`)).body;
+      const fuR = await fuAg(fuA, ONCRT, 'agendado', addD(fuHoje, 28));
+      const s1 = await fuGet(fu1.body.id);
+      await q1(`UPDATE appointments SET status = 'cancelado', cancel_reason = 'e2e' WHERE id = $1`, [fuR.id]);
+      const s2 = await fuGet(fu1.body.id);
+      const fuFeito = await fuAg(fuA, ONCRT, 'realizado', fuHoje, '15:00');
+      const s3 = await fuGet(fu1.body.id);
+      check('situação vem da agenda: agendado (com o protocolo) → cancelado volta a pendente → realizado', s1.situacao === 'agendado' && s1.agendamento?.protocolo === fuR.protocol
+            && s2.situacao === 'pendente' && s2.agendamento === null && s3.situacao === 'realizado' && s3.agendamento?.protocolo === fuFeito.protocol, { s1: s1.situacao, s2: s2.situacao, s3: s3.situacao });
+      const fuHome2 = await (await fetch(`${BASE}/portal/`, { headers: { cookie: fuCk } })).text();
+      check('portal: retorno realizado sai da lista', !fuHome2.includes('<h2>Retornos</h2>'));
+
+      // atrasado, lista e reprogramação
+      await q1(`UPDATE follow_ups SET due_date = $2, notified_at = now(), recalled_at = now() WHERE id = $1`, [fu2.body.id, addD(fuHoje, -10)]);
+      const fuL = (await call('faturamento', 'GET', '/api/v1/follow-ups?situacao=atrasado')).body;
+      const fuLA = (await call('recepcao', 'GET', '/api/v1/follow-ups?busca=ret-e2e-a')).body;
+      check('lista: atrasado no filtro e na contagem; busca por prontuário', fuL.retornos.some((r: any) => r.id === fu2.body.id) && fuL.contagem.atrasado >= 1
+            && fuLA.retornos.length === 1 && fuLA.retornos[0].situacao === 'realizado'
+            && (await call('recepcao', 'GET', '/api/v1/follow-ups?situacao=abertos&busca=RET-E2E-B')).body.retornos.length === 1, fuL.contagem);
+      const fuE = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'PATCH', `/api/v1/follow-ups/${fu2.body.id}`, b);
+      const fuE1 = await fuE({ data: addD(fuHoje, 12), tolerancia_dias: 3 });
+      check('reprogramar: faturamento 403; data passada 422; nova data volta a pendente e zera os avisos', (await fuE({ data: addD(fuHoje, 12) }, 'faturamento')).status === 403
+            && (await fuE({ data: addD(fuHoje, -1) })).body?.erro?.codigo === 'DATA_INVALIDA' && fuE1.status === 200 && fuE1.body.situacao === 'pendente'
+            && fuE1.body.data_prevista === addD(fuHoje, 12) && fuE1.body.tolerancia_dias === 3 && fuE1.body.avisado_em === null && fuE1.body.busca_ativa_em === null, fuE1.body);
+      const fuC = (k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/follow-ups/${fu2.body.id}/cancel`, { motivo: 'Paciente seguirá em outro serviço' });
+      const fuC1 = await fuC();
+      check('cancelar: faturamento 403; recepção cancela; de novo → 409; reprogramar cancelado → 409', (await fuC('faturamento')).status === 403
+            && fuC1.body?.situacao === 'cancelado' && (await fuC()).body?.erro?.codigo === 'JA_CANCELADO'
+            && (await fuE({ tolerancia_dias: 5 })).body?.erro?.codigo === 'RETORNO_CANCELADO', fuC1.body);
+      const fuAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'follow_up'`)).map((e: any) => e.action);
+      const fuRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM follow_ups`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (inclusão, alteração e cancelamento) e isolamento (RLS)', ['inclusao', 'alteracao', 'cancelamento'].every((x) => fuAud.includes(x)) && fuRls === 0, { fuAud, fuRls });
+    })();
   }
 
 

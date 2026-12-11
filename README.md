@@ -197,6 +197,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Receituário ambulatorial:** a recepção emite a receita (`REC-AAAA-NNNNNN`) do atendimento, no dia ou no seguinte, em nome do médico do atendimento (nome e CRM), que assina à mão.
   - Tipos: simples (1 via); controle especial, listas C1/C5 da Portaria 344/98 (2 vias, 30 dias, até 60 dias de tratamento, endereços do hospital e do paciente, comprador e fornecedor); antimicrobiano, RDC 471/2021 (2 vias, 10 dias, campo da dispensação). Notificação A e B ficam no talão da Vigilância Sanitária.
   - Texto congelado (hash e gatilho), cancelamento com motivo, código de verificação em `/verificar` (a farmácia vê os itens e as quantidades) e as receitas no portal. Ver ADR-097.
+- **Retorno programado:** a recepção registra, no atendimento, o retorno combinado: dias ou data, tolerância, a consulta de retorno da especialidade e o mesmo profissional por padrão.
+  - A situação vem da agenda: o agendamento do mesmo procedimento cumpre o retorno, e se for cancelado ou o paciente faltar, o retorno volta para a lista. Situações: pendente, atrasado, agendado e realizado.
+  - O paciente recebe pelo WhatsApp um aviso antes da data e outro (busca ativa) quando atrasa, só das 8h às 20h (`follow_up.due`, pelo pg_cron). No portal, ele marca o retorno pelo link. Ver ADR-098.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
