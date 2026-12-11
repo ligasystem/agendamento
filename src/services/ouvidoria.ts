@@ -95,7 +95,7 @@ async function evento(db: Db, ctx: Ctx, caseId: string, kind: string, note?: str
 const CASO_SQL = `
   SELECT c.*, p.name AS paciente, p.medical_record AS prontuario, a.protocol AS atendimento
     FROM ombudsman_cases c LEFT JOIN patients p ON p.id = c.patient_id LEFT JOIN appointments a ON a.id = c.appointment_id`;
-function casoView(c: any, hoje: string) {
+function casoView(c: any, hoje: string, timezone: string) {
   const prazo = ymd(c.due_on)!;
   const pendente = c.status === 'aberta' || c.status === 'em_analise';
   return {
@@ -104,7 +104,8 @@ function casoView(c: any, hoje: string) {
     descricao: c.description, prioridade: c.priority, situacao: c.status, prazo, responsavel: c.assigned_to,
     dias_restantes: pendente ? diasEntre(hoje, prazo) : null, vencida: pendente && prazo < hoje,
     resposta: c.response ? { texto: c.response, meio: c.response_channel, por: c.responded_by, em: c.responded_at,
-                             no_prazo: ymd(new Date(c.responded_at).toISOString())! <= prazo } : null,
+                             // dia da resposta no fuso do hospital (em UTC, depois das 21h já é o dia seguinte e a resposta no último dia contaria fora do prazo)
+                             no_prazo: new Date(c.responded_at).toLocaleDateString('sv-SE', { timeZone: timezone }) <= prazo } : null,
     encerramento: c.closed_at ? { por: c.closed_by, em: c.closed_at, satisfacao: c.satisfaction, resolvida: c.resolved } : null,
     reaberturas: c.reopen_count, registrada_por: c.created_by, registrada_em: c.created_at, origem_pesquisa: !!c.survey_id,
   };
@@ -151,7 +152,7 @@ export async function obter(db: Db, ctx: Ctx, id: string) {
   const { rows: [c] } = await db.query(`${CASO_SQL} WHERE c.id = $1`, [id]);
   if (!c) throw notFound('Manifestação');
   const { rows: ev } = await db.query(`SELECT kind, note, created_by, created_at FROM ombudsman_events WHERE case_id = $1 ORDER BY created_at, id`, [id]);
-  return { ...casoView(c, hojeDe(ctx)), historico: ev.map((e: any) => ({ tipo: e.kind, nota: e.note, por: e.created_by, em: e.created_at })) };
+  return { ...casoView(c, hojeDe(ctx), ctx.timezone), historico: ev.map((e: any) => ({ tipo: e.kind, nota: e.note, por: e.created_by, em: e.created_at })) };
 }
 
 async function caso(db: Db, id: string) {
@@ -226,7 +227,7 @@ export async function listar(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
        AND ($5::text IS NULL OR c.code ILIKE '%' || $5 || '%' OR c.description ILIKE '%' || $5 || '%' OR c.requester_name ILIKE '%' || $5 || '%' OR p.name ILIKE '%' || $5 || '%')
      ORDER BY (c.status IN ('aberta','em_analise')) DESC, c.due_on, c.created_at LIMIT 300`,
     [sts, q.tipo ?? null, !!q.vencidas, hoje, q.busca || null]);
-  return { manifestacoes: rows.map((r: any) => casoView(r, hoje)) };
+  return { manifestacoes: rows.map((r: any) => casoView(r, hoje, ctx.timezone)) };
 }
 
 const periodo = (ctx: Ctx, q: z.infer<typeof periodoSchema>) => {

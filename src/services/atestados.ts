@@ -184,12 +184,12 @@ export async function ver(db: Db, _ctx: Ctx, id: string) {
   return view(d);
 }
 
-export async function listar(db: Db, q: z.infer<typeof listaSchema>) {
+export async function listar(db: Db, q: z.infer<typeof listaSchema>, timezone: string) {
   const { rows } = await db.query(
     `${SQL} WHERE ($1::text IS NULL OR p.medical_record = $1) AND ($2::text IS NULL OR a.protocol = $2) AND ($3::text IS NULL OR d.kind = $3)
-        AND ($4::date IS NULL OR d.issued_at >= $4::date) AND ($5::text IS NULL OR upper(p.medical_record) = upper($5) OR upper(a.protocol) = upper($5))
+        AND ($4::date IS NULL OR (d.issued_at AT TIME ZONE $6) >= $4::date) AND ($5::text IS NULL OR upper(p.medical_record) = upper($5) OR upper(a.protocol) = upper($5))
       ORDER BY d.issued_at DESC LIMIT 200`,
-    [q.prontuario ?? null, q.protocolo ?? null, q.tipo ?? null, q.de ?? null, q.busca || null]);
+    [q.prontuario ?? null, q.protocolo ?? null, q.tipo ?? null, q.de ?? null, q.busca || null, timezone]);   // "de" é o dia do hospital, não o de UTC
   return { documentos: rows.map(view) };
 }
 

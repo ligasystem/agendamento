@@ -1399,7 +1399,7 @@ api.post('/quotes/links/:id/unlink', allow('recepcao', 'faturamento'), h(async (
 // ---- atestado médico e declaração de comparecimento (ADR-096)
 api.get('/medical-documents', allow(...STAFF), h(async (req, res) => {
   const q = atd.listaSchema.parse(req.query);
-  res.json(await tx(req, (db) => atd.listar(db, q)));
+  res.json(await tx(req, (db) => atd.listar(db, q, req.ctx.timezone)));
 }));
 api.post('/medical-documents', allow('recepcao'), h(async (req, res) => {
   const b = atd.emitirSchema.parse(req.body);

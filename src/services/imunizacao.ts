@@ -232,7 +232,7 @@ export async function painelImunizacao(db: Db, ctx: Ctx) {
   const hoje = hojeDe(ctx);
   const { vacinas } = await listarVacinas(db, ctx);
   const lotes = vacinas.flatMap((v: any) => v.lotes);
-  const em30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const em30 = new Date(Date.parse(`${hoje}T12:00:00Z`) + 30 * 864e5).toISOString().slice(0, 10);   // a partir do dia do hospital
   const { rows: leituras } = await db.query(`SELECT * FROM cold_chain_readings WHERE measured_at > now() - interval '7 days' ORDER BY measured_at DESC LIMIT 200`);
   const { rows: ultimas } = await db.query(
     `SELECT DISTINCT ON (equipment) * FROM cold_chain_readings ORDER BY equipment, measured_at DESC`);

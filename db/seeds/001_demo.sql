@@ -137,22 +137,22 @@ INSERT INTO preparos (id, tenant_id, code, title, fasting_hours, suspend_medicat
 -- ---------------------------------------------------------------- estoque
 INSERT INTO inventory_items (id, tenant_id, code, name, category, unit, quantity_on_hand, min_stock, lot, expires_at) VALUES
  ('80000000-0000-4000-8000-000000000001', :A, 'RF-FDG18F',   'FDG-18F (cota de doses contratada)', 'radiofarmaco', 'dose', 4, 2, 'COTA-CICLOTRON', NULL),  -- produção diária: saldo = cota contratada
- ('80000000-0000-4000-8000-000000000002', :A, 'CTR-IOD100',  'Contraste iodado 100 mL',        'contraste',     'fr',   50,  10, 'IOD-2611', '2027-11-30'),
- ('80000000-0000-4000-8000-000000000003', :A, 'CTR-GADO15',  'Gadolínio 15 mL',                'contraste',     'fr',   20,  5, 'GAD-2609',  '2027-09-30'),
- ('80000000-0000-4000-8000-000000000004', :A, 'KIT-AVP',     'Kit acesso venoso periférico',   'kit',           'un',   200, 30, 'AVP-01',   '2028-01-31'),
- ('80000000-0000-4000-8000-000000000005', :A, 'KIT-QT',      'Kit infusão quimioterapia (equipo fotossensível)', 'kit', 'un', 40, 10, 'KQT-07', '2027-12-31'),
- ('80000000-0000-4000-8000-000000000006', :A, 'QT-OXALI100', 'Oxaliplatina 100 mg',            'quimioterapico','fa',   10, 4, 'OXA-55',    '2027-06-30'),
- ('80000000-0000-4000-8000-000000000007', :A, 'QT-LEUCO50',  'Leucovorina cálcica 50 mg',      'quimioterapico','fa',   10, 4, 'LEU-12',    '2027-06-30'),
- ('80000000-0000-4000-8000-000000000008', :A, 'QT-5FU500',   'Fluorouracil 500 mg',            'quimioterapico','fa',   10, 4, '5FU-33',    '2027-06-30'),
- ('80000000-0000-4000-8000-000000000009', :A, 'QT-DOXO50',   'Doxorrubicina 50 mg',            'quimioterapico','fa',   8,  3, 'DOX-21',    '2027-05-31'),
- ('80000000-0000-4000-8000-000000000010', :A, 'QT-CICLO1G',  'Ciclofosfamida 1 g',             'quimioterapico','fa',   8,  3, 'CIC-08',    '2027-05-31'),
- ('80000000-0000-4000-8000-000000000011', :A, 'QT-PACLI300', 'Paclitaxel 300 mg',              'quimioterapico','fa',   12, 4, 'PAC-19',    '2027-08-31'),
- ('80000000-0000-4000-8000-000000000012', :A, 'QT-RITUX500', 'Rituximabe 500 mg',              'quimioterapico','fa',   2,  2, 'RIT-03',    '2027-03-31'),
- ('80000000-0000-4000-8000-000000000013', :A, 'IMU-PEMBRO100','Pembrolizumabe 100 mg',         'quimioterapico','fa',   3,  2, 'PEM-44',    '2027-04-30'),
- ('80000000-0000-4000-8000-000000000014', :A, 'KIT-BIOPSIA', 'Kit biópsia core 14G',           'kit',           'un',   5,  2, 'BIO-02',    '2028-02-28'),
- ('80000000-0000-4000-8000-000000000015', :A, 'OPME-EXPMAM', 'Expansor mamário (OPME)',        'opme',          'un',   1,  1, 'EXP-77',    '2030-01-01'),
- ('80000000-0000-4000-8000-000000000016', :A, 'OPME-GRAMP',  'Grampeador linear cortante (OPME)','opme',         'un',   2,  1, 'GRA-15',    '2029-06-30'),
- ('80000000-0000-4000-8000-000000000017', :A, 'KIT-CIRMAMA', 'Kit cirúrgico mastectomia',      'kit',           'un',   5,  2, 'KCM-09',    '2028-06-30');
+ ('80000000-0000-4000-8000-000000000002', :A, 'CTR-IOD100',  'Contraste iodado 100 mL',        'contraste',     'fr',   50,  10, 'IOD-2611', (date_trunc('month', current_date) + interval '12 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000003', :A, 'CTR-GADO15',  'Gadolínio 15 mL',                'contraste',     'fr',   20,  5, 'GAD-2609',  (date_trunc('month', current_date) + interval '10 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000004', :A, 'KIT-AVP',     'Kit acesso venoso periférico',   'kit',           'un',   200, 30, 'AVP-01',   (date_trunc('month', current_date) + interval '14 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000005', :A, 'KIT-QT',      'Kit infusão quimioterapia (equipo fotossensível)', 'kit', 'un', 40, 10, 'KQT-07', (date_trunc('month', current_date) + interval '13 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000006', :A, 'QT-OXALI100', 'Oxaliplatina 100 mg',            'quimioterapico','fa',   10, 4, 'OXA-55',    (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000007', :A, 'QT-LEUCO50',  'Leucovorina cálcica 50 mg',      'quimioterapico','fa',   10, 4, 'LEU-12',    (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000008', :A, 'QT-5FU500',   'Fluorouracil 500 mg',            'quimioterapico','fa',   10, 4, '5FU-33',    (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000009', :A, 'QT-DOXO50',   'Doxorrubicina 50 mg',            'quimioterapico','fa',   8,  3, 'DOX-21',    (date_trunc('month', current_date) + interval '6 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000010', :A, 'QT-CICLO1G',  'Ciclofosfamida 1 g',             'quimioterapico','fa',   8,  3, 'CIC-08',    (date_trunc('month', current_date) + interval '6 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000011', :A, 'QT-PACLI300', 'Paclitaxel 300 mg',              'quimioterapico','fa',   12, 4, 'PAC-19',    (date_trunc('month', current_date) + interval '9 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000012', :A, 'QT-RITUX500', 'Rituximabe 500 mg',              'quimioterapico','fa',   2,  2, 'RIT-03',    (date_trunc('month', current_date) + interval '4 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000013', :A, 'IMU-PEMBRO100','Pembrolizumabe 100 mg',         'quimioterapico','fa',   3,  2, 'PEM-44',    (date_trunc('month', current_date) + interval '5 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000014', :A, 'KIT-BIOPSIA', 'Kit biópsia core 14G',           'kit',           'un',   5,  2, 'BIO-02',    (date_trunc('month', current_date) + interval '15 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000015', :A, 'OPME-EXPMAM', 'Expansor mamário (OPME)',        'opme',          'un',   1,  1, 'EXP-77',    (date_trunc('month', current_date) + interval '37 months')::date),
+ ('80000000-0000-4000-8000-000000000016', :A, 'OPME-GRAMP',  'Grampeador linear cortante (OPME)','opme',         'un',   2,  1, 'GRA-15',    (date_trunc('month', current_date) + interval '31 months' - interval '1 day')::date),
+ ('80000000-0000-4000-8000-000000000017', :A, 'KIT-CIRMAMA', 'Kit cirúrgico mastectomia',      'kit',           'un',   5,  2, 'KCM-09',    (date_trunc('month', current_date) + interval '19 months' - interval '1 day')::date);
 
 -- ---------------------------------------------------------------- procedimentos
 INSERT INTO procedures (id, tenant_id, code, name, appointment_type, default_subtype, exam_modality, specialty_id, duration_minutes, turnover_minutes, room_kind, preparo_id, bot_bookable, requires_pharma_validation, rpa_minutes, postop_bed_kind, postop_days, price_particular) VALUES
@@ -290,9 +290,9 @@ SELECT :B, 'Oncologia - Dr. Igor', 'consulta', '30000000-0000-4000-8000-00000000
 -- ---------------------------------------------------------------- pacientes
 INSERT INTO patients (id, tenant_id, name, cpf, birth_date, phone_whatsapp, medical_record, insurer_id, plan_id, card_number, card_valid_until) VALUES
  ('90000000-0000-4000-8000-000000000001', :A, 'Maria Aparecida da Silva', '52998224725', '1968-03-14', '+5511999990001', 'PR-000101',
-   '50000000-0000-4000-8000-000000000002', '51000000-0000-4000-8000-000000000001', '0 994 000012345678 0', '2027-12-31'),
+   '50000000-0000-4000-8000-000000000002', '51000000-0000-4000-8000-000000000001', '0 994 000012345678 0', (date_trunc('month', current_date) + interval '13 months' - interval '1 day')::date),
  ('90000000-0000-4000-8000-000000000002', :A, 'João Batista Pereira',     '16899535009', '1955-07-02', '+5511999990002', 'PR-000102',
-   '50000000-0000-4000-8000-000000000002', '51000000-0000-4000-8000-000000000002', '0 994 000098765432 1', '2027-06-30'),
+   '50000000-0000-4000-8000-000000000002', '51000000-0000-4000-8000-000000000002', '0 994 000098765432 1', (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date),
  ('90000000-0000-4000-8000-000000000003', :A, 'Ana Luiza Costa',          '39053344705', '1980-11-23', '+5511999990003', 'PR-000103',
    '50000000-0000-4000-8000-000000000003', '51000000-0000-4000-8000-000000000003', '778899001122', '2026-01-31'),   -- carteirinha VENCIDA
  ('90000000-0000-4000-8000-000000000004', :A, 'Pedro Henrique Alves',     '71428793860', '1972-05-09', '+5511999990004', 'PR-000104',
@@ -335,7 +335,7 @@ INSERT INTO maintenance_plans (id, tenant_id, equipment_id, name, kind, interval
 INSERT INTO suppliers (id, tenant_id, name, cnpj, email, phone) VALUES
  ('44000000-0000-4000-8000-000000000001', :A, 'Distribuidora Hospitalar Demo', '11222333000181', 'pedidos@distribuidora.example', '+551130000001');
 INSERT INTO inventory_items (id, tenant_id, code, name, category, unit, quantity_on_hand, min_stock, lot, expires_at) VALUES
- ('80000000-0000-4000-8000-000000000030', :A, 'INS-SF100', 'Soro fisiológico 0,9% 100 mL', 'insumo', 'fr', 8, 20, 'SF-2601', '2027-10-31');
+ ('80000000-0000-4000-8000-000000000030', :A, 'INS-SF100', 'Soro fisiológico 0,9% 100 mL', 'insumo', 'fr', 8, 20, 'SF-2601', (date_trunc('month', current_date) + interval '11 months' - interval '1 day')::date);
 
 -- SUS BPA: o SUS como fonte pagadora (consultas e exames sem autorização prévia), SIGTAP/instrumento dos procedimentos
 -- e CBO dos médicos. Códigos de demonstração: confira na tabela SIGTAP vigente antes de usar em produção.

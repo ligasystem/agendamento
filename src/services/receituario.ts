@@ -124,11 +124,11 @@ export async function emitir(db: Db, ctx: Ctx, b: z.infer<typeof emitirSchema>) 
 
 // ---------------------------------------------------------------- consultar
 
-const SQL = `SELECT r.*, p.name AS paciente, p.medical_record, a.protocol FROM outpatient_prescriptions r
-               JOIN patients p ON p.id = r.patient_id JOIN appointments a ON a.id = r.appointment_id`;
+const SQL = `SELECT r.*, p.name AS paciente, p.medical_record, a.protocol, t.timezone AS tz FROM outpatient_prescriptions r
+               JOIN patients p ON p.id = r.patient_id JOIN appointments a ON a.id = r.appointment_id JOIN tenants t ON t.id = r.tenant_id`;
 const view = (r: any) => {
   const validade = r.valid_until ? diaIso(r.valid_until, 'UTC') : null;
-  const vencida = !!validade && validade < new Date().toISOString().slice(0, 10);
+  const vencida = !!validade && validade < diaIso(new Date(), r.tz);   // hoje no fuso do hospital: em UTC, depois das 21h a receita venceria um dia antes
   return {
     id: r.id, codigo: r.code, tipo: r.kind as keyof typeof TITULO,
     situacao: r.cancelled_at ? 'cancelada' : vencida ? 'vencida' : 'valida',
