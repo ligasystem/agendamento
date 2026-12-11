@@ -5899,6 +5899,99 @@ async function main() {
       const r = await c.query(`SELECT (SELECT count(*) FROM card_sale_imports)::int + (SELECT count(*) FROM card_sale_lines)::int AS n`);
       await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga relatórios nem linhas', vaVida === 0, vaVida);
+
+    await (async () => {
+      section('98zl. Comissões: comissionados, regras, atribuição por venda e por código, apuração (título do parceiro, folha do funcionário), estorno e cancelamento');
+      const cmComp = crHoje.slice(0, 7), cmVenc = addD(crHoje, 10);
+      const cmAg = (b: any, k: Parameters<typeof call>[0] = 'admin') => call(k, 'POST', '/api/v1/comissoes/comissionados', b);
+      check('recepção não cadastra comissionado → 403', (await cmAg({ nome: 'X', tipo: 'parceiro' }, 'recepcao')).status === 403);
+      const cmPar = await cmAg({ nome: 'Corretora Vida Mais', tipo: 'parceiro', codigo_indicacao: 'vida10' });
+      const cmFun = await cmAg({ nome: 'Ana Comercial', tipo: 'funcionario' });
+      const cmSem = await cmAg({ nome: 'Clínica Parceira', tipo: 'parceiro' });
+      check('parceiro com código (em maiúsculas) e funcionário; nome repetido → 409; código repetido → 409; fornecedor só para parceiro → 400',
+            cmPar.status === 201 && cmPar.body.codigo_indicacao === 'VIDA10' && cmFun.status === 201 && cmSem.status === 201
+            && (await cmAg({ nome: 'corretora vida mais', tipo: 'parceiro' })).body?.erro?.codigo === 'COMISSIONADO_JA_EXISTE'
+            && (await cmAg({ nome: 'Outra', tipo: 'parceiro', codigo_indicacao: 'VIDA10' })).body?.erro?.codigo === 'CODIGO_JA_USADO'
+            && (await cmAg({ nome: 'Outro', tipo: 'funcionario', fornecedor_id: cmPar.body.id })).status === 400, cmPar.body);
+      const cmRegra = (b: any) => call('admin', 'POST', '/api/v1/comissoes/regras', b);
+      const cmR1 = await cmRegra({ comissionado_id: cmPar.body?.id, tipo: 'percentual', valor: 10, vigencia: `${cmComp}-01` });
+      const cmR2 = await cmRegra({ comissionado_id: cmPar.body?.id, procedimento_id: ONCRT, tipo: 'fixo', valor: 50, vigencia: `${cmComp}-01` });
+      const cmR3 = await cmRegra({ comissionado_id: cmFun.body?.id, tipo: 'percentual', valor: 2, vigencia: `${cmComp}-01` });
+      check('regras: 10% geral, R$ 50 fixo num procedimento, 2% do funcionário; percentual acima de 50 → 400; repetida → 409',
+            [cmR1, cmR2, cmR3].every((r) => r.status === 201) && cmR2.body.descricao.startsWith('R$ 50,00 por venda paga')
+            && (await cmRegra({ comissionado_id: cmFun.body?.id, tipo: 'percentual', valor: 60, vigencia: `${cmComp}-01` })).status === 400
+            && (await cmRegra({ comissionado_id: cmPar.body?.id, tipo: 'percentual', valor: 12, vigencia: `${cmComp}-01` })).body?.erro?.codigo === 'REGRA_JA_EXISTE');
+      const cmA = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pago', valor: 1000, billed: crHoje });
+      const cmB = await hnConta({ proc: ONCRT, dia: crHoje, status: 'particular_pago', valor: 300, billed: crHoje });
+      const cmC = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pendente', valor: 500 });
+      const cmD = await hnConta({ proc: ONCP, dia: crHoje, ins: BRAD, status: 'faturado', valor: 800, billed: crHoje });
+      const cmE = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pago', valor: 200, billed: crHoje });
+      const cmAt = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/comissoes/atribuicoes', b);
+      const cmAtA = await cmAt({ protocolo: cmA.protocolo.toLowerCase(), codigo_indicacao: 'vida10' }, 'bot');
+      const cmAtB = await cmAt({ registro_id: cmB.id, comissionado_id: cmPar.body?.id });
+      const cmAtC = await cmAt({ protocolo: cmC.protocolo, comissionado_id: cmFun.body?.id, observacao: 'Fechou o pacote no balcão' });
+      const cmAtE = await cmAt({ protocolo: cmE.protocolo, comissionado_id: cmSem.body?.id });
+      check('atribuição pelo bot com o código (indicação) e pela recepção (venda)', cmAtA.status === 201 && cmAtA.body.origem === 'indicacao' && cmAtA.body.comissionado === 'Corretora Vida Mais'
+            && cmAtC.status === 201 && cmAtC.body.origem === 'venda' && cmAtB.status === 201 && cmAtE.status === 201, [cmAtA.body, cmAtC.body]);
+      check('convênio → 422; já atribuída → 409; código inválido → 404; sem comissionado → 400; o bot não lista → 403',
+            (await cmAt({ protocolo: cmD.protocolo, comissionado_id: cmPar.body?.id })).body?.erro?.codigo === 'SO_PARTICULAR'
+            && (await cmAt({ protocolo: cmA.protocolo, comissionado_id: cmFun.body?.id })).body?.erro?.codigo === 'CONTA_JA_ATRIBUIDA'
+            && (await cmAt({ protocolo: cmC.protocolo, codigo_indicacao: 'NAOEXISTE' })).body?.erro?.codigo === 'CODIGO_INVALIDO'
+            && (await cmAt({ protocolo: cmC.protocolo })).status === 400 && (await call('bot', 'GET', '/api/v1/comissoes/atribuicoes')).status === 403);
+      const cmPrev = async () => (await call('faturamento', 'GET', `/api/v1/comissoes/previa?competencia=${cmComp}`)).body;
+      const cmp1 = await cmPrev();
+      const cpAg = (p: any, id: string) => p?.comissionados?.find((x: any) => x.comissionado_id === id);
+      check('prévia: parceiro 10% de 1000 + R$ 50 fixo; conta não paga fica de fora; comissionado sem regra aparece em "sem regra"',
+            cpAg(cmp1, cmPar.body?.id)?.total === 150 && cpAg(cmp1, cmPar.body?.id)?.destino === 'contas_pagar' && !cpAg(cmp1, cmFun.body?.id)
+            && cmp1?.sem_regra?.length === 1 && cmp1.sem_regra[0].protocolo === cmE.protocolo, cmp1);
+      await q1(`UPDATE financial_records SET status = 'particular_pago', billed_at = now() WHERE id = $1`, [cmC.id]);
+      const cmAp = (b: any) => call('faturamento', 'POST', '/api/v1/comissoes/apuracoes', { competencia: cmComp, ...b });
+      check('parceiro sem vencimento → 422', (await cmAp({})).body?.erro?.codigo === 'INFORME_O_VENCIMENTO');
+      const ca1 = await cmAp({ vencimento: cmVenc });
+      const caPar = ca1.body?.apuracoes?.find((x: any) => x.comissionado_id === cmPar.body?.id), caFun = ca1.body?.apuracoes?.find((x: any) => x.comissionado_id === cmFun.body?.id);
+      const cmTit = caPar ? (await q1(`SELECT document, amount::float AS v, category, status FROM payables WHERE id = $1`, [caPar.titulo_id]))[0] : null;
+      check('apuração: título do parceiro em contas a pagar (COM-AAAA-MM); funcionário vai para a folha, sem título', ca1.status === 201 && ca1.body.apuracoes.length === 2
+            && caPar?.total === 150 && cmTit?.document === `COM-${cmComp}` && cmTit.v === 150 && cmTit.category === 'servicos'
+            && caFun?.destino === 'folha' && caFun.total === 10 && caFun.titulo_id === null, [ca1.body, cmTit]);
+      check('apurar de novo não duplica; pedir o mesmo comissionado → 409', (await cmAp({ vencimento: cmVenc })).body?.apuracoes?.length === 0
+            && (await cmAp({ vencimento: cmVenc, comissionados: [cmPar.body?.id] })).body?.erro?.codigo === 'APURACAO_JA_FECHADA');
+      check('atribuição já apurada não é removida → 409', (await call('recepcao', 'POST', `/api/v1/comissoes/atribuicoes/${cmAtA.body?.id}/remover`, { motivo: 'Indicação errada' })).body?.erro?.codigo === 'COMISSAO_JA_APURADA');
+      const cmFol = (id: string) => call('faturamento', 'POST', `/api/v1/comissoes/apuracoes/${id}/folha`, {});
+      const cf1 = await cmFol(caFun?.id);
+      check('lançada na folha; de novo → 409; parceiro → 422; cancelar a já lançada → 409', cf1.status === 200 && cf1.body.situacao === 'lancada_na_folha'
+            && (await cmFol(caFun?.id)).body?.erro?.codigo === 'JA_LANCADA_NA_FOLHA' && (await cmFol(caPar?.id)).body?.erro?.codigo === 'NAO_E_FOLHA'
+            && (await call('admin', 'POST', `/api/v1/comissoes/apuracoes/${caFun?.id}/cancel`, { motivo: 'Teste de cancelamento' })).body?.erro?.codigo === 'JA_LANCADA_NA_FOLHA', cf1.body);
+      // estorno do pagamento: a próxima apuração desconta
+      await q1(`UPDATE financial_records SET status = 'particular_pendente' WHERE id = $1`, [cmA.id]);
+      const cmp2 = await cmPrev();
+      check('estorno do pagamento vira desconto na prévia (−10% de 1000), pela mesma regra', cpAg(cmp2, cmPar.body?.id)?.total === -100
+            && cpAg(cmp2, cmPar.body?.id)?.itens?.[0]?.estorno === true && cpAg(cmp2, cmPar.body?.id)?.apuracao_do_mes?.id === caPar?.id, cpAg(cmp2, cmPar.body?.id));
+      const cmCan = (k: Parameters<typeof call>[0]) => call(k, 'POST', `/api/v1/comissoes/apuracoes/${caPar?.id}/cancel`, { motivo: 'Pagamento da conta estornado' });
+      const cc1 = await cmCan('faturamento').then(async (r) => [r, await cmCan('admin')]);
+      const cmTit2 = (await q1(`SELECT status FROM payables WHERE id = $1`, [caPar?.titulo_id]))[0];
+      const cmp3 = await cmPrev();
+      check('cancelar: faturamento → 403; admin cancela o título aberto e devolve as contas (fica só o R$ 50)', cc1[0].status === 403 && cc1[1].status === 200
+            && cc1[1].body.situacao === 'cancelada' && cmTit2?.status === 'cancelado' && cpAg(cmp3, cmPar.body?.id)?.total === 50, [cc1[1].body?.situacao, cmTit2, cpAg(cmp3, cmPar.body?.id)]);
+      const ca2 = await cmAp({ vencimento: cmVenc, comissionados: [cmPar.body?.id] });
+      const cx = await call('faturamento', 'GET', `/api/v1/comissoes/apuracoes/${ca2.body?.apuracoes?.[0]?.id}`);
+      check('nova apuração do parceiro e extrato com a venda e a regra', ca2.status === 201 && ca2.body.apuracoes[0].total === 50
+            && cx.body?.itens?.length === 1 && cx.body.itens[0].protocolo === cmB.protocolo && cx.body.itens[0].regra.includes('R$ 50,00'), cx.body);
+      const cmLs = (await call('faturamento', 'GET', `/api/v1/comissoes/apuracoes?competencia=${cmComp}`)).body?.apuracoes;
+      const cmRm = await call('recepcao', 'POST', `/api/v1/comissoes/atribuicoes/${cmAtE.body?.id}/remover`, { motivo: 'Paciente veio sozinho' });
+      check('lista das apurações; atribuição não apurada é removida; de novo → 409', cmLs?.length === 3 && cmLs.filter((x: any) => x.situacao === 'cancelada').length === 1
+            && cmRm.status === 200 && (await call('recepcao', 'POST', `/api/v1/comissoes/atribuicoes/${cmAtE.body?.id}/remover`, { motivo: 'de novo aqui' })).body?.erro?.codigo === 'ATRIBUICAO_REMOVIDA');
+      const cmLst = (await call('faturamento', 'GET', `/api/v1/comissoes/comissionados`)).body?.comissionados;
+      check('lista dos comissionados com regras e contas', cmLst?.find((x: any) => x.id === cmPar.body?.id)?.regras?.length === 2
+            && cmLst.find((x: any) => x.id === cmPar.body?.id).contas_atribuidas === 2 && cmLst.find((x: any) => x.id === cmSem.body?.id).contas_atribuidas === 0);
+      const cmAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity LIKE 'commission_%'`)).map((e: any) => e.action);
+      check('auditoria: cadastro, regra, atribuição, remoção, apuração, folha e cancelamento',
+            ['inclusao', 'regra_comissao', 'atribuicao_comissao', 'atribuicao_removida', 'apuracao_comissoes', 'comissao_lancada_folha', 'apuracao_comissoes_cancelada'].every((x) => cmAud.includes(x)), cmAud);
+      const cmVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT (SELECT count(*) FROM commission_agents)::int + (SELECT count(*) FROM commission_attributions)::int + (SELECT count(*) FROM commission_statements)::int AS n`);
+        await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('isolamento (RLS): outro hospital não enxerga comissionados, atribuições nem apurações', cmVida === 0, cmVida);
+    })();
   }
 
   section('99. Desempenho: consultas por leitura');

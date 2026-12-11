@@ -66,6 +66,7 @@
         <button data-tab="convenios" data-apac-fat>Convênios</button>
         <button data-tab="contas" data-apac-fat>Contas a pagar</button>
         <button data-tab="honorarios" data-apac-fat>Honorários médicos</button>
+        <button data-tab="comissoes" data-apac-sol>Comissões</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -699,6 +700,31 @@
         <div id="vaSo"></div>
         <h4>Relatórios importados</h4>
         <div id="vaImps"></div>
+      </section>
+
+      <section id="tab-comissoes" class="tab" hidden>
+        <div class="toolbar">
+          <label class="inline">Competência <input type="month" id="coComp"></label>
+          <button id="coRefresh">Atualizar</button>
+          <button id="coAtribuir" class="primary">Atribuir atendimento</button>
+          <button id="coApurar" data-apac-fat>Apurar o mês</button>
+          <button id="coNovo" data-admin>Novo comissionado</button>
+          <button id="coNovaRegra" data-admin>Nova regra</button>
+        </div>
+        <p class="muted small">Comissão de funcionários e parceiros não médicos sobre atendimentos particulares pagos. Médico não recebe por encaminhar paciente (Código de Ética Médica): o repasse do médico fica em Honorários médicos.</p>
+        <div data-apac-fat>
+          <div id="coResumo" class="ld-resumo"></div>
+          <h3 class="mn-h">Prévia da competência</h3>
+          <p class="muted small">% do recebido (ou valor fixo por venda paga) até o fim do mês; cada apuração paga só a diferença, e o estorno do pagamento vira desconto. Parceiro: título em contas a pagar. Funcionário: extrato para a folha (encargos da CLT).</p>
+          <div id="coPrevia"></div>
+          <div id="coSemRegra"></div>
+          <h3 class="mn-h">Apurações</h3>
+          <div id="coApuracoes"></div>
+        </div>
+        <h3 class="mn-h">Atendimentos atribuídos no mês</h3>
+        <div id="coAtrib"></div>
+        <h3 class="mn-h">Comissionados</h3>
+        <div id="coLista"></div>
       </section>
 
       <section id="tab-honorarios" class="tab" hidden>

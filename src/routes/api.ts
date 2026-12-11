@@ -52,6 +52,7 @@ import { margemPorConvenio, margemSchema, simularReajuste, simulacaoSchema } fro
 import { cancelarComplemento, cancelarComplementoSchema, complementoSchema, listaComplementosSchema, listarComplementos, registrarComplementos } from '../services/complementos.js';
 import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js';
 import * as hon from '../services/honorarios.js';
+import * as com from '../services/comissoes.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1355,6 +1356,64 @@ api.post('/honorarios/apuracoes/:id/cancel', allow('admin'), h(async (req, res) 
   const id = uuidParam(req);
   const b = hon.cancelarApuracaoSchema.parse(req.body);
   res.json(await tx(req, (db) => hon.cancelarApuracao(db, req.ctx, id, b)));
+}));
+// comissões de equipe e parceiros (ADR-093): admin cadastra comissionados e regras; recepção (ou o bot, pelo código) atribui; faturamento apura
+api.get('/comissoes/comissionados', allow('recepcao', 'faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => com.listarComissionados(db))); }));
+api.post('/comissoes/comissionados', allow('admin'), h(async (req, res) => {
+  const b = com.comissionadoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => com.criarComissionado(db, req.ctx, b)));
+}));
+api.patch('/comissoes/comissionados/:id', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = com.editarComissionadoSchema.parse(req.body);
+  res.json(await tx(req, (db) => com.editarComissionado(db, req.ctx, id, b)));
+}));
+api.post('/comissoes/regras', allow('admin'), h(async (req, res) => {
+  const b = com.regraSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => com.criarRegra(db, req.ctx, b)));
+}));
+api.post('/comissoes/regras/:id/encerrar', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = com.encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => com.encerrarRegra(db, req.ctx, id, b)));
+}));
+api.get('/comissoes/atribuicoes', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const q = com.listaAtribuicoesSchema.parse(req.query);
+  res.json(await tx(req, (db) => com.listarAtribuicoes(db, req.ctx, q)));
+}));
+api.post('/comissoes/atribuicoes', allow('recepcao', 'faturamento', 'api_bot_whatsapp'), h(async (req, res) => {
+  const b = com.atribuirSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => com.atribuir(db, req.ctx, b)));
+}));
+api.post('/comissoes/atribuicoes/:id/remover', allow('recepcao', 'faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = com.encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => com.removerAtribuicao(db, req.ctx, id, b)));
+}));
+api.get('/comissoes/previa', allow('faturamento'), h(async (req, res) => {
+  const q = com.previaSchema.parse(req.query);
+  res.json(await tx(req, (db) => com.previa(db, req.ctx, q)));
+}));
+api.get('/comissoes/apuracoes', allow('faturamento'), h(async (req, res) => {
+  const q = com.listaApuracoesSchema.parse(req.query);
+  res.json(await tx(req, (db) => com.listarApuracoes(db, q)));
+}));
+api.post('/comissoes/apuracoes', allow('faturamento'), h(async (req, res) => {
+  const b = com.apurarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => com.apurar(db, req.ctx, b)));
+}));
+api.get('/comissoes/apuracoes/:id', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => com.obterApuracao(db, req.ctx, id)));
+}));
+api.post('/comissoes/apuracoes/:id/folha', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => com.lancarNaFolha(db, req.ctx, id)));
+}));
+api.post('/comissoes/apuracoes/:id/cancel', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = com.encerrarSchema.parse(req.body);
+  res.json(await tx(req, (db) => com.cancelarApuracao(db, req.ctx, id, b)));
 }));
 // banco × contabilidade: extrato contra a conta contábil de Bancos, com o que explica a diferença (ADR-078)
 api.get('/accounting/reports/bank-reconciliation', allow('faturamento'), h(async (req, res) => {

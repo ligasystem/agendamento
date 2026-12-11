@@ -234,6 +234,9 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Avaliar assinatura avançada (ICP-Brasil, gov.br) para documentos do médico, quando algum cliente pedir
 - [x] Vendas da adquirente: importação do relatório CSV da maquininha, conferência de taxa, valor, modalidade e parcelas, vendas só de um lado, resolução e desfazer → [[ADR-092 Vendas da adquirente]]
 - [ ] Em produção, o financeiro importa o relatório de vendas de cada maquininha (semanal); se um layout não for reconhecido, acrescentar o título da coluna aos sinônimos
+- [x] Comissões de equipe e parceiros: comissionados com código de indicação, regras com vigência, atribuição pela recepção ou pelo bot, apuração com título (parceiro) ou folha (funcionário), estorno e cancelamento → [[ADR-093 Comissões]]
+- [ ] Em produção, o admin cadastra os comissionados e as regras (contrato com cada parceiro; política de comissão da equipe validada pelo RH/contador)
+- [ ] LigaZap: quando o paciente informar um código de indicação na conversa, chamar `POST /api/v1/comissoes/atribuicoes` com o protocolo e o `codigo_indicacao`
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

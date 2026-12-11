@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6122,6 +6122,148 @@ $('#hnApurar').onclick = run(async () => {
   const retencoes = Object.fromEntries(['irrf', 'csrf', 'iss'].filter((k) => Number(f[k]) > 0).map((k) => [k, Number(f[k])]));
   const r = await api('POST', '/honorarios/apuracoes', { competencia: comp, vencimento: f.vencimento, retencoes: Object.keys(retencoes).length ? retencoes : undefined });
   toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
+});
+
+// ------------------------------------------------------------------ comissões de equipe e parceiros (ADR-093)
+const CO_SIT = { a_pagar: 'a pagar', paga: 'paga', cancelada: 'cancelada', titulo_cancelado: 'título cancelado', a_lancar_na_folha: 'a lançar na folha', lancada_na_folha: 'lançada na folha' };
+const CO_TIPO = { funcionario: 'Funcionário', parceiro: 'Parceiro' };
+let coCache = null;
+const loadCommissions = run(async () => {
+  if (!$('#coComp').value) $('#coComp').value = today().slice(0, 7);
+  const comp = $('#coComp').value, fat = isFat(), admin = state.me?.papel === 'admin';
+  const [a, m] = comp.split('-').map(Number), fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  const [ag, at, pv, ap] = await Promise.all([api('GET', '/comissoes/comissionados'), api('GET', `/comissoes/atribuicoes?de=${comp}-01&ate=${fim}`),
+    fat ? api('GET', `/comissoes/previa?competencia=${comp}`) : null, fat ? api('GET', `/comissoes/apuracoes?competencia=${comp}`) : null]);
+  coCache = { ag, at, pv, ap };
+  if (fat) {
+    const fechadas = ap.apuracoes.filter((x) => x.situacao !== 'cancelada');
+    $('#coResumo').innerHTML = `<div><b>${brl(pv.total)}</b>a apurar (${pv.comissionados.filter((p) => !p.apuracao_do_mes).length} comissionado(s))</div>
+      <div><b>${brl(fechadas.reduce((s, x) => s + x.total, 0))}</b>apurado no mês (${fechadas.length})</div>
+      <div class="${pv.sem_regra.length ? 'err' : ''}"><b>${pv.sem_regra.length}</b>venda(s) sem regra</div>
+      <div class="${fechadas.some((x) => x.situacao === 'a_lancar_na_folha') ? 'err' : ''}"><b>${fechadas.filter((x) => x.situacao === 'a_lancar_na_folha').length}</b>a lançar na folha</div>`;
+    $('#coPrevia').innerHTML = pv.comissionados.length ? table([
+      ['Comissionado', (p) => `<b>${esc(p.comissionado)}</b><div class="sub">${CO_TIPO[p.tipo]} · ${p.destino === 'folha' ? 'folha' : 'contas a pagar'}${p.apuracao_do_mes ? ` · já apurado: ${brl(p.apuracao_do_mes.total)}, o restante entra no próximo` : ''}</div>`],
+      ['Vendas', (p) => p.vendas], ['Recebido', (p) => brl(p.recebido)], ['Comissão', (p) => `<b>${brl(p.total)}</b>`],
+      ['', (p) => `<button class="sm" data-co-ver="${p.comissionado_id}">Ver itens</button>`],
+    ], pv.comissionados) : '<p class="muted">Nada a apurar na competência.</p>';
+    $('#coSemRegra').innerHTML = pv.sem_regra.length ? `<details><summary class="small">${pv.sem_regra.length} venda(s) paga(s) atribuída(s) sem regra que as cubra</summary>${table([
+      ['Data', (c) => diaBR(c.data)], ['Comissionado', (c) => esc(c.comissionado)], ['Atendimento', (c) => esc(c.protocolo)], ['Procedimento', (c) => esc(c.procedimento)]], pv.sem_regra)}</details>` : '';
+    $('#coApuracoes').innerHTML = ap.apuracoes.length ? table([
+      ['Comissionado', (x) => `<b>${esc(x.comissionado)}</b><div class="sub">${CO_TIPO[x.tipo]}</div>`], ['Vendas', (x) => x.vendas], ['Total', (x) => `<b>${brl(x.total)}</b>`],
+      ['Destino', (x) => (x.destino === 'folha' ? 'Folha' : `Contas a pagar<div class="sub">vence ${diaBR(x.vencimento)}</div>`)],
+      ['Situação', (x) => `${badge(CO_SIT[x.situacao])}${x.titulo?.pago_em ? `<div class="sub">paga em ${diaBR(x.titulo.pago_em)}</div>` : ''}${x.motivo_cancelamento ? `<div class="sub">${esc(x.motivo_cancelamento)}</div>` : ''}`],
+      ['', (x) => `<div class="actions"><button class="sm" data-co-ext="${x.id}">Extrato</button>${x.situacao === 'a_lancar_na_folha' ? `<button class="sm" data-co-fol="${x.id}">Lançada na folha</button>` : ''}${
+        admin && ['a_pagar', 'a_lancar_na_folha', 'titulo_cancelado'].includes(x.situacao) ? `<button class="sm" data-co-can="${x.id}">Cancelar</button>` : ''}</div>`],
+    ], ap.apuracoes) : '<p class="muted">Nenhuma apuração na competência.</p>';
+  }
+  $('#coAtrib').innerHTML = at.atribuicoes.length ? table([
+    ['Data', (t) => diaBR(t.data)], ['Atendimento', (t) => `${esc(t.protocolo)} · ${esc(t.paciente)}<div class="sub">${esc(t.procedimento)}</div>`],
+    ['Valor', (t) => `${brl(t.valor)}<div class="sub">${t.conta_paga ? 'pago' : 'não pago'}</div>`],
+    ['Comissionado', (t) => `${esc(t.comissionado)}<div class="sub">${t.origem === 'indicacao' ? 'indicação' : 'venda'} · por ${esc(t.por)}${t.observacao ? ` · ${esc(t.observacao)}` : ''}</div>`],
+    ['', (t) => (t.apurada ? '<span class="muted small">apurada</span>' : `<button class="sm" data-co-rm="${t.id}">Remover</button>`)],
+  ], at.atribuicoes) : '<p class="muted">Nenhum atendimento atribuído no mês.</p>';
+  $('#coLista').innerHTML = ag.comissionados.length ? table([
+    ['Comissionado', (c) => `<b>${esc(c.nome)}</b>${c.ativo ? '' : ' <span class="muted">(inativo)</span>'}<div class="sub">${CO_TIPO[c.tipo]}${c.codigo_indicacao ? ` · código ${esc(c.codigo_indicacao)}` : ''}${c.fornecedor ? ` · ${esc(c.fornecedor.nome)}` : ''}</div>`],
+    ['Regras', (c) => c.regras.filter((r) => r.ativa).map((r) => `<div>${esc(r.descricao)} <span class="muted small">desde ${diaBR(r.vigencia)}</span>${admin ? ` <button class="sm" data-co-enc="${r.id}">Encerrar</button>` : ''}</div>`).join('') || '<span class="muted">sem regra</span>'],
+    ['Atendimentos', (c) => c.contas_atribuidas],
+    ['', (c) => (admin ? `<div class="actions"><button class="sm" data-co-ed="${c.id}">Editar</button><button class="sm" data-co-at="${c.id}">${c.ativo ? 'Desativar' : 'Ativar'}</button></div>` : '')],
+  ], ag.comissionados) : `<p class="muted">Nenhum comissionado${admin ? ': cadastre em “Novo comissionado”' : ''}.</p>`;
+
+  const acao = (attr, fn) => document.querySelectorAll(`#tab-comissoes [${attr}]`).forEach((b) => b.onclick = run(async () => { if (await fn(b.getAttribute(attr))) loadCommissions(); }));
+  const itensHtml = (its) => table([['Data', (i) => diaBR(i.data)], ['Atendimento', (i) => `${esc(i.protocolo)}<div class="sub">${esc(i.paciente)}</div>`], ['Procedimento', (i) => esc(i.procedimento)],
+    ['Recebido', (i) => `${brl(i.base_valor)}${i.estorno ? '<div class="sub">estorno</div>' : ''}`], ['Regra', (i) => esc(i.regra)], ['Comissão', (i) => `<b>${brl(i.valor)}</b>`]], its);
+  acao('data-co-ver', async (id) => {
+    const p = coCache.pv.comissionados.find((x) => x.comissionado_id === id);
+    await ask(`${p.comissionado} · ${mmaaBR(comp)}`, `<p class="muted">${p.vendas} item(ns) · ${brl(p.total)}</p>${itensHtml(p.itens)}`); return false;
+  });
+  acao('data-co-ext', async (id) => {
+    const x = await api('GET', `/comissoes/apuracoes/${id}`);
+    await ask(`Extrato · ${x.comissionado} · ${mmaaBR(x.competencia)}`, `<p class="muted">${brl(x.total)} · ${x.destino === 'folha' ? 'folha' : `vence ${diaBR(x.vencimento)}`} · ${esc(CO_SIT[x.situacao])} · apurado por ${esc(x.apurada_por)}</p>${itensHtml(x.itens)}`); return false;
+  });
+  acao('data-co-fol', async (id) => {
+    const x = coCache.ap.apuracoes.find((y) => y.id === id);
+    if (!await ask('Lançada na folha', `<p>${esc(x.comissionado)} · ${brl(x.total)}: confirme que a comissão foi lançada na folha de pagamento. Depois disso a apuração não pode ser cancelada.</p>`, [])) return false;
+    await api('POST', `/comissoes/apuracoes/${id}/folha`, {}); toast('Marcada como lançada na folha'); return true;
+  });
+  acao('data-co-can', async (id) => {
+    const x = coCache.ap.apuracoes.find((y) => y.id === id);
+    const f = await ask('Cancelar apuração', `<p class="muted">${esc(x.comissionado)} · ${brl(x.total)}. O título em aberto é cancelado e os atendimentos voltam para a próxima apuração.</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return false;
+    await api('POST', `/comissoes/apuracoes/${id}/cancel`, f); toast('Apuração cancelada'); return true;
+  });
+  acao('data-co-rm', async (id) => {
+    const f = await ask('Remover atribuição', '<p class="muted small">O atendimento fica sem comissionado (pode ser atribuído a outro).</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return false;
+    await api('POST', `/comissoes/atribuicoes/${id}/remover`, f); toast('Atribuição removida'); return true;
+  });
+  acao('data-co-enc', async (id) => {
+    const f = await ask('Encerrar regra', '<p class="muted small">Apurações já feitas não mudam.</p>', [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (!f) return false;
+    await api('POST', `/comissoes/regras/${id}/encerrar`, f); toast('Regra encerrada'); return true;
+  });
+  acao('data-co-ed', async (id) => coForm(coCache.ag.comissionados.find((c) => c.id === id)));
+  acao('data-co-at', async (id) => {
+    const c = coCache.ag.comissionados.find((x) => x.id === id);
+    await api('PATCH', `/comissoes/comissionados/${id}`, { ativo: !c.ativo }); toast(c.ativo ? 'Comissionado desativado' : 'Comissionado ativado'); return true;
+  });
+});
+async function coForm(c) {
+  const { fornecedores } = await api('GET', '/suppliers').catch(() => ({ fornecedores: [] }));
+  const campos = [{ name: 'nome', label: 'Nome', value: c?.nome ?? '', required: true }];
+  if (!c) campos.push({ name: 'tipo', label: 'Tipo', options: [['parceiro', 'Parceiro (empresa, corretora, agência; não médico)'], ['funcionario', 'Funcionário (recepção, comercial)']] });
+  campos.push({ name: 'codigo_indicacao', label: 'Código de indicação (parceiro; letras e números)', value: c?.codigo_indicacao ?? '' });
+  if (!c || c.tipo === 'parceiro') campos.push({ name: 'fornecedor_id', label: 'Fornecedor do título (parceiro PJ)', options: [['', '(nenhum)'], ...(fornecedores ?? []).filter((x) => x.ativo).map((x) => [x.id, x.nome])], value: c?.fornecedor?.id ?? '' });
+  campos.push({ name: 'observacao', label: 'Observação (opcional)', value: c?.observacao ?? '' });
+  const f = await ask(c ? `Editar ${c.nome}` : 'Novo comissionado', '<p class="muted small">Médico não é comissionado por encaminhar paciente (Código de Ética Médica).</p>', campos);
+  if (!f) return false;
+  if (c) await api('PATCH', `/comissoes/comissionados/${c.id}`, { nome: f.nome, codigo_indicacao: f.codigo_indicacao || null, observacao: f.observacao || null,
+                                                                   ...(c.tipo === 'parceiro' ? { fornecedor_id: f.fornecedor_id || null } : {}) });
+  else await api('POST', '/comissoes/comissionados', { nome: f.nome, tipo: f.tipo, codigo_indicacao: f.codigo_indicacao || undefined,
+                                                         fornecedor_id: f.tipo === 'parceiro' && f.fornecedor_id ? f.fornecedor_id : undefined, observacao: f.observacao || undefined });
+  toast(c ? 'Comissionado alterado' : 'Comissionado cadastrado'); return true;
+}
+$('#coRefresh').onclick = () => loadCommissions();
+$('#coComp').onchange = () => loadCommissions();
+$('#coNovo').onclick = run(async () => { if (await coForm(null)) loadCommissions(); });
+$('#coNovaRegra').onclick = run(async () => {
+  const { comissionados } = coCache?.ag ?? await api('GET', '/comissoes/comissionados');
+  const ativos = comissionados.filter((c) => c.ativo);
+  if (!ativos.length) return toast('Cadastre um comissionado antes', 'err');
+  const f = await ask('Nova regra de comissão', '<p class="muted">Vale a regra do procedimento e, sem ela, a geral; entre iguais, a de vigência mais recente até a data do atendimento.</p>', [
+    { name: 'comissionado_id', label: 'Comissionado', options: ativos.map((c) => [c.id, c.nome]) },
+    { name: 'procedimento_id', label: 'Procedimento', options: [['', '(todos)'], ...state.catalog.procedimentos.map((p) => [p.id, `${p.nome} (${p.codigo})`])] },
+    { name: 'tipo', label: 'Regra', options: [['percentual', '% do valor recebido (até 50%)'], ['fixo', 'Valor fixo por venda paga']] },
+    { name: 'valor', label: 'Percentual ou valor (R$)', type: 'number', step: '0.01', required: true },
+    { name: 'vigencia', label: 'Vigência a partir de', type: 'date', value: `${today().slice(0, 7)}-01`, required: true },
+    { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  await api('POST', '/comissoes/regras', { comissionado_id: f.comissionado_id, procedimento_id: f.procedimento_id || undefined, tipo: f.tipo,
+    valor: Number(String(f.valor).replace(',', '.')), vigencia: f.vigencia, observacao: f.observacao || undefined });
+  toast('Regra cadastrada'); loadCommissions();
+});
+$('#coAtribuir').onclick = run(async () => {
+  const { comissionados } = coCache?.ag ?? await api('GET', '/comissoes/comissionados');
+  const ativos = comissionados.filter((c) => c.ativo);
+  if (!ativos.length) return toast('Nenhum comissionado ativo: peça ao admin para cadastrar', 'err');
+  const f = await ask('Atribuir atendimento', '<p class="muted small">Só atendimento particular. Um atendimento tem um comissionado.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true },
+    { name: 'comissionado_id', label: 'Quem vendeu ou indicou', options: ativos.map((c) => [c.id, `${c.nome} (${CO_TIPO[c.tipo]})`]) },
+    { name: 'observacao', label: 'Observação (opcional)' }]);
+  if (!f) return;
+  const r = await api('POST', '/comissoes/atribuicoes', { protocolo: f.protocolo, comissionado_id: f.comissionado_id, observacao: f.observacao || undefined });
+  toast(`${r.protocolo} atribuído a ${r.comissionado}`); loadCommissions();
+});
+$('#coApurar').onclick = run(async () => {
+  const comp = $('#coComp').value || today().slice(0, 7);
+  const [a, m] = comp.split('-').map(Number), venc = new Date(Date.UTC(a, m, 10)).toISOString().slice(0, 10);
+  const f = await ask(`Apurar comissões de ${mmaaBR(comp)}`, '<p class="muted">Parceiro: um título em contas a pagar. Funcionário: extrato para a folha. Quem já foi apurado no mês fica de fora.</p>', [
+    { name: 'vencimento', label: 'Vencimento dos títulos dos parceiros', type: 'date', value: venc, required: true },
+    { name: 'irrf', label: 'Retenção IRRF % (parceiro PJ; vazio se não houver)', type: 'number', step: '0.01' },
+    { name: 'iss', label: 'Retenção ISS %', type: 'number', step: '0.01' }]);
+  if (!f) return;
+  const retencoes = Object.fromEntries(['irrf', 'iss'].filter((k) => Number(f[k]) > 0).map((k) => [k, Number(f[k])]));
+  const r = await api('POST', '/comissoes/apuracoes', { competencia: comp, vencimento: f.vencimento, retencoes: Object.keys(retencoes).length ? retencoes : undefined });
+  toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)}` : 'Nada a apurar'); loadCommissions();
 });
 
 const BC_TIPO = { conta_pagar: 'Conta paga', repasse_convenio: 'Repasse de convênio', particular: 'Particular', cartao: 'Cartão', antecipacao: 'Antecipação de cartão' };
