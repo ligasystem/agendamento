@@ -252,6 +252,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, o admin cria o painel da TV da recepção (aba Chamada → Painéis de TV); avaliar o totem ou QR code de autoatendimento na chegada
 - [x] Questionário pré-consulta: resposta pelo portal (30 dias antes) ou pela recepção, conferência das alergias com o prontuário e revisão que as registra → [[ADR-100 Questionário pré-consulta]]
 - [ ] Em produção, combinar com o LigaZap um lembrete com o link do portal para responder o questionário; avaliar perguntas por especialidade
+- [x] Encaminhamento: guia interna (situação pela agenda, prazo pela prioridade) e externa (contrarreferência), conferência em /verificar e portal → [[ADR-101 Encaminhamento]]
+- [ ] Em produção, conferir que cada especialidade que recebe encaminhamento tem a consulta (primeira consulta) ativa no cadastro e acompanhar os atrasados na aba Encaminhamentos
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

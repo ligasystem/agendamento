@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6260,6 +6260,74 @@ $('#rxEmitente').onclick = run(async () => {
   await api('PUT', '/prescriptions/config', { endereco: f.endereco, cidade_uf: f.cidade_uf, telefone: f.telefone || undefined });
   toast('Dados do emitente salvos'); loadRx();
 });
+
+// ------------------------------------------------------------------ encaminhamento (ADR-101)
+const EC_SIT = { pendente: 'a agendar', atrasado: 'atrasado', agendado: 'agendado', realizado: 'realizado', emitido: 'sem resposta', contrarreferido: 'contrarreferência', cancelado: 'cancelado' };
+const EC_PRI = { eletivo: 'Eletivo', prioritario: 'Prioritário', urgente: 'Urgente' };
+const loadReferrals = run(async () => {
+  const qs = new URLSearchParams();
+  for (const [k, el] of [['situacao', '#ecSituacao'], ['destino', '#ecDestino'], ['prioridade', '#ecPrioridade'], ['busca', '#ecBusca']]) if ($(el).value.trim()) qs.set(k, $(el).value.trim());
+  const r = await api('GET', `/referrals?${qs}`), c = r.contagem;
+  $('#ecNovo').hidden = !mdPodeEmitir();
+  $('#ecResumo').innerHTML = `<div class="${c.atrasado ? 'err' : ''}"><b>${c.atrasado}</b><span>atrasados</span></div><div><b>${c.pendente}</b><span>a agendar</span></div><div><b>${c.agendado}</b><span>agendados</span></div><div><b>${c.emitido}</b><span>externos sem resposta</span></div>`;
+  const dia = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: state.tz });
+  $('#ecList').innerHTML = r.encaminhamentos.length ? table([
+    ['Encaminhamento', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${dia(x.emitido_em)} · ${esc(x.medico.nome)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.origem.protocolo)}</div>`],
+    ['Para', (x) => `${esc(x.especialidade.nome)}${x.servico ? `<div class="sub">${esc(x.servico)}</div>` : ''}<div class="sub">${x.destino === 'interno' ? 'interno' : 'externo'} · ${x.prioridade === 'eletivo' ? 'eletivo' : `<b>${EC_PRI[x.prioridade]}</b>`}</div>`],
+    ['Situação', (x) => `${badge(EC_SIT[x.situacao])}${x.agendamento ? `<div class="sub">${esc(x.agendamento.protocolo)} · ${dia(x.agendamento.inicio)}</div>` : ''}${['pendente', 'atrasado'].includes(x.situacao) ? `<div class="sub">agendar até ${diaBR(x.agendar_ate)}</div>` : ''}${x.contrarreferencia ? `<div class="sub">de ${esc(x.contrarreferencia.de)}</div>` : ''}${x.cancelamento ? `<div class="sub">${esc(x.cancelamento.motivo)}</div>` : ''}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-ec-ver="${x.id}">Ver</button><button class="sm" data-ec-pr="${x.id}">Imprimir</button>${x.situacao === 'emitido' && mdPodeEmitir() ? `<button class="sm" data-ec-ct="${x.id}">Contrarreferência</button>` : ''}${!['cancelado', 'realizado'].includes(x.situacao) && mdPodeEmitir() ? `<button class="sm" data-ec-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.encaminhamentos) : '<p class="muted">Nenhum encaminhamento.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#ecList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  const achar = (id) => r.encaminhamentos.find((y) => y.id === id);
+  acao('data-ec-pr', (id) => ecImprimir(id));
+  acao('data-ec-ver', async (id) => {
+    const x = achar(id), p = (t, v) => (v ? `<p class="small"><b>${t}:</b> ${esc(v).replace(/\n/g, '<br>')}</p>` : '');
+    await ask(`${x.codigo} · ${x.paciente.nome}`, p('Para', `${x.especialidade.nome}${x.servico ? ` · ${x.servico}` : ''} (${x.destino})`) + p('Prioridade', EC_PRI[x.prioridade])
+      + p('Motivo', x.motivo) + p('Resumo clínico', x.resumo_clinico) + p('CID-10', x.cid) + p('Médico', `${x.medico.nome} · ${x.medico.conselho}`)
+      + p('Emitido por', `${x.emitido_por} em ${dia(x.emitido_em)}`) + p('Verificação', x.verificacao)
+      + (x.contrarreferencia ? p(`Contrarreferência de ${x.contrarreferencia.de}`, x.contrarreferencia.texto) + `<p class="small muted">Registrada por ${esc(x.contrarreferencia.por)} em ${dia(x.contrarreferencia.em)}</p>` : ''), []);
+  });
+  acao('data-ec-ct', async (id) => {
+    const x = achar(id);
+    const f = await ask(`Contrarreferência · ${x.codigo}`, `<p class="small">${esc(x.paciente.nome)} · ${esc(x.especialidade.nome)}. Transcreva a resposta do especialista que o paciente trouxe. Registra-se uma vez.</p>`, [
+      { name: 'de', label: 'Especialista e serviço (nome, conselho)', required: true },
+      { name: 'texto', label: 'Avaliação, conduta e seguimento', type: 'textarea', rows: 5, required: true }]);
+    if (f) { await api('POST', `/referrals/${id}/counter-referral`, f); toast('Contrarreferência registrada'); loadReferrals(); }
+  });
+  acao('data-ec-cn', async (id) => {
+    const x = achar(id);
+    const f = await ask('Cancelar encaminhamento', `<p class="small">${esc(x.codigo)} · ${esc(x.paciente.nome)}. A conferência pública passa a mostrar "cancelado".</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/referrals/${id}/cancel`, f); toast('Encaminhamento cancelado'); loadReferrals(); }
+  });
+});
+async function ecImprimir(id) {
+  const r = await fetch(`/api/v1/referrals/${id}/print`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro?.mensagem ?? `HTTP ${r.status}`);
+  const href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  if (!window.open(href, '_blank')) Object.assign(document.createElement('a'), { href, download: 'encaminhamento.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+$('#ecNovo').onclick = run(async () => {
+  const f = await ask('Novo encaminhamento', '<p class="small">Do atendimento em andamento ou realizado (no dia ou no seguinte), em nome do médico do atendimento. Interno: escolha a especialidade do hospital. Externo: escreva a especialidade e, se souber, o serviço.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true },
+    { name: 'destino', label: 'Destino', options: [['interno', 'Interno (especialidade do hospital)'], ['externo', 'Externo (outro serviço)']] },
+    { name: 'especialidade_id', label: 'Especialidade do hospital (interno)', options: [['', '—'], ...state.catalog.especialidades.map((e) => [e.id, e.nome])] },
+    { name: 'especialidade', label: 'Especialidade (externo)' },
+    { name: 'servico', label: 'Serviço de destino (externo, opcional)' },
+    { name: 'prioridade', label: 'Prioridade', options: Object.entries(EC_PRI) },
+    { name: 'motivo', label: 'Motivo do encaminhamento', type: 'textarea', rows: 3, required: true },
+    { name: 'resumo_clinico', label: 'Resumo clínico (opcional)', type: 'textarea', rows: 3 },
+    { name: 'cid', label: 'CID-10 (opcional)' }]);
+  if (!f) return;
+  const b = { destino: f.destino, protocolo: f.protocolo.trim(), prioridade: f.prioridade, motivo: f.motivo,
+    ...(f.destino === 'interno' ? { especialidade_id: f.especialidade_id } : { especialidade: f.especialidade, servico: f.servico || undefined }),
+    resumo_clinico: f.resumo_clinico || undefined, cid: f.cid || undefined };
+  const out = await api('POST', '/referrals', b);
+  toast(`Encaminhamento ${out.codigo} emitido`); await ecImprimir(out.id); loadReferrals();
+});
+$('#ecRefresh').onclick = () => loadReferrals();
+for (const el of ['#ecSituacao', '#ecDestino', '#ecPrioridade']) $(el).onchange = () => loadReferrals();
 
 // ------------------------------------------------------------------ questionário pré-consulta (ADR-100)
 const PV_SIT = { pendente: 'não respondido', respondido: 'respondido', revisado: 'revisado' };

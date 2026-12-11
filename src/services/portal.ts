@@ -22,6 +22,7 @@ import { pendentesDoPaciente } from './assinatura.js';
 import { doPaciente as documentosMedicos } from './atestados.js';
 import { doPaciente as receitasDoPaciente } from './receituario.js';
 import { doPaciente as retornosDoPaciente } from './retornos.js';
+import { doPaciente as encaminhamentosDoPaciente } from './encaminhamentos.js';
 import { doPacienteHoje as senhasDeHoje } from './chamada.js';
 import { podeResponderPeloPortal, situacoes as questionarios } from './preConsulta.js';
 
@@ -255,11 +256,16 @@ export async function painel(db: Db, s: Sessao) {
   const senhas = (await senhasDeHoje(db, s.ctx, pid)).map((q) => ({ senha: q.senha, situacao: q.situacao, sala: q.chamada?.sala ?? q.sala.nome,
     procedimento: q.agendamento.procedimento, chamada_em: q.chamada?.em ?? null }));
   const qst = await questionarios(db, prox.rows.map((a: any) => a.id));
+  const encaminhamentos = (await encaminhamentosDoPaciente(db, s.ctx, pid)).map((e) => ({ id: e.id, codigo: e.codigo, destino: e.destino,
+    especialidade: e.especialidade.nome, servico: e.servico, prioridade: e.prioridade, situacao: e.situacao, emitido_em: e.emitido_em,
+    agendado_para: e.agendamento?.inicio ?? null, marcar_pelo_portal: !!e.procedimento?.portal && ['pendente', 'atrasado'].includes(e.situacao),
+    procedimento_id: e.procedimento?.id ?? null }));
   return {
     documentos,
     atestados,
     receitas,
     retornos,
+    encaminhamentos,
     senhas,
     proximos: prox.rows.map((a: any) => ({
       id: a.id, protocolo: a.protocol, tipo: a.type, situacao: a.status, inicio: a.start_at, procedimento: a.procedimento, profissional: a.profissional,

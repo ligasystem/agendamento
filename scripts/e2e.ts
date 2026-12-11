@@ -6609,6 +6609,122 @@ async function main() {
         const r = await c.query(`SELECT count(*)::int AS n FROM pre_visit_forms`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (resposta, correção, revisão) e isolamento (RLS)', ['resposta', 'correcao', 'revisao'].every((x) => pvAud.includes(x)) && pvRls === 0, { pvAud, pvRls });
     })();
+
+    await (async () => {
+      section('98zt. Encaminhamento: interno (situação pela agenda, prazo pela prioridade) e externo (contrarreferência), conferência pública e portal');
+      const ecHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const HEMATO = '20000000-0000-4000-8000-000000000002', MASTO = '20000000-0000-4000-8000-000000000003', CIRONC = '20000000-0000-4000-8000-000000000004';
+      const [ecHemProc] = await q1(`SELECT id FROM procedures WHERE specialty_id = $1 AND appointment_type = 'consulta' AND active ORDER BY name LIMIT 1`, [HEMATO]);
+      const [ecMed] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Dra. Encaminha E2E', 'medico', 'CRM-SP 777101') RETURNING id`, [T1]);
+      const [ecSemCrm] = await q1(`INSERT INTO professionals (tenant_id, name, kind) VALUES ($1, 'Dr. Sem Conselho E2E', 'medico') RETURNING id`, [T1]);
+      const ecA = await ptPac('Sandra Encaminhada Lopes', '+5511988887811', 'ENC-E2E-A', '1975-05-05');
+      const ecB = await ptPac('Otávio Encaminhado Reis', null, 'ENC-E2E-B', '1960-06-06');
+      const ecAg = async (pac: string, proc: string, status: string, dia: string, hora = '09:00', prof: string | null = ecMed.id) => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', $2, $3, $4, $5, $6, ($7::date + $8::time) AT TIME ZONE 'America/Sao_Paulo',
+                 ($7::date + $8::time + interval '30 minutes') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, status, pac, proc, prof, hnSala.id, dia, hora]))[0] as { id: string; protocol: string };
+      const oA = await ecAg(ecA, ONCP, 'realizado', ecHoje), oB = await ecAg(ecB, ONCP, 'realizado', ecHoje, '10:00');
+      const oAgd = await ecAg(ecA, ONCP, 'agendado', addD(ecHoje, 2)), oVelho = await ecAg(ecA, ONCP, 'realizado', addD(ecHoje, -3));
+      const oSemCrm = await ecAg(ecB, ONCP, 'realizado', ecHoje, '11:00', ecSemCrm.id);
+      const motivo = 'Anemia persistente a esclarecer, sem resposta ao ferro oral';
+      const ecP = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/referrals', b);
+      const ecCod = async (b: any) => (await ecP(b)).body?.erro?.codigo;
+      const intA = { destino: 'interno', protocolo: oA.protocol, especialidade_id: HEMATO, prioridade: 'urgente', motivo, resumo_clinico: 'Hb 9,1 g/dL em 10/2026', cid: 'd50.9' };
+      check('permissões (farmácia e faturamento 403); atendimento não realizado; fora do prazo; médico sem CRM; especialidade sem consulta; validação → 400',
+            (await ecP(intA, 'farmacia')).status === 403 && (await ecP(intA, 'faturamento')).status === 403
+            && await ecCod({ ...intA, protocolo: oAgd.protocol }) === 'ATENDIMENTO_NAO_REALIZADO' && await ecCod({ ...intA, protocolo: oVelho.protocol }) === 'FORA_DO_PRAZO'
+            && await ecCod({ ...intA, protocolo: oSemCrm.protocol }) === 'SEM_CONSELHO' && await ecCod({ ...intA, especialidade_id: CIRONC }) === 'SEM_CONSULTA_NA_ESPECIALIDADE'
+            && (await ecP({ ...intA, especialidade_id: undefined })).status === 400 && (await ecP({ ...intA, motivo: 'curto' })).status === 400
+            && (await ecP({ ...intA, cid: 'XYZ' })).status === 400);
+      const e1 = await ecP(intA);
+      check('interno emitido: código ENC, médico do atendimento, consulta da especialidade, prazo de 2 dias (urgente), a agendar', e1.status === 201
+            && /^ENC-\d{4}-\d{6}$/.test(e1.body.codigo) && e1.body.situacao === 'pendente' && e1.body.procedimento?.id === ecHemProc.id && e1.body.procedimento.portal === true
+            && e1.body.medico.conselho === 'CRM-SP 777101' && e1.body.agendar_ate === addD(ecHoje, 2) && e1.body.cid === 'D50.9' && /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(e1.body.verificacao), e1.body);
+      check('o mesmo encaminhamento interno em aberto → 409', await ecCod(intA) === 'JA_ENCAMINHADO');
+      const e2 = await ecP({ destino: 'externo', protocolo: oA.protocol, especialidade: 'Cardiologia', servico: 'Ambulatório de Cardiologia do Hospital Regional', motivo: 'Sopro sistólico novo, avaliar valvopatia antes da quimioterapia', cid: 'R01.1' });
+      check('externo emitido: sem prazo de agenda, aguardando a contrarreferência', e2.status === 201 && e2.body.situacao === 'emitido' && e2.body.agendar_ate === null
+            && e2.body.procedimento === null && e2.body.servico.includes('Hospital Regional'), e2.body);
+
+      // situação pela agenda
+      const ecGet = async (id: string) => (await call('faturamento', 'GET', `/api/v1/referrals/${id}`)).body;
+      const marcada = await ecAg(ecA, ecHemProc.id, 'agendado', addD(ecHoje, 5), '14:00', null);
+      const s1 = await ecGet(e1.body.id);
+      await q1(`UPDATE appointments SET status = 'cancelado', cancel_reason = 'e2e' WHERE id = $1`, [marcada.id]);
+      const s2 = await ecGet(e1.body.id);
+      check('situação vem da agenda: consulta da especialidade marcada → agendado; cancelada volta a "a agendar"',
+            s1.situacao === 'agendado' && s1.agendamento?.protocolo === marcada.protocol && s2.situacao === 'pendente' && s2.agendamento === null, { s1: s1.situacao, s2: s2.situacao });
+      // realizado: emitido há 3 dias (do atendimento de 3 dias atrás), consulta da mastologia ontem
+      const [real] = await q1(`INSERT INTO referrals (tenant_id, code, patient_id, appointment_id, professional_id, professional_name, professional_council, destination,
+          specialty_id, specialty_name, procedure_id, priority, reason, content_sha256, verification_code, issued_by, issued_at)
+        SELECT $1, 'ENC-2026-900002', $2, $3, $4, 'Dra. Encaminha E2E', 'CRM-SP 777101', 'interno', $5, 'Mastologia', p.id, 'eletivo', 'Rastreamento de alto risco',
+               repeat('b', 64), 'ENCREAL22Z', 'e2e', now() - interval '3 days'
+          FROM procedures p WHERE p.specialty_id = $5 AND p.appointment_type = 'consulta' LIMIT 1 RETURNING id, procedure_id`, [T1, ecA, oVelho.id, ecMed.id, MASTO]);
+      const feita = await ecAg(ecA, real.procedure_id, 'realizado', addD(ecHoje, -1), '10:00', null);
+      const s3 = await ecGet(real.id);
+      const novoMasto = await ecP({ ...intA, especialidade_id: MASTO, prioridade: 'eletivo' });
+      check('consulta realizada depois da emissão → realizado; não se cancela; novo encaminhamento à especialidade é aceito e a consulta anterior não o cumpre',
+            s3.situacao === 'realizado' && s3.agendamento?.protocolo === feita.protocol
+            && (await call('recepcao', 'POST', `/api/v1/referrals/${real.id}/cancel`, { motivo: 'Teste de cancelamento' })).body?.erro?.codigo === 'JA_REALIZADO'
+            && novoMasto.status === 201 && novoMasto.body.situacao === 'pendente', { s3: s3.situacao, novo: novoMasto.body?.situacao });
+
+      // atrasado: emitido há 20 dias, prioritário (15 dias)
+      const [atr] = await q1(`INSERT INTO referrals (tenant_id, code, patient_id, appointment_id, professional_id, professional_name, professional_council, destination,
+          specialty_id, specialty_name, procedure_id, priority, reason, content_sha256, verification_code, issued_by, issued_at)
+        SELECT $1, 'ENC-2026-900001', $2, $3, $4, 'Dra. Encaminha E2E', 'CRM-SP 777101', 'interno', $5, 'Mastologia', p.id, 'prioritario', 'Nódulo palpável em mama esquerda',
+               repeat('a', 64), 'ENCATRAS2Z', 'e2e', now() - interval '20 days'
+          FROM procedures p WHERE p.specialty_id = $5 AND p.appointment_type = 'consulta' LIMIT 1 RETURNING id`, [T1, ecB, oB.id, ecMed.id, MASTO]);
+      const lAtr = (await call('faturamento', 'GET', '/api/v1/referrals?situacao=atrasado')).body;
+      const lBusca = (await call('recepcao', 'GET', '/api/v1/referrals?busca=enc-e2e-a&situacao=abertos')).body;
+      check('lista: atrasado no filtro e na contagem; busca por prontuário com os em aberto', lAtr.encaminhamentos.some((x: any) => x.id === atr.id) && lAtr.contagem.atrasado >= 1
+            && lBusca.encaminhamentos.length === 3 && lBusca.encaminhamentos.every((x: any) => ['pendente', 'emitido'].includes(x.situacao))
+            && (await call('recepcao', 'GET', '/api/v1/referrals?destino=externo&busca=ENC-E2E-A')).body.encaminhamentos.length === 1, lAtr.contagem);
+
+      // contrarreferência e cancelamento
+      const ct = (id: string, b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/referrals/${id}/counter-referral`, b);
+      const ctB = { de: 'Dr. Paulo Cardio, CRM-SP 123456', texto: 'Ecocardiograma normal. Liberado para quimioterapia. Retorna ao médico de origem.' };
+      const ct1 = await ct(e2.body.id, ctB);
+      check('contrarreferência: faturamento 403; no interno → 422; no externo registra uma vez (de novo → 409)', (await ct(e2.body.id, ctB, 'faturamento')).status === 403
+            && (await ct(atr.id, ctB)).body?.erro?.codigo === 'SO_EXTERNO' && ct1.status === 200 && ct1.body.situacao === 'contrarreferido'
+            && ct1.body.contrarreferencia?.de === ctB.de && (await ct(e2.body.id, ctB)).body?.erro?.codigo === 'JA_CONTRARREFERIDO', ct1.body);
+      const cn = (id: string, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/referrals/${id}/cancel`, { motivo: 'Paciente seguirá em outro serviço' });
+      const cn1 = await cn(atr.id);
+      check('cancelar: faturamento 403; cancela com motivo; de novo → 409', (await cn(atr.id, 'faturamento')).status === 403 && cn1.body?.situacao === 'cancelado'
+            && cn1.body.cancelamento?.motivo.includes('outro serviço') && (await cn(atr.id)).body?.erro?.codigo === 'JA_CANCELADO');
+      const trava = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE referrals SET reason = 'Motivo alterado depois da emissão' WHERE id = $1`, [e2.body.id]); return 'alterou'; } catch (e: any) { return e.message as string; }
+        finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('o banco recusa alterar o encaminhamento emitido', trava.includes('não pode ser alterado'), trava);
+
+      // impressão e conferência pública
+      const pr = await fetch(`${BASE}/api/v1/referrals/${e2.body.id}/print`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+      const prHtml = await pr.text();
+      check('impressão: guia com destino, motivo, CID, assinatura e o campo da contrarreferência', pr.status === 200 && prHtml.includes('Guia de encaminhamento')
+            && prHtml.includes('Cardiologia') && prHtml.includes('Sopro sistólico') && prHtml.includes('CID-10 R01.1') && prHtml.includes('CRM-SP 777101')
+            && prHtml.includes('Contrarreferência') && prHtml.includes(e2.body.verificacao));
+      const vf = await fetch(`${BASE}/verificar/${e1.body.verificacao}`), vfHtml = await vf.text();
+      const vfC = await (await fetch(`${BASE}/verificar?c=${encodeURIComponent('encatras2z')}`)).text();
+      check('/verificar: válido, nome abreviado, destino e médico, sem motivo nem CID; cancelado aparece como cancelado', vf.status === 200
+            && vfHtml.includes('Conferência de encaminhamento') && vfHtml.includes('Encaminhamento válido') && vfHtml.includes('Sandra E. L.') && vfHtml.includes('Hematologia')
+            && !vfHtml.includes('Anemia') && !vfHtml.includes('D50') && !vfHtml.includes('Lopes') && vfC.includes('Encaminhamento cancelado'), vfHtml.slice(0, 300));
+
+      // portal
+      const ecLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'ENC-E2E-A', enviar_link: false })).body.link as string;
+      const ecOkL = await fetch(`${BASE}/portal/l/${ecLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1975-05-05', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const ecCk = `lsportal=${(ecOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const ecHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: ecCk } })).text();
+      const ecPg = await fetch(`${BASE}/portal/encaminhamento/${e2.body.id}`, { headers: { cookie: ecCk } });
+      const ecOutro = await fetch(`${BASE}/portal/encaminhamento/${atr.id}`, { headers: { cookie: ecCk } });
+      check('portal: encaminhamentos com "marcar a consulta" no interno a agendar e a resposta do externo; imprime o seu; o de outro paciente → 404',
+            ecHome.includes('Encaminhamentos (12 meses)') && ecHome.includes(`/portal/marcar?proc=${ecHemProc.id}`) && ecHome.includes('resposta do especialista recebida')
+            && ecPg.status === 200 && (await ecPg.text()).includes('Guia de encaminhamento') && ecOutro.status === 404, ecHome.slice(0, 200));
+      const ecAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'referral'`)).map((e: any) => e.action);
+      const ecRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM referrals`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (emissão, contrarreferência, cancelamento) e isolamento (RLS)', ['emissao', 'contrarreferencia', 'cancelamento'].every((x) => ecAud.includes(x)) && ecRls === 0, { ecAud, ecRls });
+    })();
   }
 
 

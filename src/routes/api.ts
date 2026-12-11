@@ -59,6 +59,7 @@ import * as rec from '../services/receituario.js';
 import * as rtn from '../services/retornos.js';
 import * as ch from '../services/chamada.js';
 import * as pre from '../services/preConsulta.js';
+import * as encm from '../services/encaminhamentos.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1452,6 +1453,35 @@ api.post('/prescriptions/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = rec.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => rec.cancelar(db, req.ctx, id, b)));
+}));
+// ---------------------------------------------------------------- encaminhamento (ADR-101)
+api.get('/referrals', allow(...STAFF), h(async (req, res) => {
+  const q = encm.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => encm.listar(db, req.ctx, q)));
+}));
+api.post('/referrals', allow('recepcao'), h(async (req, res) => {
+  const b = encm.emitirSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => encm.emitir(db, req.ctx, b)));
+}));
+api.get('/referrals/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => encm.ver(db, req.ctx, id)));
+}));
+api.get('/referrals/:id/print', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const r = await tx(req, (db) => encm.ver(db, req.ctx, id));
+  res.type('html').setHeader('Content-Disposition', `attachment; filename="${r.codigo}.html"`);
+  res.send(encm.paginaImpressa(r, req.ctx.tenantName, req.ctx.timezone, `${baseLink(req)}/verificar/${r.verificacao}`));
+}));
+api.post('/referrals/:id/counter-referral', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = encm.contrarreferenciaSchema.parse(req.body);
+  res.json(await tx(req, (db) => encm.contrarreferir(db, req.ctx, id, b)));
+}));
+api.post('/referrals/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = encm.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => encm.cancelar(db, req.ctx, id, b)));
 }));
 // ---------------------------------------------------------------- questionário pré-consulta (ADR-100)
 api.get('/pre-visits', allow(...STAFF), h(async (req, res) => {
