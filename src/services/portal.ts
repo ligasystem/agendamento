@@ -22,6 +22,9 @@ import { pendentesDoPaciente } from './assinatura.js';
 import { doPaciente as documentosMedicos } from './atestados.js';
 import { doPaciente as receitasDoPaciente } from './receituario.js';
 import { doPaciente as retornosDoPaciente } from './retornos.js';
+import { doPaciente as encaminhamentosDoPaciente } from './encaminhamentos.js';
+import { doPacienteHoje as senhasDeHoje } from './chamada.js';
+import { podeResponderPeloPortal, situacoes as questionarios } from './preConsulta.js';
 
 export const LINK_DIAS = 7;
 export const SESSAO_MIN = 30;
@@ -250,15 +253,25 @@ export async function painel(db: Db, s: Sessao) {
              procedimento: { id: r.procedimento.id, nome: r.procedimento.nome }, agendado_para: r.agendamento?.inicio ?? null,
              marcar_pelo_portal: r.procedimento.portal && r.situacao !== 'agendado', marcar_a_partir_de: de > hojeP ? de : hojeP };
   });
+  const senhas = (await senhasDeHoje(db, s.ctx, pid)).map((q) => ({ senha: q.senha, situacao: q.situacao, sala: q.chamada?.sala ?? q.sala.nome,
+    procedimento: q.agendamento.procedimento, chamada_em: q.chamada?.em ?? null }));
+  const qst = await questionarios(db, prox.rows.map((a: any) => a.id));
+  const encaminhamentos = (await encaminhamentosDoPaciente(db, s.ctx, pid)).map((e) => ({ id: e.id, codigo: e.codigo, destino: e.destino,
+    especialidade: e.especialidade.nome, servico: e.servico, prioridade: e.prioridade, situacao: e.situacao, emitido_em: e.emitido_em,
+    agendado_para: e.agendamento?.inicio ?? null, marcar_pelo_portal: !!e.procedimento?.portal && ['pendente', 'atrasado'].includes(e.situacao),
+    procedimento_id: e.procedimento?.id ?? null }));
   return {
     documentos,
     atestados,
     receitas,
     retornos,
+    encaminhamentos,
+    senhas,
     proximos: prox.rows.map((a: any) => ({
       id: a.id, protocolo: a.protocol, tipo: a.type, situacao: a.status, inicio: a.start_at, procedimento: a.procedimento, profissional: a.profissional,
       sala: a.sala, teleconsulta: a.tele,
       preparo: a.preparo || a.preparo_titulo ? { titulo: a.preparo_titulo, instrucoes: a.preparo, jejum_horas: a.fasting_hours, acompanhante: a.requires_companion } : null,
+      questionario: (qst.get(a.id) ?? 'pendente') as 'pendente' | 'respondido' | 'revisado', pode_responder_questionario: podeResponderPeloPortal(a),
       pode_confirmar: a.status === 'agendado' && new Date(a.start_at).getTime() > agora,
       pode_cancelar: ['agendado', 'confirmado'].includes(a.status) && new Date(a.start_at).getTime() - agora >= cancelMin * 3_600_000,
     })),

@@ -70,6 +70,7 @@
         <button data-tab="orcamentos" data-apac-sol>Orçamentos</button>
         <button data-tab="atestados" data-apac-sol>Atestados</button>
         <button data-tab="receitas" data-apac-sol>Receitas</button>
+        <button data-tab="encaminhamentos">Encaminhamentos</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -84,6 +85,8 @@
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="retornos">Retornos</button>
+        <button data-tab="chamada">Chamada</button>
+        <button data-tab="preconsulta">Pré-consulta</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="visitas">Visitas</button>
@@ -742,6 +745,20 @@
         <p class="muted small">Receita impressa do atendimento, em nome do médico do atendimento, que assina à mão. Simples (1 via); controle especial, listas C1/C5 da Portaria 344/98 (2 vias, 30 dias, até 60 dias de tratamento); antimicrobiano, RDC 471/2021 (2 vias, 10 dias). Notificação A e B: use o talão da Vigilância Sanitária. A farmácia confere o código em <code>/verificar</code>.</p>
         <p id="rxEmit" class="muted small"></p>
         <div id="rxList"></div>
+      </section>
+
+      <section id="tab-encaminhamentos" class="tab" hidden>
+        <div class="toolbar">
+          <select id="ecSituacao"><option value="abertos">Em aberto</option><option value="">Todos</option><option value="atrasado">Atrasados (internos)</option><option value="pendente">A agendar (internos)</option><option value="agendado">Agendados</option><option value="realizado">Realizados</option><option value="emitido">Externos sem resposta</option><option value="contrarreferido">Com contrarreferência</option><option value="cancelado">Cancelados</option></select>
+          <select id="ecDestino"><option value="">Interno e externo</option><option value="interno">Interno</option><option value="externo">Externo</option></select>
+          <select id="ecPrioridade"><option value="">Qualquer prioridade</option><option value="urgente">Urgente</option><option value="prioritario">Prioritário</option><option value="eletivo">Eletivo</option></select>
+          <input id="ecBusca" placeholder="Prontuário, protocolo ou ENC-…">
+          <button id="ecRefresh">Atualizar</button>
+          <button id="ecNovo" class="primary">Novo encaminhamento</button>
+        </div>
+        <p class="muted small">Guia de encaminhamento do atendimento, em nome do médico do atendimento, que assina à mão. Interno: para uma especialidade do hospital; a consulta marcada na especialidade cumpre o encaminhamento, com prazo para agendar pela prioridade (urgente 2 dias, prioritário 15, eletivo 60). Externo: para outro serviço; registre a contrarreferência quando o paciente trouxer a resposta. Quem recebe confere o código em <code>/verificar</code>, sem o motivo e sem o CID.</p>
+        <div id="ecResumo" class="ld-resumo"></div>
+        <div id="ecList"></div>
       </section>
 
       <section id="tab-comissoes" class="tab" hidden>
@@ -1476,6 +1493,33 @@
       </section>
 
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
+      <section id="tab-preconsulta" class="tab" hidden>
+        <div class="toolbar">
+          <input type="date" id="pvData">
+          <select id="pvSituacao"><option value="">Todos</option><option value="alerta">Com alerta</option><option value="respondido">Respondidos, a revisar</option><option value="pendente">Não respondidos</option><option value="revisado">Revisados</option></select>
+          <button id="pvRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">O paciente responde pelo portal nos 30 dias antes do agendamento; a recepção pode responder com ele, do dia em diante. Ao revisar, a equipe leva as alergias informadas para o prontuário, com a categoria e a gravidade, ou registra que o paciente nega alergias. Alerta: alergia informada que não está no prontuário, "não sei" ou "não tenho", mas o prontuário registra alergia.</p>
+        <div id="pvResumo" class="ld-resumo"></div>
+        <div id="pvList"></div>
+      </section>
+      <section id="tab-chamada" class="tab" hidden>
+        <div class="toolbar">
+          <select id="qcSala"><option value="">Todas as salas</option></select>
+          <button id="qcRefresh">Atualizar</button>
+          <button id="qcChegada" class="primary">Registrar chegada</button>
+          <button id="qcProximo">Chamar próximo da sala</button>
+        </div>
+        <p class="muted small">A senha sai na chegada do paciente (P = atendimento prioritário: Lei 10.048/2000 e Estatuto da Pessoa Idosa, com os maiores de 80 anos antes dos demais idosos). A sala chama o próximo pela prioridade e depois pelo horário marcado. A TV da recepção mostra a senha e a sala e se atualiza sozinha.</p>
+        <div id="qcResumo" class="ld-resumo"></div>
+        <div id="qcList"></div>
+        <div data-admin>
+          <h3 class="mn-h">Painéis de TV</h3>
+          <p class="muted small">Cada TV abre um link próprio, sem login. O link aparece uma vez só, na criação; se vazar, revogue e crie outro.</p>
+          <button id="qcNovoPainel">Novo painel</button>
+          <div id="qcPaineis"></div>
+        </div>
+      </section>
       <section id="tab-retornos" class="tab" hidden>
         <div class="toolbar">
           <select id="rpSituacao"><option value="abertos">Pendentes e atrasados</option><option value="atrasado">Atrasados</option><option value="pendente">Pendentes</option><option value="agendado">Agendados</option><option value="realizado">Realizados</option><option value="cancelado">Cancelados</option><option value="">Todos</option></select>

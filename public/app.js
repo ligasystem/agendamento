@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -229,6 +229,7 @@ function actionsFor(a, role) {
   const active = ['agendado', 'confirmado'].includes(a.status);
   const front = ['recepcao', 'admin'].includes(role);
   if (front && a.status === 'agendado') out.push(btn('confirm', 'Confirmar'));
+  if (front && active && new Date(a.start_at).toLocaleDateString('en-CA', { timeZone: state.tz }) === new Date().toLocaleDateString('en-CA', { timeZone: state.tz })) out.push(btn('arrive', 'Chegada (senha)'));
   if (front && active) out.push(btn('checkin', 'Check-in'), btn('noshow', 'Falta'), btn('cancel', 'Cancelar'));
   if (front && a.status === 'em_atendimento') out.push(btn('done', 'Realizado'));
   if (['farmacia', 'admin'].includes(role) && a.validacao_farmaceutica === 'pendente') out.push(btn('pharma', 'Validar prescrição'));
@@ -240,6 +241,7 @@ const doAction = run(async (act, id) => {
   if (act === 'ver') return showAppointment(await api('GET', `/appointments/${id}`));
   if (act === 'confirm') await api('PATCH', `/appointments/${id}/confirm`, {});
   if (act === 'checkin') await api('PATCH', `/appointments/${id}/status`, { status: 'em_atendimento' });
+  if (act === 'arrive') return qcChegada((await api('GET', `/appointments/${id}`)).protocolo);
   if (act === 'done') await api('PATCH', `/appointments/${id}/status`, { status: 'realizado' });
   if (act === 'noshow') await api('PATCH', `/appointments/${id}/status`, { status: 'faltou', motivo: 'Não compareceu' });
   if (act === 'cancel') {
@@ -6257,6 +6259,218 @@ $('#rxEmitente').onclick = run(async () => {
   if (!f) return;
   await api('PUT', '/prescriptions/config', { endereco: f.endereco, cidade_uf: f.cidade_uf, telefone: f.telefone || undefined });
   toast('Dados do emitente salvos'); loadRx();
+});
+
+// ------------------------------------------------------------------ encaminhamento (ADR-101)
+const EC_SIT = { pendente: 'a agendar', atrasado: 'atrasado', agendado: 'agendado', realizado: 'realizado', emitido: 'sem resposta', contrarreferido: 'contrarreferência', cancelado: 'cancelado' };
+const EC_PRI = { eletivo: 'Eletivo', prioritario: 'Prioritário', urgente: 'Urgente' };
+const loadReferrals = run(async () => {
+  const qs = new URLSearchParams();
+  for (const [k, el] of [['situacao', '#ecSituacao'], ['destino', '#ecDestino'], ['prioridade', '#ecPrioridade'], ['busca', '#ecBusca']]) if ($(el).value.trim()) qs.set(k, $(el).value.trim());
+  const r = await api('GET', `/referrals?${qs}`), c = r.contagem;
+  $('#ecNovo').hidden = !mdPodeEmitir();
+  $('#ecResumo').innerHTML = `<div class="${c.atrasado ? 'err' : ''}"><b>${c.atrasado}</b><span>atrasados</span></div><div><b>${c.pendente}</b><span>a agendar</span></div><div><b>${c.agendado}</b><span>agendados</span></div><div><b>${c.emitido}</b><span>externos sem resposta</span></div>`;
+  const dia = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: state.tz });
+  $('#ecList').innerHTML = r.encaminhamentos.length ? table([
+    ['Encaminhamento', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${dia(x.emitido_em)} · ${esc(x.medico.nome)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.origem.protocolo)}</div>`],
+    ['Para', (x) => `${esc(x.especialidade.nome)}${x.servico ? `<div class="sub">${esc(x.servico)}</div>` : ''}<div class="sub">${x.destino === 'interno' ? 'interno' : 'externo'} · ${x.prioridade === 'eletivo' ? 'eletivo' : `<b>${EC_PRI[x.prioridade]}</b>`}</div>`],
+    ['Situação', (x) => `${badge(EC_SIT[x.situacao])}${x.agendamento ? `<div class="sub">${esc(x.agendamento.protocolo)} · ${dia(x.agendamento.inicio)}</div>` : ''}${['pendente', 'atrasado'].includes(x.situacao) ? `<div class="sub">agendar até ${diaBR(x.agendar_ate)}</div>` : ''}${x.contrarreferencia ? `<div class="sub">de ${esc(x.contrarreferencia.de)}</div>` : ''}${x.cancelamento ? `<div class="sub">${esc(x.cancelamento.motivo)}</div>` : ''}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-ec-ver="${x.id}">Ver</button><button class="sm" data-ec-pr="${x.id}">Imprimir</button>${x.situacao === 'emitido' && mdPodeEmitir() ? `<button class="sm" data-ec-ct="${x.id}">Contrarreferência</button>` : ''}${!['cancelado', 'realizado'].includes(x.situacao) && mdPodeEmitir() ? `<button class="sm" data-ec-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.encaminhamentos) : '<p class="muted">Nenhum encaminhamento.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#ecList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  const achar = (id) => r.encaminhamentos.find((y) => y.id === id);
+  acao('data-ec-pr', (id) => ecImprimir(id));
+  acao('data-ec-ver', async (id) => {
+    const x = achar(id), p = (t, v) => (v ? `<p class="small"><b>${t}:</b> ${esc(v).replace(/\n/g, '<br>')}</p>` : '');
+    await ask(`${x.codigo} · ${x.paciente.nome}`, p('Para', `${x.especialidade.nome}${x.servico ? ` · ${x.servico}` : ''} (${x.destino})`) + p('Prioridade', EC_PRI[x.prioridade])
+      + p('Motivo', x.motivo) + p('Resumo clínico', x.resumo_clinico) + p('CID-10', x.cid) + p('Médico', `${x.medico.nome} · ${x.medico.conselho}`)
+      + p('Emitido por', `${x.emitido_por} em ${dia(x.emitido_em)}`) + p('Verificação', x.verificacao)
+      + (x.contrarreferencia ? p(`Contrarreferência de ${x.contrarreferencia.de}`, x.contrarreferencia.texto) + `<p class="small muted">Registrada por ${esc(x.contrarreferencia.por)} em ${dia(x.contrarreferencia.em)}</p>` : ''), []);
+  });
+  acao('data-ec-ct', async (id) => {
+    const x = achar(id);
+    const f = await ask(`Contrarreferência · ${x.codigo}`, `<p class="small">${esc(x.paciente.nome)} · ${esc(x.especialidade.nome)}. Transcreva a resposta do especialista que o paciente trouxe. Registra-se uma vez.</p>`, [
+      { name: 'de', label: 'Especialista e serviço (nome, conselho)', required: true },
+      { name: 'texto', label: 'Avaliação, conduta e seguimento', type: 'textarea', rows: 5, required: true }]);
+    if (f) { await api('POST', `/referrals/${id}/counter-referral`, f); toast('Contrarreferência registrada'); loadReferrals(); }
+  });
+  acao('data-ec-cn', async (id) => {
+    const x = achar(id);
+    const f = await ask('Cancelar encaminhamento', `<p class="small">${esc(x.codigo)} · ${esc(x.paciente.nome)}. A conferência pública passa a mostrar "cancelado".</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/referrals/${id}/cancel`, f); toast('Encaminhamento cancelado'); loadReferrals(); }
+  });
+});
+async function ecImprimir(id) {
+  const r = await fetch(`/api/v1/referrals/${id}/print`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro?.mensagem ?? `HTTP ${r.status}`);
+  const href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  if (!window.open(href, '_blank')) Object.assign(document.createElement('a'), { href, download: 'encaminhamento.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+$('#ecNovo').onclick = run(async () => {
+  const f = await ask('Novo encaminhamento', '<p class="small">Do atendimento em andamento ou realizado (no dia ou no seguinte), em nome do médico do atendimento. Interno: escolha a especialidade do hospital. Externo: escreva a especialidade e, se souber, o serviço.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true },
+    { name: 'destino', label: 'Destino', options: [['interno', 'Interno (especialidade do hospital)'], ['externo', 'Externo (outro serviço)']] },
+    { name: 'especialidade_id', label: 'Especialidade do hospital (interno)', options: [['', '—'], ...state.catalog.especialidades.map((e) => [e.id, e.nome])] },
+    { name: 'especialidade', label: 'Especialidade (externo)' },
+    { name: 'servico', label: 'Serviço de destino (externo, opcional)' },
+    { name: 'prioridade', label: 'Prioridade', options: Object.entries(EC_PRI) },
+    { name: 'motivo', label: 'Motivo do encaminhamento', type: 'textarea', rows: 3, required: true },
+    { name: 'resumo_clinico', label: 'Resumo clínico (opcional)', type: 'textarea', rows: 3 },
+    { name: 'cid', label: 'CID-10 (opcional)' }]);
+  if (!f) return;
+  const b = { destino: f.destino, protocolo: f.protocolo.trim(), prioridade: f.prioridade, motivo: f.motivo,
+    ...(f.destino === 'interno' ? { especialidade_id: f.especialidade_id } : { especialidade: f.especialidade, servico: f.servico || undefined }),
+    resumo_clinico: f.resumo_clinico || undefined, cid: f.cid || undefined };
+  const out = await api('POST', '/referrals', b);
+  toast(`Encaminhamento ${out.codigo} emitido`); await ecImprimir(out.id); loadReferrals();
+});
+$('#ecRefresh').onclick = () => loadReferrals();
+for (const el of ['#ecSituacao', '#ecDestino', '#ecPrioridade']) $(el).onchange = () => loadReferrals();
+
+// ------------------------------------------------------------------ questionário pré-consulta (ADR-100)
+const PV_SIT = { pendente: 'não respondido', respondido: 'respondido', revisado: 'revisado' };
+const PV_DOENCAS = { hipertensao: 'Pressão alta', diabetes: 'Diabetes', cardiopatia: 'Doença do coração', asma_dpoc: 'Asma, bronquite ou DPOC', renal: 'Doença nos rins',
+  hepatica: 'Doença no fígado', avc: 'AVC', cancer: 'Câncer (atual ou anterior)', tireoide: 'Tireoide', hiv: 'HIV', depressao_ansiedade: 'Depressão ou ansiedade',
+  coagulacao: 'Coagulação / anticoagulante' };
+const PV_ROT = { alergias: { sim: 'sim', nao: 'não', nao_sei: 'não sabe' }, gestante: { sim: 'sim', nao: 'não', nao_se_aplica: 'não se aplica' },
+  fuma: { nunca: 'nunca fumou', ex: 'ex-fumante', sim: 'fuma' }, alcool: { nao: 'não bebe', social: 'socialmente', frequente: 'com frequência' } };
+const pvPodeRevisar = () => ['recepcao', 'farmacia', 'admin'].includes(state.me?.papel);
+function pvRespostas(q) {
+  const r = q.respostas; if (!r) return '<p class="muted">O paciente ainda não respondeu.</p>';
+  const li = (t, v) => (v ? `<p class="small"><b>${t}:</b> ${v}</p>` : '');
+  return li('Motivo', esc(r.queixa)) + li('Remédios em uso', r.medicamentos.length ? r.medicamentos.map(esc).join('; ') : 'nenhum')
+    + li('Alergia', `${PV_ROT.alergias[r.alergias]}${r.alergias_itens.length ? ': ' + r.alergias_itens.map((a) => `${esc(a.substancia)}${a.reacao ? ` (${esc(a.reacao)})` : ''}`).join('; ') : ''}`)
+    + li('Doenças', [...r.doencas.map((d) => PV_DOENCAS[d]), r.outras_doencas].filter(Boolean).map(esc).join('; ')) + li('Cirurgias', esc(r.cirurgias ?? ''))
+    + li('Gestante', r.gestante ? PV_ROT.gestante[r.gestante] : '') + li('Cigarro', r.fuma ? PV_ROT.fuma[r.fuma] : '') + li('Álcool', r.alcool ? PV_ROT.alcool[r.alcool] : '')
+    + li('Traz exames', r.traz_exames ? 'sim' : '') + li('Observações', esc(r.observacoes ?? ''))
+    + `<p class="small muted">Respondido ${q.respondido.via === 'portal' ? 'pelo portal' : 'pela recepção'} (${esc(q.respondido.por)}) em ${new Date(q.respondido.em).toLocaleString('pt-BR', { timeZone: state.tz })}${q.respondido.edicoes ? ` · ${q.respondido.edicoes} correção(ões)` : ''}</p>`;
+}
+const loadPreVisits = run(async () => {
+  if (!$('#pvData').value) $('#pvData').value = new Date().toLocaleDateString('en-CA', { timeZone: state.tz });
+  const r = await api('GET', `/pre-visits?data=${$('#pvData').value}${$('#pvSituacao').value ? `&situacao=${$('#pvSituacao').value}` : ''}`);
+  const c = r.contagem;
+  $('#pvResumo').innerHTML = `<div><b>${c.alerta}</b><span>com alerta</span></div><div><b>${c.respondido}</b><span>a revisar</span></div><div><b>${c.pendente}</b><span>não respondidos</span></div><div><b>${c.revisado}</b><span>revisados</span></div>`;
+  const hh = (d) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' });
+  $('#pvList').innerHTML = r.questionarios.length ? table([
+    ['Horário', (x) => `<b>${hh(x.agendamento.inicio)}</b><div class="sub">${esc(x.agendamento.protocolo)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.agendamento.procedimento)}</div>`],
+    ['Questionário', (x) => `${badge(PV_SIT[x.situacao])}${x.situacao !== 'revisado' ? x.conferencia.alertas.map((a) => `<div class="sub" style="color:#b42318">⚠ ${esc(a)}</div>`).join('') : ''}${x.revisao ? `<div class="sub">revisado por ${esc(x.revisao.por)}</div>` : ''}`],
+    ['', (x) => `<div class="actions">${x.respostas ? `<button class="sm" data-pv-ver="${x.agendamento.id}">Ver</button>` : ''}${x.situacao === 'respondido' && pvPodeRevisar() ? `<button class="sm" data-pv-rev="${x.agendamento.id}">Revisar</button>` : ''}${x.situacao !== 'revisado' && mdPodeEmitir() && ['agendado', 'confirmado'].includes(x.agendamento.situacao) ? `<button class="sm" data-pv-resp="${x.agendamento.id}">${x.respostas ? 'Corrigir' : 'Responder com o paciente'}</button>` : ''}</div>`],
+  ], r.questionarios) : '<p class="muted">Nenhum agendamento para os filtros.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#pvList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  const achar = (id) => r.questionarios.find((y) => y.agendamento.id === id);
+  acao('data-pv-ver', async (id) => { const q = achar(id); await ask(`Pré-consulta · ${q.paciente.nome}`, pvRespostas(q) + (q.revisao?.nota ? `<p class="small"><b>Nota da revisão:</b> ${esc(q.revisao.nota)}</p>` : ''), []); });
+  acao('data-pv-rev', async (id) => {
+    const q = achar(id), novas = q.conferencia.alergias_novas;
+    const camposAl = novas.flatMap((a) => [
+      { name: `cat_${a.indice}`, label: `${a.substancia}: categoria (deixe "não levar" se não for alergia)`, options: [['', 'Não levar ao prontuário'], ['medicamento', 'Medicamento'], ['alimento', 'Alimento'], ['latex', 'Látex'], ['contraste', 'Contraste'], ['outro', 'Outro']] },
+      { name: `grav_${a.indice}`, label: `${a.substancia}: gravidade`, options: [['leve', 'Leve'], ['moderada', 'Moderada'], ['grave', 'Grave'], ['anafilaxia', 'Anafilaxia']] }]);
+    const podeNegar = q.respostas.alergias === 'nao' && !q.conferencia.alergias_prontuario.length;
+    const f = await ask(`Revisar pré-consulta · ${q.paciente.nome}`, pvRespostas(q)
+      + (q.conferencia.alergias_prontuario.length ? `<p class="small"><b>Alergias no prontuário:</b> ${q.conferencia.alergias_prontuario.map((a) => `${esc(a.substancia)} (${esc(a.gravidade)})`).join('; ')}</p>` : '<p class="small"><b>Prontuário:</b> sem alergia registrada.</p>')
+      + q.conferencia.alertas.map((a) => `<p class="small" style="color:#b42318">⚠ ${esc(a)}</p>`).join(''), [
+      ...camposAl,
+      ...(podeNegar ? [{ name: 'nega', label: 'Registrar no prontuário que o paciente nega alergias?', options: [['nao', 'Não'], ['sim', 'Sim, conferido com o paciente']] }] : []),
+      { name: 'nota', label: 'Nota da revisão (opcional)' }]);
+    if (!f) return;
+    const alergias = novas.filter((a) => f[`cat_${a.indice}`]).map((a) => ({ indice: a.indice, categoria: f[`cat_${a.indice}`], gravidade: f[`grav_${a.indice}`] }));
+    const out = await api('POST', `/pre-visits/${id}/review`, { alergias, nega_alergias: f.nega === 'sim', nota: f.nota || undefined });
+    toast(`Revisado${out.alergias_registradas.length ? `: ${out.alergias_registradas.length} alergia(s) no prontuário` : ''}`); loadPreVisits();
+  });
+  acao('data-pv-resp', async (id) => {
+    const q = achar(id), r0 = q.respostas;
+    const f = await ask(`Pré-consulta com o paciente · ${q.paciente.nome}`, '<p class="small">Remédios e alergias: um por linha (alergia: substância - reação).</p>', [
+      { name: 'queixa', label: 'Motivo da consulta', type: 'textarea', rows: 3, required: true, value: r0?.queixa ?? '' },
+      { name: 'medicamentos', label: 'Remédios em uso', type: 'textarea', rows: 3, value: r0?.medicamentos.join('\n') ?? '' },
+      { name: 'alergias', label: 'Tem alergia?', options: [['nao', 'Não'], ['sim', 'Sim'], ['nao_sei', 'Não sabe']], value: r0?.alergias ?? 'nao' },
+      { name: 'alergias_itens', label: 'Alergias', type: 'textarea', rows: 2, value: r0?.alergias_itens.map((a) => (a.reacao ? `${a.substancia} - ${a.reacao}` : a.substancia)).join('\n') ?? '' },
+      { name: 'doencas', label: 'Doenças', type: 'checks', options: Object.entries(PV_DOENCAS), value: r0?.doencas ?? [] },
+      { name: 'cirurgias', label: 'Cirurgias', value: r0?.cirurgias ?? '' },
+      { name: 'observacoes', label: 'Observações', value: r0?.observacoes ?? '' }]);
+    if (!f) return;
+    const linhas = (t) => t.split('\n').map((l) => l.trim()).filter(Boolean);
+    await api('PUT', `/pre-visits/${id}`, {
+      queixa: f.queixa, medicamentos: linhas(f.medicamentos), alergias: f.alergias, doencas: f.doencas,
+      alergias_itens: f.alergias === 'sim' ? linhas(f.alergias_itens).map((l) => { const [s0, ...rs] = l.split(/\s+-\s+|:|;/); return { substancia: s0.trim(), reacao: rs.join(' ').trim() || undefined }; }) : [],
+      cirurgias: f.cirurgias || undefined, observacoes: f.observacoes || undefined });
+    toast('Questionário registrado'); loadPreVisits();
+  });
+});
+$('#pvRefresh').onclick = () => loadPreVisits();
+$('#pvData').onchange = () => loadPreVisits();
+$('#pvSituacao').onchange = () => loadPreVisits();
+
+// ------------------------------------------------------------------ painel de chamada (ADR-099)
+const QC_SIT = { aguardando: 'aguardando', chamado: 'chamado', em_atendimento: 'em atendimento', concluido: 'concluído', ausente: 'ausente', cancelado: 'cancelado' };
+const QC_PRIO = [['', 'Sem prioridade (a idade do cadastro já conta)'], ['gestante', 'Gestante'], ['lactante', 'Lactante'], ['crianca_colo', 'Pessoa com criança de colo'],
+  ['deficiencia', 'Pessoa com deficiência (inclui TEA)'], ['obesidade', 'Pessoa obesa']];
+const QC_MOTIVO = { idoso_80: '80+', idoso_60: '60+', gestante: 'gestante', lactante: 'lactante', crianca_colo: 'criança de colo', deficiencia: 'PcD', obesidade: 'obesidade' };
+const qcPode = () => ['recepcao', 'farmacia', 'admin'].includes(state.me?.papel);
+const loadQueue = run(async () => {
+  const salas = state.catalog?.salas ?? [];
+  const sel = $('#qcSala'), atual = sel.value;
+  sel.innerHTML = '<option value="">Todas as salas</option>' + salas.map((x) => `<option value="${x.id}"${x.id === atual ? ' selected' : ''}>${esc(x.nome)}</option>`).join('');
+  const r = await api('GET', `/queue${sel.value ? `?sala_id=${sel.value}` : ''}`);
+  $('#qcChegada').hidden = !mdPodeEmitir(); $('#qcProximo').hidden = !qcPode();
+  const m = r.resumo, min = (v) => (v == null ? '–' : `${v} min`);
+  $('#qcResumo').innerHTML = `<div><b>${m.aguardando}</b><span>aguardando</span></div><div><b>${m.chamados}</b><span>chamados</span></div><div><b>${m.em_atendimento}</b><span>em atendimento</span></div><div><b>${m.ausentes}</b><span>ausentes</span></div><div><b>${min(m.espera_media_min)}</b><span>espera média</span></div><div><b>${min(m.espera_maxima_min)}</b><span>maior espera</span></div>`;
+  const hh = (d) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' });
+  $('#qcList').innerHTML = r.senhas.length ? table([
+    ['Senha', (x) => `<b style="font-size:1.2em">${esc(x.senha)}</b>${x.motivo_prioridade ? `<div class="sub">prioridade: ${esc(QC_MOTIVO[x.motivo_prioridade])}</div>` : ''}`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.agendamento.protocolo)} · ${hh(x.agendamento.inicio)}</div>`],
+    ['Sala', (x) => `${esc(x.chamada?.sala ?? x.sala.nome)}<div class="sub">${esc(x.agendamento.procedimento)}</div>`],
+    ['Situação', (x) => `${badge(QC_SIT[x.situacao])}<div class="sub">chegou ${hh(x.chegada_em)}${x.espera_min != null ? ` · espera ${x.espera_min} min` : ''}${x.chamada ? ` · chamado ${x.chamada.vezes}x` : ''}</div>`],
+    ['', (x) => !qcPode() ? '' : `<div class="actions">${['aguardando', 'ausente'].includes(x.situacao) ? `<button class="sm" data-qc-ch="${x.id}">Chamar</button>` : ''}${x.situacao === 'chamado' ? `<button class="sm" data-qc-ch="${x.id}">Rechamar</button><button class="sm" data-qc-ini="${x.id}">Iniciar atendimento</button><button class="sm" data-qc-aus="${x.id}">Não apareceu</button>` : ''}${x.situacao === 'ausente' ? `<button class="sm" data-qc-vol="${x.id}">Voltar à fila</button>` : ''}${['aguardando', 'chamado', 'ausente'].includes(x.situacao) && mdPodeEmitir() ? `<button class="sm" data-qc-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.senhas) : '<p class="muted">Nenhuma senha hoje.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#qcList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); loadQueue(); }));
+  acao('data-qc-ch', async (id) => { const q = await api('POST', `/queue/tickets/${id}/call`, sel.value ? { sala_id: sel.value } : {}); toast(`${q.senha} chamada para ${q.chamada.sala}`); });
+  acao('data-qc-ini', (id) => api('POST', `/queue/tickets/${id}/start`, {}));
+  acao('data-qc-aus', (id) => api('POST', `/queue/tickets/${id}/absent`, {}));
+  acao('data-qc-vol', (id) => api('POST', `/queue/tickets/${id}/requeue`, {}));
+  acao('data-qc-cn', async (id) => { const f = await ask('Cancelar senha', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (f) await api('POST', `/queue/tickets/${id}/cancel`, f); });
+  if (state.me?.papel === 'admin') {
+    const p = await api('GET', '/queue/panels');
+    const nomeSala = (id) => salas.find((x) => x.id === id)?.nome ?? id;
+    $('#qcPaineis').innerHTML = p.paineis.length ? table([
+      ['Painel', (x) => `<b>${esc(x.nome)}</b><div class="sub">${x.salas.length ? x.salas.map((y) => esc(nomeSala(y))).join(', ') : 'todas as salas'} · ${x.mostrar_nome ? 'senha e nome' : 'só a senha'}</div>`],
+      ['Situação', (x) => x.revogado ? badge('revogado') : badge('ativo')],
+      ['', (x) => x.revogado ? '' : `<button class="sm" data-qc-rv="${x.id}">Revogar</button>`],
+    ], p.paineis) : '<p class="muted">Nenhum painel.</p>';
+    document.querySelectorAll('#qcPaineis [data-qc-rv]').forEach((x) => x.onclick = run(async () => {
+      if (!confirm('Revogar o painel? A TV que usa este link para de funcionar.')) return;
+      await api('POST', `/queue/panels/${x.dataset.qcRv}/revoke`, {}); loadQueue();
+    }));
+  }
+});
+const qcChegada = run(async (protocolo = '') => {
+  const f = await ask('Registrar chegada', '<p class="small">Gera a senha do dia para um agendamento de hoje. Idosos (60+ e 80+) entram na prioridade pela data de nascimento do cadastro.</p>', [
+    { name: 'protocolo', label: 'Protocolo do agendamento', required: true, value: protocolo },
+    { name: 'prioridade', label: 'Atendimento prioritário', options: QC_PRIO }]);
+  if (!f) return;
+  const q = await api('POST', '/queue/tickets', { protocolo: f.protocolo, prioridade: f.prioridade || undefined });
+  toast(`Senha ${q.senha} · ${q.sala.nome}`);
+  if (document.querySelector('[data-tab="chamada"].active')) loadQueue();
+});
+$('#qcRefresh').onclick = () => loadQueue();
+$('#qcSala').onchange = () => loadQueue();
+$('#qcChegada').onclick = () => qcChegada();
+$('#qcProximo').onclick = run(async () => {
+  if (!$('#qcSala').value) return toast('Escolha a sala para chamar o próximo');
+  const q = await api('POST', '/queue/next', { sala_id: $('#qcSala').value });
+  toast(`${q.senha} · ${q.paciente.nome} chamada para ${q.chamada.sala}`); loadQueue();
+});
+$('#qcNovoPainel').onclick = run(async () => {
+  const salas = state.catalog?.salas ?? [];
+  const f = await ask('Novo painel de TV', '<p class="small">O link abre na TV sem login e se atualiza sozinho. Copie agora: ele não aparece de novo.</p>', [
+    { name: 'nome', label: 'Nome (ex.: TV da recepção, térreo)', required: true },
+    { name: 'salas', label: 'Salas (nenhuma marcada = todas)', type: 'checks', options: salas.map((x) => [x.id, x.nome]) },
+    { name: 'mostrar_nome', label: 'O que aparece na TV', options: [['nao', 'Só a senha e a sala'], ['sim', 'Senha, sala, primeiro nome e inicial do sobrenome']] }]);
+  if (!f) return;
+  const p = await api('POST', '/queue/panels', { nome: f.nome, salas: f.salas, mostrar_nome: f.mostrar_nome === 'sim' });
+  await ask('Link do painel', `<p class="small">Abra este link no navegador da TV (tela cheia). Ele não aparece de novo.</p><p><code>${esc(p.link)}</code></p>`, []);
+  loadQueue();
 });
 
 // ------------------------------------------------------------------ retorno programado (ADR-098)
