@@ -6429,6 +6429,87 @@ async function main() {
         const r = await c.query(`SELECT count(*)::int AS n FROM follow_ups`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (inclusão, alteração e cancelamento) e isolamento (RLS)', ['inclusao', 'alteracao', 'cancelamento'].every((x) => fuAud.includes(x)) && fuRls === 0, { fuAud, fuRls });
     })();
+
+    await (async () => {
+      section('98zr. Painel de chamada: senha na chegada, prioridade legal (80+, 60+, gestante), próximo da sala, ausente, início do atendimento, TV e portal');
+      const qcHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const [qcSala1] = await q1(`SELECT id, name FROM rooms WHERE id = $1`, [hnSala.id]);
+      const [qcSala2] = await q1(`SELECT id, name FROM rooms WHERE tenant_id = $1 AND active AND id <> $2 ORDER BY name LIMIT 1`, [T1, hnSala.id]);
+      const ano = Number(qcHoje.slice(0, 4));
+      const qc80 = await ptPac('Antonio Chamada Pereira', '+5511988887781', 'QC-E2E-80', `${ano - 82}-01-10`);
+      const qc65 = await ptPac('Helena Chamada Souza', '+5511988887782', 'QC-E2E-65', `${ano - 65}-01-10`);
+      const qcAd = await ptPac('Paulo Chamada Nunes', '+5511988887783', 'QC-E2E-AD', `${ano - 30}-01-10`);
+      const qcGe = await ptPac('Carla Chamada Dias', '+5511988887784', 'QC-E2E-GE', `${ano - 28}-01-10`);
+      const qcAg = async (pac: string, hora: string, status = 'agendado', dia = qcHoje) => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', $2, $3, $4, $5, ($6::date + $7::time) AT TIME ZONE 'America/Sao_Paulo',
+                 ($6::date + $7::time + interval '20 minutes') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, status, pac, ONCRT, hnSala.id, dia, hora]))[0] as { id: string; protocol: string };
+      const aAd = await qcAg(qcAd, '09:00'), a80 = await qcAg(qc80, '11:00'), a65 = await qcAg(qc65, '10:00'), aGe = await qcAg(qcGe, '10:30');
+      const aAmanha = await qcAg(qcAd, '09:00', 'agendado', addD(qcHoje, 1)), aFeito = await qcAg(qcAd, '08:00', 'realizado');
+      const ck = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/queue/tickets', b);
+      check('chegada: faturamento 403; agendamento de outro dia ou já realizado → 422', (await ck({ protocolo: aAd.protocol }, 'faturamento')).status === 403
+            && (await ck({ protocolo: aAmanha.protocol })).body?.erro?.codigo === 'NAO_E_HOJE' && (await ck({ protocolo: aFeito.protocol })).body?.erro?.codigo === 'AGENDAMENTO_INATIVO');
+      const tAd = (await ck({ protocolo: aAd.protocol })).body, t80 = (await ck({ protocolo: a80.protocol })).body;
+      const t65 = (await ck({ protocolo: a65.protocol })).body, tGe = (await ck({ protocolo: aGe.protocol, prioridade: 'gestante' })).body;
+      check('senhas: N para o adulto; P com prioridade 2 para 80+ e 1 para 60+ (pela data de nascimento) e gestante (marcada)', /^N\d{3}$/.test(tAd.senha)
+            && tAd.prioridade === 0 && /^P\d{3}$/.test(t80.senha) && t80.prioridade === 2 && t80.motivo_prioridade === 'idoso_80'
+            && t65.prioridade === 1 && t65.motivo_prioridade === 'idoso_60' && tGe.motivo_prioridade === 'gestante' && tAd.situacao === 'aguardando'
+            && Number(t80.senha.slice(1)) === Number(tAd.senha.slice(1)) + 1, { tAd, t80: t80.senha });
+      check('a mesma chegada de novo → 409', (await ck({ protocolo: aAd.protocol })).body?.erro?.codigo === 'JA_TEM_SENHA');
+      const nx = (k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/queue/next', { sala_id: hnSala.id });
+      const c1 = (await nx()).body, c2 = (await nx('farmacia')).body, c3 = (await nx()).body;
+      check('próximo da sala: 80+ primeiro, depois os prioritários pelo horário marcado (60+ às 10h, gestante às 10h30); faturamento 403',
+            c1.id === t80.id && c2.id === t65.id && c3.id === tGe.id && c1.situacao === 'chamado' && c1.chamada.sala === qcSala1.name && c1.chamada.vezes === 1
+            && (await nx('faturamento')).status === 403, [c1.senha, c2.senha, c3.senha]);
+      const tv = (await call('recepcao', 'POST', `/api/v1/queue/tickets/${t80.id}/call`, {})).body;
+      const aus = (await call('recepcao', 'POST', `/api/v1/queue/tickets/${t80.id}/absent`, {})).body;
+      const vol = (await call('recepcao', 'POST', `/api/v1/queue/tickets/${t80.id}/requeue`, {})).body;
+      const out2 = (await call('recepcao', 'POST', `/api/v1/queue/tickets/${t80.id}/call`, { sala_id: qcSala2.id })).body;
+      check('rechamar conta as vezes; não apareceu → ausente; volta à fila; chamar para outra sala', tv.chamada.vezes === 2 && aus.situacao === 'ausente'
+            && vol.situacao === 'aguardando' && out2.situacao === 'chamado' && out2.chamada.sala === qcSala2.name && out2.chamada.vezes === 3);
+      const ini = await call('recepcao', 'POST', `/api/v1/queue/tickets/${t65.id}/start`, {});
+      const ag65 = (await call('recepcao', 'GET', `/api/v1/appointments/${a65.id}`)).body;
+      check('iniciar atendimento: senha em atendimento e o agendamento também; de novo → 409', ini.status === 200 && ini.body.situacao === 'em_atendimento'
+            && ag65.status === 'em_atendimento' && (await call('recepcao', 'POST', `/api/v1/queue/tickets/${t65.id}/start`, {})).status === 409, { ini: ini.body?.situacao, ag: ag65.status });
+      const nxFim = (await nx()).body, nxVazio = await nx();
+      check('o adulto por último; depois fila vazia → 404', nxFim.id === tAd.id && nxVazio.status === 404 && nxVazio.body?.erro?.codigo === 'FILA_VAZIA');
+      const fl = (await call('faturamento', 'GET', '/api/v1/queue')).body, fl2 = (await call('recepcao', 'GET', `/api/v1/queue?sala_id=${qcSala2.id}`)).body;
+      check('fila do dia: resumo e espera; filtro pela sala chamada', fl.senhas.length === 4 && fl.resumo.chamados === 3 && fl.resumo.em_atendimento === 1
+            && fl.resumo.espera_media_min !== null && fl2.senhas.length === 1 && fl2.senhas[0].id === t80.id, fl.resumo);
+      const cn = await call('recepcao', 'POST', `/api/v1/queue/tickets/${tGe.id}/cancel`, { motivo: 'Senha duplicada' });
+      const tGe2 = await ck({ protocolo: aGe.protocol, prioridade: 'gestante' });
+      check('cancelar a senha libera nova chegada para o agendamento', cn.body?.situacao === 'cancelado' && tGe2.status === 201 && tGe2.body.senha !== tGe.senha
+            && (await call('farmacia', 'POST', `/api/v1/queue/tickets/${tAd.id}/cancel`, { motivo: 'x x x' })).status === 403);
+
+      // TV
+      const pn = (b: any, k: Parameters<typeof call>[0] = 'admin') => call(k, 'POST', '/api/v1/queue/panels', b);
+      const p1 = await pn({ nome: 'TV da recepção' }), p2 = await pn({ nome: 'TV do 2º andar', salas: [qcSala2.id], mostrar_nome: true });
+      const tvGet = async (link: string) => { const r = await fetch(`${BASE}/painel/${link.split('/painel/')[1]}`); return { status: r.status, html: await r.text() }; };
+      const v1 = await tvGet(p1.body.link), v2 = await tvGet(p2.body.link);
+      check('painel de TV: só o admin cria; mostra a senha e a sala, atualiza sozinho, sem script e sem nome', (await pn({ nome: 'X TV' }, 'recepcao')).status === 403
+            && p1.status === 201 && v1.status === 200 && v1.html.includes('http-equiv="refresh"') && v1.html.includes(nxFim.senha) && v1.html.includes(qcSala1.name)
+            && !v1.html.includes('Paulo') && !v1.html.includes('Antonio') && !v1.html.includes('QC-E2E') && !v1.html.includes('<script'), v1.html.slice(0, 300));
+      check('painel só da outra sala, com nome: "Antonio P." e só a senha chamada para ela', v2.status === 200 && v2.html.includes(t80.senha) && v2.html.includes('Antonio P.')
+            && !v2.html.includes(nxFim.senha) && !v2.html.includes('Pereira'), v2.html.slice(0, 300));
+      const rv = await call('admin', 'POST', `/api/v1/queue/panels/${p1.body.id}/revoke`, {});
+      check('revogado ou token inválido → 404; lista sem o token', rv.body?.revogado && (await tvGet(p1.body.link)).status === 404
+            && (await fetch(`${BASE}/painel/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`)).status === 404
+            && !JSON.stringify((await call('admin', 'GET', '/api/v1/queue/panels')).body).includes(p1.body.link.split('/painel/')[1]));
+
+      // portal
+      const qcLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'QC-E2E-AD', enviar_link: false })).body.link as string;
+      const qcOkL = await fetch(`${BASE}/portal/l/${qcLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: `nascimento=${ano - 30}-01-10`, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const qcCk = `lsportal=${(qcOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const qcHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: qcCk } })).text();
+      check('portal: o paciente vê a senha de hoje e a sala', qcHome.includes('Sua senha de hoje') && qcHome.includes(tAd.senha) && qcHome.includes('dirija-se à sala'), qcHome.slice(0, 200));
+      const qcAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('queue_ticket','call_panel')`)).map((e: any) => e.action);
+      const qcRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT (SELECT count(*) FROM queue_tickets)::int + (SELECT count(*) FROM call_panels)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (chegada, chamada, rechamada, ausente, volta, início, cancelamento, painel) e isolamento (RLS)',
+            ['chegada', 'chamada', 'rechamada', 'ausente', 'volta_a_fila', 'inicio', 'cancelamento', 'inclusao', 'revogacao'].every((x) => qcAud.includes(x)) && qcRls === 0, { qcAud, qcRls });
+    })();
   }
 
 

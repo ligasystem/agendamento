@@ -84,6 +84,7 @@
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="retornos">Retornos</button>
+        <button data-tab="chamada">Chamada</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="visitas">Visitas</button>
@@ -1476,6 +1477,23 @@
       </section>
 
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
+      <section id="tab-chamada" class="tab" hidden>
+        <div class="toolbar">
+          <select id="qcSala"><option value="">Todas as salas</option></select>
+          <button id="qcRefresh">Atualizar</button>
+          <button id="qcChegada" class="primary">Registrar chegada</button>
+          <button id="qcProximo">Chamar próximo da sala</button>
+        </div>
+        <p class="muted small">A senha sai na chegada do paciente (P = atendimento prioritário: Lei 10.048/2000 e Estatuto da Pessoa Idosa, com os maiores de 80 anos antes dos demais idosos). A sala chama o próximo pela prioridade e depois pelo horário marcado. A TV da recepção mostra a senha e a sala e se atualiza sozinha.</p>
+        <div id="qcResumo" class="ld-resumo"></div>
+        <div id="qcList"></div>
+        <div data-admin>
+          <h3 class="mn-h">Painéis de TV</h3>
+          <p class="muted small">Cada TV abre um link próprio, sem login. O link aparece uma vez só, na criação; se vazar, revogue e crie outro.</p>
+          <button id="qcNovoPainel">Novo painel</button>
+          <div id="qcPaineis"></div>
+        </div>
+      </section>
       <section id="tab-retornos" class="tab" hidden>
         <div class="toolbar">
           <select id="rpSituacao"><option value="abertos">Pendentes e atrasados</option><option value="atrasado">Atrasados</option><option value="pendente">Pendentes</option><option value="agendado">Agendados</option><option value="realizado">Realizados</option><option value="cancelado">Cancelados</option><option value="">Todos</option></select>

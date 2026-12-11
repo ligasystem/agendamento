@@ -57,6 +57,7 @@ import * as orp from '../services/orcamentoParticular.js';
 import * as atd from '../services/atestados.js';
 import * as rec from '../services/receituario.js';
 import * as rtn from '../services/retornos.js';
+import * as ch from '../services/chamada.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1451,6 +1452,52 @@ api.post('/prescriptions/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const b = rec.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => rec.cancelar(db, req.ctx, id, b)));
 }));
+// ---------------------------------------------------------------- painel de chamada (ADR-099)
+const FRENTE = ['recepcao', 'farmacia'] as const;
+api.get('/queue', allow(...STAFF), h(async (req, res) => {
+  const q = ch.filaSchema.parse(req.query);
+  res.json(await tx(req, (db) => ch.fila(db, req.ctx, q)));
+}));
+api.post('/queue/tickets', allow('recepcao'), h(async (req, res) => {
+  const b = ch.chegadaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ch.chegada(db, req.ctx, b)));
+}));
+api.post('/queue/next', allow(...FRENTE), h(async (req, res) => {
+  const b = ch.proximoSchema.parse(req.body);
+  res.json(await tx(req, (db) => ch.proximo(db, req.ctx, b)));
+}));
+api.post('/queue/tickets/:id/call', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ch.chamarSchema.parse(req.body ?? {});
+  res.json(await tx(req, (db) => ch.chamar(db, req.ctx, id, b)));
+}));
+api.post('/queue/tickets/:id/start', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ch.iniciar(db, req.ctx, id)));
+}));
+api.post('/queue/tickets/:id/absent', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ch.ausente(db, req.ctx, id)));
+}));
+api.post('/queue/tickets/:id/requeue', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ch.voltar(db, req.ctx, id)));
+}));
+api.post('/queue/tickets/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ch.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => ch.cancelar(db, req.ctx, id, b)));
+}));
+api.get('/queue/panels', allow('admin'), h(async (req, res) => { res.json(await tx(req, (db) => ch.paineis(db))); }));
+api.post('/queue/panels', allow('admin'), h(async (req, res) => {
+  const b = ch.painelSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ch.criarPainel(db, req.ctx, b, baseLink(req))));
+}));
+api.post('/queue/panels/:id/revoke', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ch.revogarPainel(db, req.ctx, id)));
+}));
+
 // ---------------------------------------------------------------- retorno programado (ADR-098)
 api.get('/follow-ups', allow(...STAFF), h(async (req, res) => {
   const q = rtn.listaSchema.parse(req.query);
