@@ -242,6 +242,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, conferir o preço particular dos procedimentos (Cadastro) antes do primeiro orçamento; avaliar mostrar os orçamentos em aberto no portal do paciente
 - [x] Autoagendamento pelo portal: consulta e exame liberados ao bot, horários livres com cobertura e preparo, limite de marcações, sem duplicar procedimento, fila de espera → [[ADR-095 Autoagendamento pelo portal]]
 - [ ] Em produção, revisar quais procedimentos ficam liberados ao bot (`bot_bookable`): agora também valem para o portal do paciente
+- [x] Atestado médico e declaração de comparecimento: médico com CRM, CID com autorização, período do atendimento, código de verificação com conferência pública, cancelamento e portal → [[ADR-096 Atestado e declaração de comparecimento]]
+- [ ] Em produção, cadastrar o CRM de todos os médicos e marcar chegada e término nos atendimentos (a declaração usa esses horários); acompanhar se a Res. CFM 2.382/2024 (Atesta CFM) volta a valer
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

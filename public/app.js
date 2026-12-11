@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6122,6 +6122,69 @@ $('#hnApurar').onclick = run(async () => {
   const retencoes = Object.fromEntries(['irrf', 'csrf', 'iss'].filter((k) => Number(f[k]) > 0).map((k) => [k, Number(f[k])]));
   const r = await api('POST', '/honorarios/apuracoes', { competencia: comp, vencimento: f.vencimento, retencoes: Object.keys(retencoes).length ? retencoes : undefined });
   toast(r.apuracoes.length ? `${r.apuracoes.length} apuração(ões) · ${brl(r.total)} lançado(s) em contas a pagar` : 'Nada a apurar'); loadFees();
+});
+
+// ------------------------------------------------------------------ atestado e declaração de comparecimento (ADR-096)
+const MD_TIPO = { atestado: 'Atestado', comparecimento: 'Declaração' };
+const mdPodeEmitir = () => ['recepcao', 'admin'].includes(state.me?.papel);
+const loadMedDocs = run(async () => {
+  const b = $('#mdBusca').value.trim(), t = $('#mdTipo').value;
+  const r = await api('GET', `/medical-documents?${t ? `tipo=${t}&` : ''}${b ? `busca=${encodeURIComponent(b)}` : ''}`);
+  $('#mdAtestado').hidden = $('#mdDecl').hidden = !mdPodeEmitir();
+  $('#mdList').innerHTML = r.documentos.length ? table([
+    ['Documento', (d) => `<b>${esc(d.codigo)}</b><div class="sub">${MD_TIPO[d.tipo]} · ${new Date(d.emitido_em).toLocaleDateString('pt-BR', { timeZone: state.tz })} · ${esc(d.emitido_por)}</div>`],
+    ['Paciente', (d) => `${esc(d.paciente.nome)}<div class="sub">${esc(d.paciente.prontuario)} · ${esc(d.protocolo)}${d.acompanhante ? ` · acompanhante ${esc(d.acompanhante)}` : ''}</div>`],
+    ['Conteúdo', (d) => d.tipo === 'atestado' ? `${d.dias} dia(s) a partir de ${diaBR(d.inicio)}${d.cid ? ` · CID ${esc(d.cid)}` : ''}<div class="sub">${esc(d.medico?.nome ?? '')} · ${esc(d.medico?.conselho ?? '')}</div>`
+      : `${new Date(d.periodo.de).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' })} às ${new Date(d.periodo.ate).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' })}`],
+    ['Situação', (d) => `${badge(d.situacao === 'valido' ? 'válido' : 'cancelado')}<div class="sub">verificação ${esc(d.verificacao)}</div>${d.cancelamento ? `<div class="sub">${esc(d.cancelamento.motivo)}</div>` : ''}`],
+    ['', (d) => `<div class="actions"><button class="sm" data-md-pr="${d.id}">Imprimir</button>${d.situacao === 'valido' && mdPodeEmitir() ? `<button class="sm" data-md-cn="${d.id}">Cancelar</button>` : ''}</div>`],
+  ], r.documentos) : '<p class="muted">Nenhum documento.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#mdList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  acao('data-md-pr', (id) => mdImprimir(id));
+  acao('data-md-cn', async (id) => {
+    const d = r.documentos.find((x) => x.id === id);
+    const f = await ask('Cancelar documento', `<p class="small">${esc(d.codigo)} · ${esc(d.paciente.nome)}. O registro fica, e a conferência pública passa a mostrar "cancelado".</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/medical-documents/${id}/cancel`, f); toast('Documento cancelado'); loadMedDocs(); }
+  });
+});
+async function mdImprimir(id) {
+  // a página impressa vem da API (com a chave); abre numa aba para imprimir pelo navegador
+  const r = await fetch(`/api/v1/medical-documents/${id}/print`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro?.mensagem ?? `HTTP ${r.status}`);
+  const href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  const w = window.open(href, '_blank');
+  if (!w) Object.assign(document.createElement('a'), { href, download: 'documento.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+async function mdEmitido(d) {
+  toast(`${MD_TIPO[d.tipo]} ${d.codigo} emitido`);
+  $('#mdBusca').value = d.protocolo; await loadMedDocs(); await mdImprimir(d.id);
+}
+$('#mdRefresh').onclick = () => loadMedDocs();
+$('#mdTipo').onchange = () => loadMedDocs();
+$('#mdBusca').onkeydown = (e) => { if (e.key === 'Enter') loadMedDocs(); };
+$('#mdAtestado').onclick = run(async () => {
+  const f = await ask('Emitir atestado', '<p class="small">Do atendimento em andamento ou realizado, com o médico do atendimento (o CRM precisa estar no cadastro). Até 7 dias depois do atendimento; o afastamento começa no dia do atendimento ou no seguinte. O CID só vai com a autorização expressa do paciente.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true, value: $('#mdBusca').value.trim() },
+    { name: 'dias', label: 'Dias de afastamento', type: 'number', step: '1', value: 1, required: true },
+    { name: 'inicio', label: 'A partir de (vazio = dia do atendimento)', type: 'date' },
+    { name: 'cid', label: 'CID-10 (opcional)', placeholder: 'ex.: C50.9' },
+    { name: 'cid_autorizado', label: 'O paciente autorizou o CID no atestado?', options: [['nao', 'Não'], ['sim', 'Sim, autorizou expressamente']] },
+    { name: 'observacao', label: 'Observação (opcional)', type: 'textarea', rows: 2 }]);
+  if (!f) return;
+  const d = await api('POST', '/medical-documents', { tipo: 'atestado', protocolo: f.protocolo, dias: Number(f.dias), inicio: f.inicio || undefined,
+    cid: f.cid || undefined, cid_autorizado: f.cid_autorizado === 'sim', observacao: f.observacao || undefined });
+  await mdEmitido(d);
+});
+$('#mdDecl').onclick = run(async () => {
+  const f = await ask('Declaração de comparecimento', '<p class="small">Sem horários, usa a chegada e o término marcados no atendimento (ou o horário agendado). Não cita o procedimento. Para o acompanhante, informe o nome: sai uma declaração para ele.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true, value: $('#mdBusca').value.trim() },
+    { name: 'entrada', label: 'Entrada (opcional)', type: 'time' }, { name: 'saida', label: 'Saída (opcional)', type: 'time' },
+    { name: 'acompanhante', label: 'Nome do acompanhante (opcional)' }]);
+  if (!f) return;
+  const d = await api('POST', '/medical-documents', { tipo: 'comparecimento', protocolo: f.protocolo, entrada: f.entrada || undefined, saida: f.saida || undefined,
+    acompanhante: f.acompanhante || undefined });
+  await mdEmitido(d);
 });
 
 // ------------------------------------------------------------------ orçamento particular (ADR-094)
