@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6257,6 +6257,61 @@ $('#rxEmitente').onclick = run(async () => {
   if (!f) return;
   await api('PUT', '/prescriptions/config', { endereco: f.endereco, cidade_uf: f.cidade_uf, telefone: f.telefone || undefined });
   toast('Dados do emitente salvos'); loadRx();
+});
+
+// ------------------------------------------------------------------ retorno programado (ADR-098)
+const RP_SIT = { pendente: 'pendente', atrasado: 'atrasado', agendado: 'agendado', realizado: 'realizado', cancelado: 'cancelado' };
+const loadFollowUps = run(async () => {
+  const b = $('#rpBusca').value.trim(), sit = $('#rpSituacao').value;
+  const r = await api('GET', `/follow-ups?${sit ? `situacao=${sit}&` : ''}${b ? `busca=${encodeURIComponent(b)}` : ''}`);
+  const podeEditar = mdPodeEmitir();
+  $('#rpNovo').hidden = !podeEditar;
+  const c = r.contagem;
+  $('#rpResumo').innerHTML = `<div><b>${c.atrasado}</b><span>atrasados</span></div><div><b>${c.proximos_7_dias}</b><span>vencem em 7 dias</span></div><div><b>${c.pendente}</b><span>pendentes</span></div><div><b>${c.agendado}</b><span>agendados</span></div>`;
+  $('#rpList').innerHTML = r.retornos.length ? table([
+    ['Paciente', (x) => `<b>${esc(x.paciente.nome)}</b><div class="sub">${esc(x.paciente.prontuario)}${x.paciente.tem_whatsapp ? '' : ' · sem WhatsApp'}</div>`],
+    ['Retorno', (x) => `${esc(x.procedimento.nome)}<div class="sub">${x.profissional ? esc(x.profissional.nome) : 'qualquer profissional'} · origem ${esc(x.origem.protocolo)} (${diaBR(x.origem.data)})</div>${x.observacao ? `<div class="sub">${esc(x.observacao)}</div>` : ''}`],
+    ['Data prevista', (x) => `${diaBR(x.data_prevista)}<div class="sub">tolerância ${x.tolerancia_dias} dia(s)${x.situacao === 'pendente' ? ` · ${x.dias_para_data > 0 ? `em ${x.dias_para_data} dia(s)` : x.dias_para_data === 0 ? 'hoje' : `há ${-x.dias_para_data} dia(s)`}` : ''}</div>`],
+    ['Situação', (x) => `${badge(RP_SIT[x.situacao])}${x.agendamento ? `<div class="sub">${esc(x.agendamento.protocolo)} · ${new Date(x.agendamento.inicio).toLocaleString('pt-BR', { timeZone: state.tz, dateStyle: 'short', timeStyle: 'short' })}</div>` : ''}`
+      + `${x.avisar ? (x.busca_ativa_em ? '<div class="sub">busca ativa enviada</div>' : x.avisado_em ? '<div class="sub">aviso enviado</div>' : '') : '<div class="sub">sem aviso automático</div>'}${x.cancelamento ? `<div class="sub">${esc(x.cancelamento.motivo)}</div>` : ''}`],
+    ['', (x) => podeEditar && ['pendente', 'atrasado', 'agendado'].includes(x.situacao)
+      ? `<div class="actions"><button class="sm" data-rp-ed="${x.id}">Reprogramar</button><button class="sm" data-rp-cn="${x.id}">Cancelar</button></div>` : ''],
+  ], r.retornos) : '<p class="muted">Nenhum retorno.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#rpList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  acao('data-rp-ed', async (id) => {
+    const x = r.retornos.find((y) => y.id === id);
+    const f = await ask('Reprogramar retorno', `<p class="small">${esc(x.paciente.nome)} · ${esc(x.procedimento.nome)}. Uma nova data ou tolerância faz os avisos pelo WhatsApp saírem de novo.</p>`, [
+      { name: 'data', label: 'Data prevista', type: 'date', required: true, value: x.data_prevista },
+      { name: 'tolerancia_dias', label: 'Tolerância (dias)', type: 'number', required: true, value: x.tolerancia_dias },
+      { name: 'avisar', label: 'Aviso automático pelo WhatsApp', options: [['sim', 'Sim'], ['nao', 'Não']], value: x.avisar ? 'sim' : 'nao' },
+      { name: 'observacao', label: 'Observação interna', value: x.observacao ?? '' }]);
+    if (!f) return;
+    await api('PATCH', `/follow-ups/${id}`, { data: f.data, tolerancia_dias: Number(f.tolerancia_dias), avisar: f.avisar === 'sim', observacao: f.observacao || null });
+    toast('Retorno reprogramado'); loadFollowUps();
+  });
+  acao('data-rp-cn', async (id) => {
+    const x = r.retornos.find((y) => y.id === id);
+    const f = await ask('Cancelar retorno', `<p class="small">${esc(x.paciente.nome)} · ${esc(x.procedimento.nome)}, previsto para ${diaBR(x.data_prevista)}. Os avisos pelo WhatsApp param.</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/follow-ups/${id}/cancel`, f); toast('Retorno cancelado'); loadFollowUps(); }
+  });
+});
+$('#rpRefresh').onclick = () => loadFollowUps();
+$('#rpSituacao').onchange = () => loadFollowUps();
+$('#rpBusca').onkeydown = (e) => { if (e.key === 'Enter') loadFollowUps(); };
+$('#rpNovo').onclick = run(async () => {
+  const f = await ask('Registrar retorno', `<p class="small">Do atendimento em andamento ou realizado (até 30 dias depois). Por padrão o retorno é o mesmo procedimento com o mesmo profissional.
+    O paciente recebe um aviso pelo WhatsApp alguns dias antes da data e outro se passar da tolerância sem agendar.</p>`, [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true, value: $('#rpBusca').value.trim() },
+    { name: 'dias', label: 'Retorno em (dias)', type: 'number', required: true, value: 30 },
+    { name: 'tolerancia_dias', label: 'Tolerância (dias)', type: 'number', required: true, value: 7 },
+    { name: 'profissional', label: 'Profissional', options: [['mesmo', 'O mesmo do atendimento'], ['qualquer', 'Qualquer profissional']] },
+    { name: 'avisar', label: 'Aviso automático pelo WhatsApp', options: [['sim', 'Sim'], ['nao', 'Não']] },
+    { name: 'observacao', label: 'Observação interna (opcional)' }]);
+  if (!f) return;
+  const r = await api('POST', '/follow-ups', { protocolo: f.protocolo, dias: Number(f.dias), tolerancia_dias: Number(f.tolerancia_dias),
+    ...(f.profissional === 'qualquer' ? { profissional_id: null } : {}), avisar: f.avisar === 'sim', observacao: f.observacao || undefined });
+  toast(`Retorno registrado para ${diaBR(r.data_prevista)}`); (r.avisos ?? []).forEach((a) => toast(a));
+  $('#rpBusca').value = r.paciente.prontuario; $('#rpSituacao').value = ''; loadFollowUps();
 });
 
 // ------------------------------------------------------------------ orçamento particular (ADR-094)

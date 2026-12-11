@@ -273,6 +273,7 @@ Corpo:
 | `patient.portal` | link pessoal do portal do paciente (gerado pela recepção ou pelo agente com `POST /api/v1/portal/links` e `telefone` da conversa): `paciente` (nome, telefone, prontuário), `portal` (`link`, `vence_em`) e `mensagem_whatsapp`; o link vale 7 dias, pede a data de nascimento e um novo link revoga o anterior |
 | `document.signature_requested` | documento para o paciente assinar: `documento` (`codigo`, `titulo`, `link`, `vence_em`), `agendamento` (protocolo ou null), `paciente` (nome, telefone, prontuário) e `mensagem_whatsapp`; o link pede a data de nascimento e um novo link invalida o anterior |
 | `quote.sent` | orçamento particular para o paciente: `orcamento` (`codigo`, `total`, `validade`, `link`), `paciente` (nome, telefone, prontuário) e `mensagem_whatsapp`; o link pede a data de nascimento, mostra os itens e aceita ou recusa; um novo link invalida o anterior |
+| `follow_up.due` | retorno programado sem agendamento: `retorno` (`id`, `data_prevista`, `tolerancia_dias`, `etapa`: `aviso` antes da data ou `atraso` depois da tolerância), `paciente` (nome, telefone, prontuário), `profissional` e `mensagem_whatsapp`; uma vez por etapa, das 8h às 20h no fuso do hospital, sem procedimento nem diagnóstico. É aviso de cuidado, como o lembrete de consulta |
 
 A entrega é *at-least-once*, com retry exponencial (10 s → 1 h, até 8 tentativas). O receptor deve deduplicar por `event_id` (veja `scripts/mock-whatsapp.ts`).
 

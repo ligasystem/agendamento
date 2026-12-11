@@ -246,6 +246,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, cadastrar o CRM de todos os médicos e marcar chegada e término nos atendimentos (a declaração usa esses horários); acompanhar se a Res. CFM 2.382/2024 (Atesta CFM) volta a valer
 - [x] Receituário ambulatorial: simples, controle especial (listas C, 2 vias, 30 dias) e antimicrobiano (2 vias, 10 dias), em nome do médico do atendimento, com código de verificação e portal → [[ADR-097 Receituário ambulatorial]]
 - [ ] Em produção, o admin preenche os dados do emitente (aba Receitas → Dados do emitente); avaliar a receita eletrônica (RDC 1000/2025: ICP-Brasil e SNCR) quando o SNCR estiver disponível
+- [x] Retorno programado: registro no atendimento, situação pela agenda, aviso e busca ativa pelo WhatsApp (8h–20h, pg_cron), marcação pelo portal → [[ADR-098 Retorno programado]]
+- [ ] Em produção, conferir o job `ligasystem-retornos` no pg_cron e combinar com o LigaZap a resposta ao `follow_up.due`
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

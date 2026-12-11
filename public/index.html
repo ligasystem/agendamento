@@ -83,6 +83,7 @@
         <button data-tab="contasaud" data-apac-fat>Auditoria de contas</button>
         <button data-tab="compras" data-compras>Compras</button>
         <button data-tab="fila">Fila de espera</button>
+        <button data-tab="retornos">Retornos</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="visitas">Visitas</button>
@@ -1475,6 +1476,17 @@
       </section>
 
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
+      <section id="tab-retornos" class="tab" hidden>
+        <div class="toolbar">
+          <select id="rpSituacao"><option value="abertos">Pendentes e atrasados</option><option value="atrasado">Atrasados</option><option value="pendente">Pendentes</option><option value="agendado">Agendados</option><option value="realizado">Realizados</option><option value="cancelado">Cancelados</option><option value="">Todos</option></select>
+          <input id="rpBusca" placeholder="Prontuário ou protocolo">
+          <button id="rpRefresh">Atualizar</button>
+          <button id="rpNovo" class="primary">Registrar retorno</button>
+        </div>
+        <p class="muted small">Retorno combinado no atendimento. Ele fica cumprido quando o paciente tem o mesmo procedimento agendado depois do atendimento, marcado pela recepção, pelo WhatsApp ou pelo portal. Se o paciente faltar ou cancelar, o retorno volta para a lista. O paciente recebe um aviso pelo WhatsApp alguns dias antes da data e outro se passar da tolerância sem agendar.</p>
+        <div id="rpResumo" class="ld-resumo"></div>
+        <div id="rpList"></div>
+      </section>
       <section id="tab-auditoria" class="tab" hidden><div id="auditList"></div></section>
       <section id="tab-usuarios" class="tab" hidden>
         <div class="toolbar">

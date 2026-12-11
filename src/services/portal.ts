@@ -21,6 +21,7 @@ import * as lgpd from './lgpd.js';
 import { pendentesDoPaciente } from './assinatura.js';
 import { doPaciente as documentosMedicos } from './atestados.js';
 import { doPaciente as receitasDoPaciente } from './receituario.js';
+import { doPaciente as retornosDoPaciente } from './retornos.js';
 
 export const LINK_DIAS = 7;
 export const SESSAO_MIN = 30;
@@ -242,10 +243,18 @@ export async function painel(db: Db, s: Sessao) {
   const atestados = (await documentosMedicos(db, pid)).map((d) => ({ id: d.id, codigo: d.codigo, tipo: d.tipo, emitido_em: d.emitido_em, acompanhante: d.acompanhante }));
   const cancelMin = s.ctx.settings.bot_cancel_min_hours ?? 0, agora = Date.now();
   const receitas = (await receitasDoPaciente(db, pid)).map((r) => ({ id: r.id, codigo: r.codigo, tipo: r.tipo, situacao: r.situacao, emitida_em: r.emitida_em, validade: r.validade, itens: r.itens.length }));
+  const hojeP = new Date().toLocaleDateString('en-CA', { timeZone: s.ctx.timezone });
+  const retornos = (await retornosDoPaciente(db, s.ctx, pid)).map((r) => {
+    const de = new Date(Date.parse(`${r.data_prevista}T12:00:00Z`) - r.tolerancia_dias * 86_400_000).toISOString().slice(0, 10);
+    return { id: r.id, situacao: r.situacao, data_prevista: r.data_prevista, profissional: r.profissional?.nome ?? null,
+             procedimento: { id: r.procedimento.id, nome: r.procedimento.nome }, agendado_para: r.agendamento?.inicio ?? null,
+             marcar_pelo_portal: r.procedimento.portal && r.situacao !== 'agendado', marcar_a_partir_de: de > hojeP ? de : hojeP };
+  });
   return {
     documentos,
     atestados,
     receitas,
+    retornos,
     proximos: prox.rows.map((a: any) => ({
       id: a.id, protocolo: a.protocol, tipo: a.type, situacao: a.status, inicio: a.start_at, procedimento: a.procedimento, profissional: a.profissional,
       sala: a.sala, teleconsulta: a.tele,
