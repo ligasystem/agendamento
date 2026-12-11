@@ -55,6 +55,7 @@ import * as hon from '../services/honorarios.js';
 import * as com from '../services/comissoes.js';
 import * as orp from '../services/orcamentoParticular.js';
 import * as atd from '../services/atestados.js';
+import * as rec from '../services/receituario.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1418,6 +1419,36 @@ api.post('/medical-documents/:id/cancel', allow('recepcao'), h(async (req, res) 
   const id = uuidParam(req);
   const b = atd.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => atd.cancelar(db, req.ctx, id, b)));
+}));
+
+// ---- receituário ambulatorial (ADR-097)
+api.get('/prescriptions/config', allow(...STAFF), h(async (req, res) => { res.json({ emitente: await tx(req, (db) => rec.verConfig(db)) }); }));
+api.put('/prescriptions/config', allow('admin'), h(async (req, res) => {
+  const b = rec.configSchema.parse(req.body);
+  res.json({ emitente: await tx(req, (db) => rec.salvarConfig(db, req.ctx, b)) });
+}));
+api.get('/prescriptions', allow(...STAFF), h(async (req, res) => {
+  const q = rec.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => rec.listar(db, q)));
+}));
+api.post('/prescriptions', allow('recepcao'), h(async (req, res) => {
+  const b = rec.emitirSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rec.emitir(db, req.ctx, b)));
+}));
+api.get('/prescriptions/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => rec.ver(db, id)));
+}));
+api.get('/prescriptions/:id/print', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const r = await tx(req, (db) => rec.ver(db, id));
+  res.type('html').setHeader('Content-Disposition', `attachment; filename="${r.codigo}.html"`);
+  res.send(rec.paginaImpressa(r, req.ctx.tenantName, req.ctx.timezone, `${baseLink(req)}/verificar/${r.verificacao}`));
+}));
+api.post('/prescriptions/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = rec.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => rec.cancelar(db, req.ctx, id, b)));
 }));
 // comissões de equipe e parceiros (ADR-093): admin cadastra comissionados e regras; recepção (ou o bot, pelo código) atribui; faturamento apura
 api.get('/comissoes/comissionados', allow('recepcao', 'faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => com.listarComissionados(db))); }));

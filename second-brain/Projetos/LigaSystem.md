@@ -244,6 +244,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, revisar quais procedimentos ficam liberados ao bot (`bot_bookable`): agora também valem para o portal do paciente
 - [x] Atestado médico e declaração de comparecimento: médico com CRM, CID com autorização, período do atendimento, código de verificação com conferência pública, cancelamento e portal → [[ADR-096 Atestado e declaração de comparecimento]]
 - [ ] Em produção, cadastrar o CRM de todos os médicos e marcar chegada e término nos atendimentos (a declaração usa esses horários); acompanhar se a Res. CFM 2.382/2024 (Atesta CFM) volta a valer
+- [x] Receituário ambulatorial: simples, controle especial (listas C, 2 vias, 30 dias) e antimicrobiano (2 vias, 10 dias), em nome do médico do atendimento, com código de verificação e portal → [[ADR-097 Receituário ambulatorial]]
+- [ ] Em produção, o admin preenche os dados do emitente (aba Receitas → Dados do emitente); avaliar a receita eletrônica (RDC 1000/2025: ICP-Brasil e SNCR) quando o SNCR estiver disponível
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

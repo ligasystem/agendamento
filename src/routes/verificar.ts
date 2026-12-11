@@ -2,10 +2,12 @@
  * Conferência pública de atestado e declaração de comparecimento (ADR-096): página sem script e sem login.
  *  - GET /verificar → campo para digitar o código (o formulário volta por GET ?c=...).
  *  - GET /verificar/:codigo → válido ou cancelado, com o nome do paciente abreviado, sem CID e sem o texto completo.
+ *    O mesmo código serve para a receita (ADR-097): mostra a validade e os itens, para a farmácia notar rasura.
  */
 import express from 'express';
 import { pool, withTenantTx } from '../db.js';
 import * as atd from '../services/atestados.js';
+import * as rec from '../services/receituario.js';
 import { esc, pagina } from './assinar.js';
 
 export const verificarRouter = express.Router();
@@ -14,7 +16,7 @@ const dia = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('pt
 const hora = (d: Date | string, tz: string) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
 const isoBR = (d: string) => d.split('-').reverse().join('/');
 
-const formulario = (valor = '', erro?: string) => `<h1>Conferir atestado ou declaração</h1>
+const formulario = (valor = '', erro?: string) => `<h1>Conferir atestado, declaração ou receita</h1>
 <p class="muted">Digite o código de verificação impresso no rodapé do documento (10 letras e números).</p>
 ${erro ? `<div class="card aviso">${esc(erro)}</div>` : ''}
 <form method="get" action="/verificar" class="card"><label for="c">Código de verificação</label>
@@ -24,8 +26,9 @@ ${erro ? `<div class="card aviso">${esc(erro)}</div>` : ''}
 async function conferir(res: express.Response, codigo: string) {
   try {
     const c = await pool.connect();
-    let r: Awaited<ReturnType<typeof atd.localizar>>;
-    try { r = await atd.localizar(c, codigo); } finally { c.release(); }
+    let r: Awaited<ReturnType<typeof atd.localizar>>, rc: Awaited<ReturnType<typeof rec.localizar>> = null;
+    try { r = await atd.localizar(c, codigo); if (!r) rc = await rec.localizar(c, codigo); } finally { c.release(); }
+    if (rc) return await receita(res, rc);
     if (!r) return pagina(res, 404, 'Documento não encontrado', formulario(codigo, 'Nenhum documento com esse código. Confira se digitou igual ao impresso.'));
     const d = await withTenantTx(r.tenant_id, (db) => atd.conferencia(db, r!.document_id, r!.tenant_id), 'verificar');
     const linhas: [string, string][] = [
@@ -49,6 +52,25 @@ async function conferir(res: express.Response, codigo: string) {
     console.error('[verificar]', e);
     pagina(res, 500, 'Erro', '<h1>Não foi possível conferir agora</h1><p class="muted">Tente de novo em instantes.</p>');
   }
+}
+
+const SIT_REC: Record<string, string> = {
+  valida: '<div class="card ok"><b>Receita válida.</b> Emitida por este hospital, no prazo e não cancelada.</div>',
+  vencida: '<div class="card aviso"><b>Receita vencida.</b> O prazo de validade já passou.</div>',
+};
+async function receita(res: express.Response, rc: NonNullable<Awaited<ReturnType<typeof rec.localizar>>>) {
+  const d = await withTenantTx(rc.tenant_id, (db) => rec.conferencia(db, rc.prescription_id, rc.tenant_id), 'verificar.receita');
+  const linhas: [string, string][] = [
+    ['Documento', `${rec.TITULO[d.tipo]} ${d.codigo}`], ['Hospital', d.hospital], ['Emitida em', dia(d.emitida_em, d.tz)],
+    ...(d.validade ? [['Válida até', isoBR(d.validade)] as [string, string]] : []),
+    ['Paciente', d.paciente], ['Médico', `${d.medico.nome} · ${d.medico.conselho}`],
+  ];
+  const sit = d.situacao === 'cancelada' ? `<div class="card erro"><b>Receita cancelada</b> em ${esc(dia(d.cancelada_em!, d.tz))}. Não tem mais validade.</div>` : SIT_REC[d.situacao];
+  pagina(res, 200, `Conferência ${d.codigo}`, `<h1>Conferência de receita</h1>${sit}
+<div class="card"><table style="width:100%;border-collapse:collapse">${linhas.map(([k, v]) => `<tr><td class="muted" style="padding:6px 8px 6px 0;vertical-align:top">${esc(k)}</td><td style="padding:6px 0">${esc(v)}</td></tr>`).join('')}</table></div>
+<div class="card"><b>O que foi receitado</b><ol>${d.itens.map((i) => `<li><b>${esc(i.medicamento)}</b> · ${esc(i.quantidade)}<br><span class="muted">${esc(i.via)}: ${esc(i.posologia)}${i.duracao_dias ? ` (por ${i.duracao_dias} dia${i.duracao_dias > 1 ? 's' : ''})` : ''}</span></li>`).join('')}</ol></div>
+<p class="muted">Confira se o papel traz exatamente estes itens e quantidades: qualquer diferença indica rasura. Hash do conteúdo: <code style="word-break:break-all">${esc(d.hash)}</code></p>
+<p><a href="/verificar">Conferir outro código</a></p>`);
 }
 
 verificarRouter.get(['/', ''], (req, res) => {

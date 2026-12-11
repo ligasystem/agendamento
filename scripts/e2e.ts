@@ -6235,6 +6235,91 @@ async function main() {
         const r = await c.query(`SELECT count(*)::int AS n FROM medical_documents`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (emissão e cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => mdAud.includes(x)) && mdRls === 0, { mdAud, mdRls });
     })();
+    await (async () => {
+      section('98zp. Receituário ambulatorial: simples, controle especial (2 vias, 30 dias, até 60 dias, endereços) e antimicrobiano (2 vias, 10 dias), prazo, verificação e portal');
+      const rxA = await ptPac('Renata Cristina Moraes', '+5511988887761', 'REC-E2E-A', '1983-03-21');
+      const [rxMed] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Dr. Receita E2E', 'medico', 'CRM-SP 654321') RETURNING id`, [T1]);
+      const [rxSemCrm] = await q1(`INSERT INTO professionals (tenant_id, name, kind) VALUES ($1, 'Dra. Receita Sem CRM', 'medico') RETURNING id`, [T1]);
+      const rxAg = async (prof: string | null, status: string, diasAtras: number) => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', $2, $3, $4, $5, $6, ($7::date + time '10:00') AT TIME ZONE 'America/Sao_Paulo',
+                 ($7::date + time '10:30') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, status, rxA, ONCP, prof, hnSala.id, addD(crHoje, -diasAtras)]))[0] as { id: string; protocol: string };
+      const rxOk = await rxAg(rxMed.id, 'realizado', 0);
+      const rxOntem = await rxAg(rxMed.id, 'realizado', 1);
+      const rxVelho = await rxAg(rxMed.id, 'realizado', 3);
+      const rxAgd = await rxAg(rxMed.id, 'agendado', 0);
+      const rxSem = await rxAg(rxSemCrm.id, 'realizado', 0);
+      const rxSemMed = await rxAg(null, 'realizado', 0);
+      const it = (extra: any = {}) => ({ medicamento: 'Ondansetrona 8 mg comprimido', quantidade: '10 comprimidos', posologia: '1 comprimido de 8 em 8 horas se náusea', ...extra });
+      const rxEm = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/prescriptions', b);
+      const rxCod = async (b: any) => (await rxEm(b)).body?.erro?.codigo;
+      const simp = (protocolo: string, itens = [it()]) => ({ tipo: 'simples', protocolo, itens });
+      check('permissões (farmácia e faturamento 403); atendimento não realizado; sem médico; sem CRM; mais de 1 dia depois → 422',
+            (await rxEm(simp(rxOk.protocol), 'farmacia')).status === 403 && (await rxEm(simp(rxOk.protocol), 'faturamento')).status === 403
+            && await rxCod(simp(rxAgd.protocol)) === 'ATENDIMENTO_NAO_REALIZADO' && await rxCod(simp(rxSemMed.protocol)) === 'SEM_MEDICO'
+            && await rxCod(simp(rxSem.protocol)) === 'SEM_CONSELHO' && await rxCod(simp(rxVelho.protocol)) === 'FORA_DO_PRAZO'
+            && (await rxEm({ ...simp(rxOk.protocol), itens: [] })).status === 400);
+      const rx1 = await rxEm(simp(rxOntem.protocol, [it(), it({ medicamento: 'Dipirona 500 mg', quantidade: '20 comprimidos', posologia: '1 comprimido até de 6 em 6 horas se dor', duracao_dias: 5 })]));
+      check('receita simples (no dia seguinte ao atendimento): médico e CRM congelados, sem validade, código de verificação', rx1.status === 201
+            && /^REC-\d{4}-\d{6}$/.test(rx1.body.codigo) && rx1.body.tipo === 'simples' && rx1.body.validade === null && rx1.body.medico.conselho === 'CRM-SP 654321'
+            && rx1.body.itens.length === 2 && rx1.body.itens[1].duracao_dias === 5 && rx1.body.situacao === 'valida' && /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/.test(rx1.body.verificacao), rx1.body);
+      const ce = (extra: any = {}) => ({ tipo: 'controle_especial', protocolo: rxOk.protocol, confirma_listas_c: true, endereco_paciente: 'Rua das Acácias, 120, Jardim Paulista, São Paulo/SP',
+        itens: [it({ medicamento: 'Sertralina 50 mg comprimido', quantidade: '30 comprimidos', posologia: '1 comprimido pela manhã', duracao_dias: 30 })], ...extra });
+      check('controle especial: sem confirmar listas C, sem endereço do paciente, sem dados do hospital, sem duração ou acima de 60 dias → 422',
+            await rxCod(ce({ confirma_listas_c: false })) === 'CONFIRME_LISTA_C' && await rxCod(ce({ endereco_paciente: undefined })) === 'SEM_ENDERECO_PACIENTE'
+            && await rxCod(ce()) === 'SEM_DADOS_DO_HOSPITAL');
+      const rxCfgF = await call('recepcao', 'PUT', '/api/v1/prescriptions/config', { endereco: 'Av. Brasil, 1000, Centro', cidade_uf: 'São Paulo/SP' });
+      const rxCfg = await call('admin', 'PUT', '/api/v1/prescriptions/config', { endereco: 'Av. Brasil, 1000, Centro', cidade_uf: 'São Paulo/SP', telefone: '(11) 3000-0000' });
+      check('dados do emitente: só o admin grava; cidade/UF validada', rxCfgF.status === 403 && rxCfg.status === 200 && rxCfg.body.emitente.cidade_uf === 'São Paulo/SP'
+            && (await call('admin', 'PUT', '/api/v1/prescriptions/config', { endereco: 'Av. Brasil, 1000', cidade_uf: 'São Paulo' })).status === 400
+            && await rxCod(ce({ itens: [it({ duracao_dias: 61 })] })) === 'TRATAMENTO_ACIMA_DO_LIMITE' && await rxCod(ce({ itens: [it()] })) === 'TRATAMENTO_ACIMA_DO_LIMITE');
+      const rx2 = await rxEm(ce());
+      const rxHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      check('controle especial emitido: validade de 30 dias, endereços do emitente e do paciente', rx2.status === 201 && rx2.body.validade === addD(rxHoje, 30)
+            && rx2.body.emitente?.endereco === 'Av. Brasil, 1000, Centro' && rx2.body.paciente.endereco.startsWith('Rua das Acácias'), rx2.body);
+      const rxPr = async (id: string) => (await fetch(`${BASE}/api/v1/prescriptions/${id}/print`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } })).text();
+      const rx2h = await rxPr(rx2.body.id), rx1h = await rxPr(rx1.body.id);
+      check('impressão: controle especial em 2 vias (farmácia e paciente) com comprador e fornecedor; simples em 1 via; sem script',
+            rx2h.includes('1ª via: farmácia (retida)') && rx2h.includes('2ª via: paciente') && (rx2h.match(/Identificação do comprador/g) ?? []).length === 2
+            && rx2h.includes('Uso oral: 1 comprimido pela manhã (por 30 dias)') && rx2h.includes('Av. Brasil, 1000') && rx2h.includes('CRM-SP 654321')
+            && !rx1h.includes('1ª via') && rx1h.includes('Ondansetrona') && !rx1h.includes('<script') && !rx2h.includes('<script'));
+      check('antimicrobiano: sem duração → 422; emitido com validade de 10 dias e 2 vias (paciente e farmácia) com a dispensação',
+            await rxCod({ tipo: 'antimicrobiano', protocolo: rxOk.protocol, itens: [it({ medicamento: 'Amoxicilina 500 mg' })] }) === 'SEM_DURACAO'
+            && await (async () => { const r = await rxEm({ tipo: 'antimicrobiano', protocolo: rxOk.protocol, itens: [it({ medicamento: 'Amoxicilina 500 mg cápsula', quantidade: '21 cápsulas', posologia: '1 cápsula de 8 em 8 horas', duracao_dias: 7 })] });
+              const h = await rxPr(r.body.id);
+              return r.status === 201 && r.body.validade === addD(rxHoje, 10) && h.includes('1ª via: paciente') && h.includes('2ª via: farmácia (retida)') && h.includes('Dispensação'); })());
+      const rxV = async (c: string) => { const r = await fetch(`${BASE}/verificar/${c}`); return { status: r.status, html: await r.text() }; };
+      const rxV2 = await rxV(rx2.body.verificacao.replace('-', '').toLowerCase());
+      check('conferência pública da receita: válida, validade, itens e quantidades, paciente abreviado, sem endereço', rxV2.status === 200 && rxV2.html.includes('Receita válida')
+            && rxV2.html.includes('Sertralina 50 mg comprimido') && rxV2.html.includes('30 comprimidos') && rxV2.html.includes('Renata C. M.')
+            && !rxV2.html.includes('Renata Cristina') && !rxV2.html.includes('Acácias') && rxV2.html.includes(addD(rxHoje, 30).split('-').reverse().join('/')), rxV2.html.slice(0, 300));
+      const rxGat = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        await c.query(`UPDATE outpatient_prescriptions SET items = '[{"medicamento":"Outro","quantidade":"90","posologia":"xxx"}]' WHERE id = $1`, [rx2.body.id]); return 'alterou'; }
+        catch (e: any) { return String(e.message); } finally { await c.query('ROLLBACK').catch(() => {}); c.release(); } })();
+      check('receita emitida não muda (gatilho)', rxGat.includes('não pode ser alterada'), rxGat);
+      const rxLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'REC-E2E-A', enviar_link: false })).body.link as string;
+      const rxOkL = await fetch(`${BASE}/portal/l/${rxLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1983-03-21', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const rxCk = `lsportal=${(rxOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const rxHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: rxCk } })).text();
+      const rxPa = await fetch(`${BASE}/portal/receita/${rx2.body.id}`, { headers: { cookie: rxCk } });
+      check('portal: lista as receitas e abre a impressão das duas vias', rxHome.includes('Receitas (12 meses)') && rxHome.includes(rx1.body.codigo) && rxHome.includes(rx2.body.codigo)
+            && rxPa.status === 200 && (await rxPa.text()).includes('2ª via: paciente') && (await fetch(`${BASE}/portal/receita/${crypto.randomUUID()}`, { headers: { cookie: rxCk } })).status === 404);
+      const rxC = (id: string, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/prescriptions/${id}/cancel`, { motivo: 'Dose prescrita errada' });
+      const rxC1 = await rxC(rx1.body.id);
+      check('cancelar: faturamento 403; recepção cancela; de novo → 409; conferência e portal refletem', (await rxC(rx2.body.id, 'faturamento')).status === 403
+            && rxC1.body?.situacao === 'cancelada' && (await rxC(rx1.body.id)).body?.erro?.codigo === 'JA_CANCELADA' && (await rxV(rx1.body.verificacao)).html.includes('Receita cancelada')
+            && !(await (await fetch(`${BASE}/portal/`, { headers: { cookie: rxCk } })).text()).includes(rx1.body.codigo), rxC1.body);
+      const rxL = (await call('faturamento', 'GET', `/api/v1/prescriptions?busca=rec-e2e-a`)).body;
+      check('lista por prontuário, protocolo, código e tipo', rxL?.receitas?.length === 3 && (await call('recepcao', 'GET', `/api/v1/prescriptions?busca=${rx2.body.codigo}`)).body?.receitas?.length === 1
+            && (await call('recepcao', 'GET', `/api/v1/prescriptions?busca=${rxOk.protocol}&tipo=antimicrobiano`)).body?.receitas?.length === 1, rxL?.receitas?.length);
+      const rxAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'prescription'`)).map((e: any) => e.action);
+      const rxRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT (SELECT count(*) FROM outpatient_prescriptions)::int + (SELECT count(*) FROM tenant_prescription)::int AS n`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (emissão e cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => rxAud.includes(x)) && rxRls === 0, { rxAud, rxRls });
+    })();
   }
 
 

@@ -20,8 +20,8 @@ import { audit } from './audit.js';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const ator = (ctx: Ctx) => `${ctx.actorName} (${ctx.role})`;
 const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const ATIVOS = ['em_atendimento', 'realizado'];
-const MEDICOS = ['medico', 'anestesista'];
+export const ATIVOS = ['em_atendimento', 'realizado'];
+export const MEDICOS = ['medico', 'anestesista'];
 /** Até quantos dias depois do atendimento se emite: o atestado é do momento do atendimento (sem afastamento retroativo). */
 export const PRAZO_DIAS = { atestado: 7, comparecimento: 90 } as const;
 
@@ -67,10 +67,10 @@ export function extenso(n: number): string {
   return [CEN[c], dz].filter(Boolean).join(' e ');
 }
 const diaBR = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('pt-BR', { timeZone: tz });
-const diaIso = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('en-CA', { timeZone: tz });
+export const diaIso = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('en-CA', { timeZone: tz });
 const horaBR = (d: Date | string, tz: string) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
 const isoBR = (iso: string) => iso.split('-').reverse().join('/');
-const somaDias = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+export const somaDias = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 /** "Maria Aparecida da Silva" → "Maria A. da S." (página pública de conferência). */
 export const abreviar = (nome: string) => {
   const [p, ...r] = nome.trim().split(/\s+/);
@@ -81,7 +81,7 @@ async function noDia(db: Db, dia: string, hora: string, tz: string): Promise<Dat
   const { rows: [r] } = await db.query(`SELECT (($1::date + $2::time) AT TIME ZONE $3) AS t`, [dia, hora, tz]);
   return r.t;
 }
-const codigoVerificacao = () => Array.from({ length: 10 }, () => ALFABETO[randomInt(ALFABETO.length)]).join('');
+export const codigoVerificacao = () => Array.from({ length: 10 }, () => ALFABETO[randomInt(ALFABETO.length)]).join('');
 export const formatarVerificacao = (c: string) => `${c.slice(0, 5)}-${c.slice(5)}`;
 
 // ---------------------------------------------------------------- emitir

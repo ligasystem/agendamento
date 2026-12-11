@@ -69,6 +69,7 @@
         <button data-tab="comissoes" data-apac-sol>Comissões</button>
         <button data-tab="orcamentos" data-apac-sol>Orçamentos</button>
         <button data-tab="atestados" data-apac-sol>Atestados</button>
+        <button data-tab="receitas" data-apac-sol>Receitas</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -727,6 +728,19 @@
         </div>
         <p class="muted small">Emitidos a partir do atendimento em andamento ou realizado. O atestado sai com o nome e o CRM do médico do atendimento, que assina e carimba; o CID só com a autorização do paciente. Cada documento tem um código de verificação: a empresa ou a escola confere em <code>/verificar</code>. O paciente também vê os seus no portal.</p>
         <div id="mdList"></div>
+      </section>
+
+      <section id="tab-receitas" class="tab" hidden>
+        <div class="toolbar">
+          <select id="rxTipo"><option value="">Todas as receitas</option><option value="simples">Simples</option><option value="controle_especial">Controle especial</option><option value="antimicrobiano">Antimicrobiano</option></select>
+          <input id="rxBusca" placeholder="Prontuário, protocolo ou REC-…">
+          <button id="rxRefresh">Atualizar</button>
+          <button id="rxNova" class="primary">Nova receita</button>
+          <button id="rxEmitente" data-admin>Dados do emitente</button>
+        </div>
+        <p class="muted small">Receita impressa do atendimento, em nome do médico do atendimento, que assina à mão. Simples (1 via); controle especial, listas C1/C5 da Portaria 344/98 (2 vias, 30 dias, até 60 dias de tratamento); antimicrobiano, RDC 471/2021 (2 vias, 10 dias). Notificação A e B: use o talão da Vigilância Sanitária. A farmácia confere o código em <code>/verificar</code>.</p>
+        <p id="rxEmit" class="muted small"></p>
+        <div id="rxList"></div>
       </section>
 
       <section id="tab-comissoes" class="tab" hidden>

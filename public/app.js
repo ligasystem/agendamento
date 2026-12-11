@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6185,6 +6185,78 @@ $('#mdDecl').onclick = run(async () => {
   const d = await api('POST', '/medical-documents', { tipo: 'comparecimento', protocolo: f.protocolo, entrada: f.entrada || undefined, saida: f.saida || undefined,
     acompanhante: f.acompanhante || undefined });
   await mdEmitido(d);
+});
+
+// ------------------------------------------------------------------ receituário ambulatorial (ADR-097)
+const RX_TIPO = { simples: 'Simples', controle_especial: 'Controle especial', antimicrobiano: 'Antimicrobiano' };
+const RX_VIAS = [['oral', 'oral'], ['sublingual', 'sublingual'], ['topica', 'tópica'], ['oftalmica', 'oftálmica'], ['otologica', 'otológica'], ['nasal', 'nasal'],
+  ['inalatoria', 'inalatória'], ['retal', 'retal'], ['vaginal', 'vaginal'], ['subcutanea', 'subcutânea'], ['intramuscular', 'intramuscular'], ['endovenosa', 'endovenosa'], ['transdermica', 'transdérmica']];
+let rxEmitente = null;
+const loadRx = run(async () => {
+  const b = $('#rxBusca').value.trim(), t = $('#rxTipo').value;
+  const [r, c] = await Promise.all([api('GET', `/prescriptions?${t ? `tipo=${t}&` : ''}${b ? `busca=${encodeURIComponent(b)}` : ''}`), api('GET', '/prescriptions/config')]);
+  rxEmitente = c.emitente;
+  $('#rxNova').hidden = !mdPodeEmitir();
+  $('#rxEmit').innerHTML = rxEmitente ? `Emitente: ${esc(rxEmitente.endereco)} · ${esc(rxEmitente.cidade_uf)}${rxEmitente.telefone ? ` · ${esc(rxEmitente.telefone)}` : ''}`
+    : '⚠ Sem o endereço do hospital: a receita de controle especial não sai até o administrador preencher os dados do emitente.';
+  $('#rxList').innerHTML = r.receitas.length ? table([
+    ['Receita', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${RX_TIPO[x.tipo]} · ${new Date(x.emitida_em).toLocaleDateString('pt-BR', { timeZone: state.tz })} · ${esc(x.emitida_por)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.protocolo)}</div>`],
+    ['Itens', (x) => x.itens.map((i) => `<div>${esc(i.medicamento)} · ${esc(i.quantidade)}</div>`).join('') + `<div class="sub">${esc(x.medico.nome)} · ${esc(x.medico.conselho)}</div>`],
+    ['Situação', (x) => `${badge({ valida: 'válida', vencida: 'vencida', cancelada: 'cancelada' }[x.situacao])}${x.validade ? `<div class="sub">até ${diaBR(x.validade)}</div>` : ''}<div class="sub">verificação ${esc(x.verificacao)}</div>${x.cancelamento ? `<div class="sub">${esc(x.cancelamento.motivo)}</div>` : ''}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-rx-pr="${x.id}">Imprimir</button>${x.situacao !== 'cancelada' && mdPodeEmitir() ? `<button class="sm" data-rx-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.receitas) : '<p class="muted">Nenhuma receita.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#rxList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  acao('data-rx-pr', (id) => rxImprimir(id));
+  acao('data-rx-cn', async (id) => {
+    const x = r.receitas.find((y) => y.id === id);
+    const f = await ask('Cancelar receita', `<p class="small">${esc(x.codigo)} · ${esc(x.paciente.nome)}. A conferência pública passa a mostrar "cancelada".</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/prescriptions/${id}/cancel`, f); toast('Receita cancelada'); loadRx(); }
+  });
+});
+async function rxImprimir(id) {
+  const r = await fetch(`/api/v1/prescriptions/${id}/print`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro?.mensagem ?? `HTTP ${r.status}`);
+  const href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  if (!window.open(href, '_blank')) Object.assign(document.createElement('a'), { href, download: 'receita.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+/** Itens digitados um por linha: medicamento; quantidade; posologia; via; dias */
+function rxItens(txt) {
+  return txt.split('\n').map((l) => l.trim()).filter(Boolean).map((l, k) => {
+    const [medicamento, quantidade, posologia, via, dias] = l.split(';').map((x) => x.trim());
+    if (!medicamento || !quantidade || !posologia) throw new Error(`Linha ${k + 1}: informe medicamento; quantidade; posologia`);
+    const v = (via || 'oral').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    if (!RX_VIAS.some((o) => o[0] === v)) throw new Error(`Linha ${k + 1}: via "${via}" não reconhecida (${RX_VIAS.map((o) => o[1]).join(', ')})`);
+    return { medicamento, quantidade, posologia, via: v, duracao_dias: dias ? Number(dias) : undefined };
+  });
+}
+$('#rxRefresh').onclick = () => loadRx();
+$('#rxTipo').onchange = () => loadRx();
+$('#rxBusca').onkeydown = (e) => { if (e.key === 'Enter') loadRx(); };
+$('#rxNova').onclick = run(async () => {
+  const f = await ask('Nova receita', `<p class="small">Do atendimento em andamento ou realizado (no dia ou no seguinte), em nome do médico do atendimento. Um item por linha:
+    <code>medicamento e concentração; quantidade; posologia; via; dias</code> (via e dias opcionais; dias obrigatório no controle especial, até 60, e no antimicrobiano).<br>
+    Controle especial: só listas C1/C5. Morfina, metilfenidato, benzodiazepínicos e outros das listas A e B saem no talão da Vigilância Sanitária.</p>`, [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true, value: $('#rxBusca').value.trim() },
+    { name: 'tipo', label: 'Tipo', options: [['simples', 'Simples (1 via)'], ['controle_especial', 'Controle especial, listas C1/C5 (2 vias, 30 dias)'], ['antimicrobiano', 'Antimicrobiano (2 vias, 10 dias)']] },
+    { name: 'itens', label: 'Itens', type: 'textarea', rows: 5, required: true },
+    { name: 'endereco_paciente', label: 'Endereço completo do paciente (controle especial)' },
+    { name: 'listas', label: 'Controle especial: as substâncias são das listas C1/C5?', options: [['nao', 'Não se aplica'], ['sim', 'Sim, confirmo: listas C (não A nem B)']] }]);
+  if (!f) return;
+  const r = await api('POST', '/prescriptions', { tipo: f.tipo, protocolo: f.protocolo, itens: rxItens(f.itens),
+    endereco_paciente: f.endereco_paciente || undefined, confirma_listas_c: f.tipo === 'controle_especial' ? f.listas === 'sim' : undefined });
+  toast(`Receita ${r.codigo} emitida`); $('#rxBusca').value = r.codigo; await loadRx(); await rxImprimir(r.id);
+});
+$('#rxEmitente').onclick = run(async () => {
+  const e = rxEmitente ?? {};
+  const f = await ask('Dados do emitente no receituário', '<p class="small">Endereço e telefone do hospital impressos no cabeçalho das receitas (obrigatórios no controle especial).</p>', [
+    { name: 'endereco', label: 'Endereço (rua, número, bairro)', required: true, value: e.endereco ?? '' },
+    { name: 'cidade_uf', label: 'Cidade/UF (ex.: São Paulo/SP)', required: true, value: e.cidade_uf ?? '' },
+    { name: 'telefone', label: 'Telefone (opcional)', value: e.telefone ?? '' }]);
+  if (!f) return;
+  await api('PUT', '/prescriptions/config', { endereco: f.endereco, cidade_uf: f.cidade_uf, telefone: f.telefone || undefined });
+  toast('Dados do emitente salvos'); loadRx();
 });
 
 // ------------------------------------------------------------------ orçamento particular (ADR-094)
