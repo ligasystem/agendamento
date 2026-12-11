@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, chamada: loadQueue, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6260,6 +6260,79 @@ $('#rxEmitente').onclick = run(async () => {
   await api('PUT', '/prescriptions/config', { endereco: f.endereco, cidade_uf: f.cidade_uf, telefone: f.telefone || undefined });
   toast('Dados do emitente salvos'); loadRx();
 });
+
+// ------------------------------------------------------------------ questionário pré-consulta (ADR-100)
+const PV_SIT = { pendente: 'não respondido', respondido: 'respondido', revisado: 'revisado' };
+const PV_DOENCAS = { hipertensao: 'Pressão alta', diabetes: 'Diabetes', cardiopatia: 'Doença do coração', asma_dpoc: 'Asma, bronquite ou DPOC', renal: 'Doença nos rins',
+  hepatica: 'Doença no fígado', avc: 'AVC', cancer: 'Câncer (atual ou anterior)', tireoide: 'Tireoide', hiv: 'HIV', depressao_ansiedade: 'Depressão ou ansiedade',
+  coagulacao: 'Coagulação / anticoagulante' };
+const PV_ROT = { alergias: { sim: 'sim', nao: 'não', nao_sei: 'não sabe' }, gestante: { sim: 'sim', nao: 'não', nao_se_aplica: 'não se aplica' },
+  fuma: { nunca: 'nunca fumou', ex: 'ex-fumante', sim: 'fuma' }, alcool: { nao: 'não bebe', social: 'socialmente', frequente: 'com frequência' } };
+const pvPodeRevisar = () => ['recepcao', 'farmacia', 'admin'].includes(state.me?.papel);
+function pvRespostas(q) {
+  const r = q.respostas; if (!r) return '<p class="muted">O paciente ainda não respondeu.</p>';
+  const li = (t, v) => (v ? `<p class="small"><b>${t}:</b> ${v}</p>` : '');
+  return li('Motivo', esc(r.queixa)) + li('Remédios em uso', r.medicamentos.length ? r.medicamentos.map(esc).join('; ') : 'nenhum')
+    + li('Alergia', `${PV_ROT.alergias[r.alergias]}${r.alergias_itens.length ? ': ' + r.alergias_itens.map((a) => `${esc(a.substancia)}${a.reacao ? ` (${esc(a.reacao)})` : ''}`).join('; ') : ''}`)
+    + li('Doenças', [...r.doencas.map((d) => PV_DOENCAS[d]), r.outras_doencas].filter(Boolean).map(esc).join('; ')) + li('Cirurgias', esc(r.cirurgias ?? ''))
+    + li('Gestante', r.gestante ? PV_ROT.gestante[r.gestante] : '') + li('Cigarro', r.fuma ? PV_ROT.fuma[r.fuma] : '') + li('Álcool', r.alcool ? PV_ROT.alcool[r.alcool] : '')
+    + li('Traz exames', r.traz_exames ? 'sim' : '') + li('Observações', esc(r.observacoes ?? ''))
+    + `<p class="small muted">Respondido ${q.respondido.via === 'portal' ? 'pelo portal' : 'pela recepção'} (${esc(q.respondido.por)}) em ${new Date(q.respondido.em).toLocaleString('pt-BR', { timeZone: state.tz })}${q.respondido.edicoes ? ` · ${q.respondido.edicoes} correção(ões)` : ''}</p>`;
+}
+const loadPreVisits = run(async () => {
+  if (!$('#pvData').value) $('#pvData').value = new Date().toLocaleDateString('en-CA', { timeZone: state.tz });
+  const r = await api('GET', `/pre-visits?data=${$('#pvData').value}${$('#pvSituacao').value ? `&situacao=${$('#pvSituacao').value}` : ''}`);
+  const c = r.contagem;
+  $('#pvResumo').innerHTML = `<div><b>${c.alerta}</b><span>com alerta</span></div><div><b>${c.respondido}</b><span>a revisar</span></div><div><b>${c.pendente}</b><span>não respondidos</span></div><div><b>${c.revisado}</b><span>revisados</span></div>`;
+  const hh = (d) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' });
+  $('#pvList').innerHTML = r.questionarios.length ? table([
+    ['Horário', (x) => `<b>${hh(x.agendamento.inicio)}</b><div class="sub">${esc(x.agendamento.protocolo)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.agendamento.procedimento)}</div>`],
+    ['Questionário', (x) => `${badge(PV_SIT[x.situacao])}${x.situacao !== 'revisado' ? x.conferencia.alertas.map((a) => `<div class="sub" style="color:#b42318">⚠ ${esc(a)}</div>`).join('') : ''}${x.revisao ? `<div class="sub">revisado por ${esc(x.revisao.por)}</div>` : ''}`],
+    ['', (x) => `<div class="actions">${x.respostas ? `<button class="sm" data-pv-ver="${x.agendamento.id}">Ver</button>` : ''}${x.situacao === 'respondido' && pvPodeRevisar() ? `<button class="sm" data-pv-rev="${x.agendamento.id}">Revisar</button>` : ''}${x.situacao !== 'revisado' && mdPodeEmitir() && ['agendado', 'confirmado'].includes(x.agendamento.situacao) ? `<button class="sm" data-pv-resp="${x.agendamento.id}">${x.respostas ? 'Corrigir' : 'Responder com o paciente'}</button>` : ''}</div>`],
+  ], r.questionarios) : '<p class="muted">Nenhum agendamento para os filtros.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#pvList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  const achar = (id) => r.questionarios.find((y) => y.agendamento.id === id);
+  acao('data-pv-ver', async (id) => { const q = achar(id); await ask(`Pré-consulta · ${q.paciente.nome}`, pvRespostas(q) + (q.revisao?.nota ? `<p class="small"><b>Nota da revisão:</b> ${esc(q.revisao.nota)}</p>` : ''), []); });
+  acao('data-pv-rev', async (id) => {
+    const q = achar(id), novas = q.conferencia.alergias_novas;
+    const camposAl = novas.flatMap((a) => [
+      { name: `cat_${a.indice}`, label: `${a.substancia}: categoria (deixe "não levar" se não for alergia)`, options: [['', 'Não levar ao prontuário'], ['medicamento', 'Medicamento'], ['alimento', 'Alimento'], ['latex', 'Látex'], ['contraste', 'Contraste'], ['outro', 'Outro']] },
+      { name: `grav_${a.indice}`, label: `${a.substancia}: gravidade`, options: [['leve', 'Leve'], ['moderada', 'Moderada'], ['grave', 'Grave'], ['anafilaxia', 'Anafilaxia']] }]);
+    const podeNegar = q.respostas.alergias === 'nao' && !q.conferencia.alergias_prontuario.length;
+    const f = await ask(`Revisar pré-consulta · ${q.paciente.nome}`, pvRespostas(q)
+      + (q.conferencia.alergias_prontuario.length ? `<p class="small"><b>Alergias no prontuário:</b> ${q.conferencia.alergias_prontuario.map((a) => `${esc(a.substancia)} (${esc(a.gravidade)})`).join('; ')}</p>` : '<p class="small"><b>Prontuário:</b> sem alergia registrada.</p>')
+      + q.conferencia.alertas.map((a) => `<p class="small" style="color:#b42318">⚠ ${esc(a)}</p>`).join(''), [
+      ...camposAl,
+      ...(podeNegar ? [{ name: 'nega', label: 'Registrar no prontuário que o paciente nega alergias?', options: [['nao', 'Não'], ['sim', 'Sim, conferido com o paciente']] }] : []),
+      { name: 'nota', label: 'Nota da revisão (opcional)' }]);
+    if (!f) return;
+    const alergias = novas.filter((a) => f[`cat_${a.indice}`]).map((a) => ({ indice: a.indice, categoria: f[`cat_${a.indice}`], gravidade: f[`grav_${a.indice}`] }));
+    const out = await api('POST', `/pre-visits/${id}/review`, { alergias, nega_alergias: f.nega === 'sim', nota: f.nota || undefined });
+    toast(`Revisado${out.alergias_registradas.length ? `: ${out.alergias_registradas.length} alergia(s) no prontuário` : ''}`); loadPreVisits();
+  });
+  acao('data-pv-resp', async (id) => {
+    const q = achar(id), r0 = q.respostas;
+    const f = await ask(`Pré-consulta com o paciente · ${q.paciente.nome}`, '<p class="small">Remédios e alergias: um por linha (alergia: substância - reação).</p>', [
+      { name: 'queixa', label: 'Motivo da consulta', type: 'textarea', rows: 3, required: true, value: r0?.queixa ?? '' },
+      { name: 'medicamentos', label: 'Remédios em uso', type: 'textarea', rows: 3, value: r0?.medicamentos.join('\n') ?? '' },
+      { name: 'alergias', label: 'Tem alergia?', options: [['nao', 'Não'], ['sim', 'Sim'], ['nao_sei', 'Não sabe']], value: r0?.alergias ?? 'nao' },
+      { name: 'alergias_itens', label: 'Alergias', type: 'textarea', rows: 2, value: r0?.alergias_itens.map((a) => (a.reacao ? `${a.substancia} - ${a.reacao}` : a.substancia)).join('\n') ?? '' },
+      { name: 'doencas', label: 'Doenças', type: 'checks', options: Object.entries(PV_DOENCAS), value: r0?.doencas ?? [] },
+      { name: 'cirurgias', label: 'Cirurgias', value: r0?.cirurgias ?? '' },
+      { name: 'observacoes', label: 'Observações', value: r0?.observacoes ?? '' }]);
+    if (!f) return;
+    const linhas = (t) => t.split('\n').map((l) => l.trim()).filter(Boolean);
+    await api('PUT', `/pre-visits/${id}`, {
+      queixa: f.queixa, medicamentos: linhas(f.medicamentos), alergias: f.alergias, doencas: f.doencas,
+      alergias_itens: f.alergias === 'sim' ? linhas(f.alergias_itens).map((l) => { const [s0, ...rs] = l.split(/\s+-\s+|:|;/); return { substancia: s0.trim(), reacao: rs.join(' ').trim() || undefined }; }) : [],
+      cirurgias: f.cirurgias || undefined, observacoes: f.observacoes || undefined });
+    toast('Questionário registrado'); loadPreVisits();
+  });
+});
+$('#pvRefresh').onclick = () => loadPreVisits();
+$('#pvData').onchange = () => loadPreVisits();
+$('#pvSituacao').onchange = () => loadPreVisits();
 
 // ------------------------------------------------------------------ painel de chamada (ADR-099)
 const QC_SIT = { aguardando: 'aguardando', chamado: 'chamado', em_atendimento: 'em atendimento', concluido: 'concluído', ausente: 'ausente', cancelado: 'cancelado' };

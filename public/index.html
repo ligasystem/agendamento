@@ -85,6 +85,7 @@
         <button data-tab="fila">Fila de espera</button>
         <button data-tab="retornos">Retornos</button>
         <button data-tab="chamada">Chamada</button>
+        <button data-tab="preconsulta">Pré-consulta</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
         <button data-tab="visitas">Visitas</button>
@@ -1477,6 +1478,16 @@
       </section>
 
       <section id="tab-fila" class="tab" hidden><div id="waitList"></div></section>
+      <section id="tab-preconsulta" class="tab" hidden>
+        <div class="toolbar">
+          <input type="date" id="pvData">
+          <select id="pvSituacao"><option value="">Todos</option><option value="alerta">Com alerta</option><option value="respondido">Respondidos, a revisar</option><option value="pendente">Não respondidos</option><option value="revisado">Revisados</option></select>
+          <button id="pvRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">O paciente responde pelo portal nos 30 dias antes do agendamento; a recepção pode responder com ele, do dia em diante. Ao revisar, a equipe leva as alergias informadas para o prontuário, com a categoria e a gravidade, ou registra que o paciente nega alergias. Alerta: alergia informada que não está no prontuário, "não sei" ou "não tenho", mas o prontuário registra alergia.</p>
+        <div id="pvResumo" class="ld-resumo"></div>
+        <div id="pvList"></div>
+      </section>
       <section id="tab-chamada" class="tab" hidden>
         <div class="toolbar">
           <select id="qcSala"><option value="">Todas as salas</option></select>

@@ -16,10 +16,11 @@ import * as ass from '../services/assinatura.js';
 import * as agenda from '../services/portalAgenda.js';
 import * as atd from '../services/atestados.js';
 import * as rec from '../services/receituario.js';
+import * as pre from '../services/preConsulta.js';
 import { corpoDocumento, corpoFechado } from './assinar.js';
 
 export const portalRouter = express.Router();
-portalRouter.use(express.urlencoded({ extended: false, limit: '8kb' }));
+portalRouter.use(express.urlencoded({ extended: false, limit: '32kb' }));   // o questionário pré-consulta tem textos livres
 
 const COOKIE = 'lsportal';
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -53,6 +54,7 @@ const MSG: Record<string, [string, boolean]> = {
   consentimento: ['Preferência de privacidade registrada.', false],
   pedido: ['Pedido registrado. O hospital responde em até 15 dias.', false],
   assinado: ['Documento assinado. Obrigado!', false],
+  questionario: ['Questionário enviado. Obrigado! A equipe confere as respostas no seu atendimento.', false],
   agendado: ['Agendamento marcado! Ele já aparece abaixo, com o preparo. Você também recebe a confirmação pelo WhatsApp.', false],
   fila: ['Você entrou na fila de espera. Quando abrir um horário, o hospital avisa pelo WhatsApp.', false],
   LIMITE_PORTAL: ['Você já tem o máximo de agendamentos marcados pelo portal. Para marcar mais, fale com a recepção.', true],
@@ -208,6 +210,8 @@ function home(res: Response, s: portal.Sessao, p: Awaited<ReturnType<typeof port
 ${a.teleconsulta ? '<p class="muted">Para entrar na sala de vídeo, use o link da teleconsulta que você recebeu pelo WhatsApp.</p>' : ''}
 ${a.preparo ? `<details><summary>Preparo${a.preparo.jejum_horas ? ` · jejum de ${esc(a.preparo.jejum_horas)} h` : ''}${a.preparo.acompanhante ? ' · venha acompanhado(a)' : ''}</summary>
 <div class="pre">${esc(a.preparo.titulo ?? '')}${a.preparo.instrucoes ? `\n${esc(a.preparo.instrucoes)}` : ''}</div></details>` : ''}
+${a.questionario === 'revisado' ? '<p class="muted">Questionário pré-consulta: conferido pela equipe.</p>'
+  : a.pode_responder_questionario ? `<p><a href="/portal/questionario/${a.id}">${a.questionario === 'respondido' ? 'Questionário pré-consulta respondido: ver ou corrigir' : 'Responder o questionário pré-consulta (5 minutos)'}</a></p>` : ''}
 <div class="linha">${a.pode_confirmar ? f(`confirmar/${a.id}`, '<button type="submit">Confirmar presença</button>') : ''}
 ${a.pode_cancelar ? `<details><summary>Cancelar</summary>${f(`cancelar/${a.id}`, '<label>Motivo</label><input type="text" name="motivo" required minlength="3" maxlength="200"><button type="submit" class="perigo">Cancelar este agendamento</button>')}</details>` : ''}</div></div>`).join('')
     : '<div class="card muted">Nenhum agendamento futuro.</div>';
@@ -256,6 +260,74 @@ acao('/confirmar/:id', async (db, s, req) => { await portal.confirmar(db, s, Str
 acao('/cancelar/:id', async (db, s, req) => { await portal.cancelar(db, s, String(req.params.id), portal.cancelarSchema.parse(req.body)); return 'cancelado'; });
 acao('/consentimento', async (db, s, req) => { await portal.consentir(db, s, portal.consentSchema.parse(req.body)); return 'consentimento'; });
 acao('/pedido', async (db, s, req) => { await portal.pedir(db, s, portal.pedidoSchema.parse(req.body)); return 'pedido'; });
+
+// Questionário pré-consulta (ADR-100)
+type ValoresQ = Record<string, string | string[] | undefined>;
+const valoresDe = (r: pre.Respostas | null): ValoresQ => !r ? {} : {
+  queixa: r.queixa, medicamentos: r.medicamentos.join('\n'), alergias: r.alergias,
+  alergias_itens: r.alergias_itens.map((a) => (a.reacao ? `${a.substancia} - ${a.reacao}` : a.substancia)).join('\n'),
+  doencas: r.doencas, outras_doencas: r.outras_doencas, cirurgias: r.cirurgias, gestante: r.gestante, fuma: r.fuma, alcool: r.alcool,
+  traz_exames: r.traz_exames ? 'sim' : 'nao', observacoes: r.observacoes,
+};
+function telaQuestionario(res: Response, q: pre.PreConsulta, tz: string, csrf: string, v: ValoresQ, erro?: string) {
+  const val = (k: string) => esc(typeof v[k] === 'string' ? v[k] : '');
+  const radio = (k: string, ops: Record<string, string>) => Object.entries(ops).map(([o, t]) =>
+    `<label class="check"><input type="radio" name="${k}" value="${o}"${v[k] === o ? ' checked' : ''}> ${esc(t)}</label>`).join('');
+  const doencas = Array.isArray(v.doencas) ? v.doencas : v.doencas ? [v.doencas] : [];
+  const area = (k: string, rot: string, max: number, rows = 3, extra = '', ajuda = '') => `<label for="${k}">${rot}</label>${ajuda ? `<div class="muted">${ajuda}</div>` : ''}<textarea id="${k}" name="${k}" rows="${rows}" maxlength="${max}"${extra}>${val(k)}</textarea>`;
+  pagina(res, erro ? 422 : 200, 'Questionário pré-consulta', `<p><a href="/portal/">← Voltar ao portal</a></p><h1>Questionário pré-consulta</h1>
+<p class="muted">${esc(q.agendamento.procedimento)} · ${esc(quando(q.agendamento.inicio, tz))}${q.agendamento.profissional ? ` · ${esc(q.agendamento.profissional)}` : ''}</p>
+<p class="muted">Suas respostas ajudam a equipe a preparar o atendimento. Elas são conferidas com você na consulta e ficam no seu prontuário, protegidas pela LGPD. Em caso de urgência, não espere: procure o pronto-socorro.</p>
+${erro ? `<div class="card erro">${esc(erro)}</div>` : ''}
+<form method="post" action="/portal/questionario/${q.agendamento.id}" class="card"><input type="hidden" name="csrf" value="${csrf}">
+${area('queixa', 'Qual o motivo da consulta? O que você está sentindo e desde quando?', 1000, 4, ' required minlength="3"')}
+${area('medicamentos', 'Remédios que você usa', 3000, 4, '', 'Um por linha, com a dose e quantas vezes ao dia (ex.: Losartana 50 mg, 1 vez ao dia). Deixe em branco se não usa.')}
+<label>Você tem alergia a algum remédio, alimento, látex ou contraste?</label>${radio('alergias', pre.ROTULO.alergias)}
+${area('alergias_itens', 'Se sim, a que e o que aconteceu', 1500, 3, '', 'Uma por linha: substância - reação (ex.: Dipirona - placas vermelhas na pele).')}
+<label>Você tem ou já teve</label>${Object.entries(pre.DOENCAS).map(([k, t]) => `<label class="check"><input type="checkbox" name="doencas" value="${k}"${doencas.includes(k) ? ' checked' : ''}> ${esc(t)}</label>`).join('')}
+${area('outras_doencas', 'Outras doenças', 300, 2)}
+${area('cirurgias', 'Cirurgias que já fez (qual e quando)', 500, 2)}
+<label>Está grávida?</label>${radio('gestante', pre.ROTULO.gestante)}
+<label>Cigarro</label>${radio('fuma', pre.ROTULO.fuma)}
+<label>Bebida alcoólica</label>${radio('alcool', pre.ROTULO.alcool)}
+<label>Vai trazer exames recentes?</label>${radio('traz_exames', { sim: 'Sim', nao: 'Não' })}
+${area('observacoes', 'Algo mais que a equipe deve saber?', 1000, 3)}
+<label class="check"><input type="checkbox" name="declaracao" value="sim" required> As informações são verdadeiras, pelo que sei. Elas serão conferidas no atendimento.</label>
+<button type="submit">Enviar respostas</button></form>`);
+}
+async function questionarioDoPaciente(db: any, s: portal.Sessao, id: string) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return null;
+  const { rows: [a] } = await db.query(`SELECT id, status, start_at FROM appointments WHERE id = $1 AND patient_id = $2`, [id, s.paciente.id]);
+  return a ?? null;
+}
+portalRouter.get('/questionario/:id', (req, res) => comSessao(req, res, async (db, s, tok) => {
+  const a = await questionarioDoPaciente(db, s, String(req.params.id));
+  if (!a) return void simples(res, 404, 'Agendamento não encontrado', 'Volte ao portal e escolha o agendamento.');
+  const q = await pre.ver(db, a.id);
+  if (q.situacao === 'revisado') return void simples(res, 200, 'Questionário conferido', 'A equipe já conferiu suas respostas. Para corrigir algo, fale com a recepção.');
+  if (!pre.podeResponderPeloPortal(a)) return void simples(res, 200, 'Questionário fechado', `O questionário abre ${pre.JANELA_DIAS} dias antes do agendamento e fecha no horário marcado.`);
+  telaQuestionario(res, q, s.ctx.timezone, csrfDe(tok), valoresDe(q.respostas));
+}));
+portalRouter.post('/questionario/:id', (req, res) => comSessao(req, res, async (db, s, tok) => {
+  if (req.body?.csrf !== csrfDe(tok)) return void simples(res, 403, 'Ação recusada', 'Abra o portal de novo e repita a ação.');
+  const a = await questionarioDoPaciente(db, s, String(req.params.id));
+  if (!a) return void simples(res, 404, 'Agendamento não encontrado', 'Volte ao portal e escolha o agendamento.');
+  const reaparece = async (erro: string) => telaQuestionario(res, await pre.ver(db, a.id), s.ctx.timezone, csrfDe(tok), req.body as ValoresQ, erro);
+  if (req.body?.declaracao !== 'sim') return void (await reaparece('Marque a declaração no fim do questionário.'));
+  let r: pre.Respostas;
+  try { r = pre.doFormulario(req.body); } catch (e: any) {
+    if (e?.name !== 'ZodError') throw e;
+    const campo = String(e.issues?.[0]?.path?.[0] ?? '');
+    const MSGQ: Record<string, string> = { queixa: 'Conte o motivo da consulta (pelo menos 3 letras).', alergias: 'Responda se tem alergia.',
+      alergias_itens: 'Se tem alergia, escreva a que (uma por linha); se não tem, deixe o campo em branco.', medicamentos: 'Confira a lista de remédios (até 20, um por linha).' };
+    return void (await reaparece(MSGQ[campo] ?? 'Confira as respostas e envie de novo.'));
+  }
+  try { await pre.responderPeloPortal(db, s.ctx, s.paciente.id, s.paciente.nome, a.id, r); } catch (e) {
+    if (e instanceof AppError && ['JA_REVISADO', 'FORA_DA_JANELA'].includes(e.code)) return void simples(res, 409, 'Questionário fechado', e.message);
+    throw e;
+  }
+  res.redirect(303, '/portal/?m=questionario');
+}));
 
 // Documento para assinar (ADR-091): a sessão do portal já conferiu a data de nascimento
 async function docDoPaciente(db: any, s: portal.Sessao, id: string) {
