@@ -207,6 +207,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Questionário pré-consulta:** o paciente responde pelo portal, nos 30 dias antes do agendamento, o motivo da consulta, os remédios, as alergias, as doenças e os hábitos; sem portal, a recepção responde com ele.
   - A lista do dia confere com o prontuário e alerta: alergia informada que não está registrada, "não sei" ou "não tenho" com alergia no prontuário.
   - Na revisão (recepção ou farmácia), as alergias novas vão ao prontuário com categoria e gravidade, ou fica registrado que o paciente nega alergias; revisado, o questionário trava. Ver ADR-100.
+- **Encaminhamento:** a recepção emite a guia (`ENC-AAAA-NNNNNN`) do atendimento, no dia ou no seguinte, em nome do médico do atendimento, com prioridade, motivo, resumo e CID opcionais, e um quadro de contrarreferência.
+  - Interno (especialidade do hospital): a consulta da especialidade marcada depois da emissão cumpre o encaminhamento, com prazo para agendar pela prioridade (urgente 2 dias, prioritário 15, eletivo 60); passou, fica atrasado.
+  - Externo: a recepção registra a contrarreferência quando o paciente traz a resposta. Conferência em `/verificar` sem motivo e sem CID; o paciente vê, imprime e marca pelo portal. Ver ADR-101.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
