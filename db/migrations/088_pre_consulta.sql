@@ -2,7 +2,7 @@
 -- 088 · Questionário pré-consulta (ADR-100)
 -- O paciente responde pelo portal (ou a recepção, por ele) antes do atendimento: motivo, medicamentos em uso, alergias,
 -- doenças, cirurgias, hábitos. A equipe revisa e, ao revisar, leva as alergias informadas para o prontuário (ou registra
--- que nega alergias). Depois de revisado ou de começado o atendimento, não muda mais. Dado de saúde (LGPD, dado
+-- que nega alergias). Depois de revisado, não muda mais. Dado de saúde (LGPD, dado
 -- sensível): RLS por hospital, auditoria e nada disso sai em evento.
 -- =====================================================================================
 CREATE TABLE IF NOT EXISTS pre_visit_forms (
