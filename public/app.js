@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, retornos: loadFollowUps, chamada: loadQueue, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -229,6 +229,7 @@ function actionsFor(a, role) {
   const active = ['agendado', 'confirmado'].includes(a.status);
   const front = ['recepcao', 'admin'].includes(role);
   if (front && a.status === 'agendado') out.push(btn('confirm', 'Confirmar'));
+  if (front && active && new Date(a.start_at).toLocaleDateString('en-CA', { timeZone: state.tz }) === new Date().toLocaleDateString('en-CA', { timeZone: state.tz })) out.push(btn('arrive', 'Chegada (senha)'));
   if (front && active) out.push(btn('checkin', 'Check-in'), btn('noshow', 'Falta'), btn('cancel', 'Cancelar'));
   if (front && a.status === 'em_atendimento') out.push(btn('done', 'Realizado'));
   if (['farmacia', 'admin'].includes(role) && a.validacao_farmaceutica === 'pendente') out.push(btn('pharma', 'Validar prescrição'));
@@ -240,6 +241,7 @@ const doAction = run(async (act, id) => {
   if (act === 'ver') return showAppointment(await api('GET', `/appointments/${id}`));
   if (act === 'confirm') await api('PATCH', `/appointments/${id}/confirm`, {});
   if (act === 'checkin') await api('PATCH', `/appointments/${id}/status`, { status: 'em_atendimento' });
+  if (act === 'arrive') return qcChegada((await api('GET', `/appointments/${id}`)).protocolo);
   if (act === 'done') await api('PATCH', `/appointments/${id}/status`, { status: 'realizado' });
   if (act === 'noshow') await api('PATCH', `/appointments/${id}/status`, { status: 'faltou', motivo: 'Não compareceu' });
   if (act === 'cancel') {
@@ -6257,6 +6259,77 @@ $('#rxEmitente').onclick = run(async () => {
   if (!f) return;
   await api('PUT', '/prescriptions/config', { endereco: f.endereco, cidade_uf: f.cidade_uf, telefone: f.telefone || undefined });
   toast('Dados do emitente salvos'); loadRx();
+});
+
+// ------------------------------------------------------------------ painel de chamada (ADR-099)
+const QC_SIT = { aguardando: 'aguardando', chamado: 'chamado', em_atendimento: 'em atendimento', concluido: 'concluído', ausente: 'ausente', cancelado: 'cancelado' };
+const QC_PRIO = [['', 'Sem prioridade (a idade do cadastro já conta)'], ['gestante', 'Gestante'], ['lactante', 'Lactante'], ['crianca_colo', 'Pessoa com criança de colo'],
+  ['deficiencia', 'Pessoa com deficiência (inclui TEA)'], ['obesidade', 'Pessoa obesa']];
+const QC_MOTIVO = { idoso_80: '80+', idoso_60: '60+', gestante: 'gestante', lactante: 'lactante', crianca_colo: 'criança de colo', deficiencia: 'PcD', obesidade: 'obesidade' };
+const qcPode = () => ['recepcao', 'farmacia', 'admin'].includes(state.me?.papel);
+const loadQueue = run(async () => {
+  const salas = state.catalog?.salas ?? [];
+  const sel = $('#qcSala'), atual = sel.value;
+  sel.innerHTML = '<option value="">Todas as salas</option>' + salas.map((x) => `<option value="${x.id}"${x.id === atual ? ' selected' : ''}>${esc(x.nome)}</option>`).join('');
+  const r = await api('GET', `/queue${sel.value ? `?sala_id=${sel.value}` : ''}`);
+  $('#qcChegada').hidden = !mdPodeEmitir(); $('#qcProximo').hidden = !qcPode();
+  const m = r.resumo, min = (v) => (v == null ? '–' : `${v} min`);
+  $('#qcResumo').innerHTML = `<div><b>${m.aguardando}</b><span>aguardando</span></div><div><b>${m.chamados}</b><span>chamados</span></div><div><b>${m.em_atendimento}</b><span>em atendimento</span></div><div><b>${m.ausentes}</b><span>ausentes</span></div><div><b>${min(m.espera_media_min)}</b><span>espera média</span></div><div><b>${min(m.espera_maxima_min)}</b><span>maior espera</span></div>`;
+  const hh = (d) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' });
+  $('#qcList').innerHTML = r.senhas.length ? table([
+    ['Senha', (x) => `<b style="font-size:1.2em">${esc(x.senha)}</b>${x.motivo_prioridade ? `<div class="sub">prioridade: ${esc(QC_MOTIVO[x.motivo_prioridade])}</div>` : ''}`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.agendamento.protocolo)} · ${hh(x.agendamento.inicio)}</div>`],
+    ['Sala', (x) => `${esc(x.chamada?.sala ?? x.sala.nome)}<div class="sub">${esc(x.agendamento.procedimento)}</div>`],
+    ['Situação', (x) => `${badge(QC_SIT[x.situacao])}<div class="sub">chegou ${hh(x.chegada_em)}${x.espera_min != null ? ` · espera ${x.espera_min} min` : ''}${x.chamada ? ` · chamado ${x.chamada.vezes}x` : ''}</div>`],
+    ['', (x) => !qcPode() ? '' : `<div class="actions">${['aguardando', 'ausente'].includes(x.situacao) ? `<button class="sm" data-qc-ch="${x.id}">Chamar</button>` : ''}${x.situacao === 'chamado' ? `<button class="sm" data-qc-ch="${x.id}">Rechamar</button><button class="sm" data-qc-ini="${x.id}">Iniciar atendimento</button><button class="sm" data-qc-aus="${x.id}">Não apareceu</button>` : ''}${x.situacao === 'ausente' ? `<button class="sm" data-qc-vol="${x.id}">Voltar à fila</button>` : ''}${['aguardando', 'chamado', 'ausente'].includes(x.situacao) && mdPodeEmitir() ? `<button class="sm" data-qc-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.senhas) : '<p class="muted">Nenhuma senha hoje.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#qcList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); loadQueue(); }));
+  acao('data-qc-ch', async (id) => { const q = await api('POST', `/queue/tickets/${id}/call`, sel.value ? { sala_id: sel.value } : {}); toast(`${q.senha} chamada para ${q.chamada.sala}`); });
+  acao('data-qc-ini', (id) => api('POST', `/queue/tickets/${id}/start`, {}));
+  acao('data-qc-aus', (id) => api('POST', `/queue/tickets/${id}/absent`, {}));
+  acao('data-qc-vol', (id) => api('POST', `/queue/tickets/${id}/requeue`, {}));
+  acao('data-qc-cn', async (id) => { const f = await ask('Cancelar senha', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (f) await api('POST', `/queue/tickets/${id}/cancel`, f); });
+  if (state.me?.papel === 'admin') {
+    const p = await api('GET', '/queue/panels');
+    const nomeSala = (id) => salas.find((x) => x.id === id)?.nome ?? id;
+    $('#qcPaineis').innerHTML = p.paineis.length ? table([
+      ['Painel', (x) => `<b>${esc(x.nome)}</b><div class="sub">${x.salas.length ? x.salas.map((y) => esc(nomeSala(y))).join(', ') : 'todas as salas'} · ${x.mostrar_nome ? 'senha e nome' : 'só a senha'}</div>`],
+      ['Situação', (x) => x.revogado ? badge('revogado') : badge('ativo')],
+      ['', (x) => x.revogado ? '' : `<button class="sm" data-qc-rv="${x.id}">Revogar</button>`],
+    ], p.paineis) : '<p class="muted">Nenhum painel.</p>';
+    document.querySelectorAll('#qcPaineis [data-qc-rv]').forEach((x) => x.onclick = run(async () => {
+      if (!confirm('Revogar o painel? A TV que usa este link para de funcionar.')) return;
+      await api('POST', `/queue/panels/${x.dataset.qcRv}/revoke`, {}); loadQueue();
+    }));
+  }
+});
+const qcChegada = run(async (protocolo = '') => {
+  const f = await ask('Registrar chegada', '<p class="small">Gera a senha do dia para um agendamento de hoje. Idosos (60+ e 80+) entram na prioridade pela data de nascimento do cadastro.</p>', [
+    { name: 'protocolo', label: 'Protocolo do agendamento', required: true, value: protocolo },
+    { name: 'prioridade', label: 'Atendimento prioritário', options: QC_PRIO }]);
+  if (!f) return;
+  const q = await api('POST', '/queue/tickets', { protocolo: f.protocolo, prioridade: f.prioridade || undefined });
+  toast(`Senha ${q.senha} · ${q.sala.nome}`);
+  if (document.querySelector('[data-tab="chamada"].active')) loadQueue();
+});
+$('#qcRefresh').onclick = () => loadQueue();
+$('#qcSala').onchange = () => loadQueue();
+$('#qcChegada').onclick = () => qcChegada();
+$('#qcProximo').onclick = run(async () => {
+  if (!$('#qcSala').value) return toast('Escolha a sala para chamar o próximo');
+  const q = await api('POST', '/queue/next', { sala_id: $('#qcSala').value });
+  toast(`${q.senha} · ${q.paciente.nome} chamada para ${q.chamada.sala}`); loadQueue();
+});
+$('#qcNovoPainel').onclick = run(async () => {
+  const salas = state.catalog?.salas ?? [];
+  const f = await ask('Novo painel de TV', '<p class="small">O link abre na TV sem login e se atualiza sozinho. Copie agora: ele não aparece de novo.</p>', [
+    { name: 'nome', label: 'Nome (ex.: TV da recepção, térreo)', required: true },
+    { name: 'salas', label: 'Salas (nenhuma marcada = todas)', type: 'checks', options: salas.map((x) => [x.id, x.nome]) },
+    { name: 'mostrar_nome', label: 'O que aparece na TV', options: [['nao', 'Só a senha e a sala'], ['sim', 'Senha, sala, primeiro nome e inicial do sobrenome']] }]);
+  if (!f) return;
+  const p = await api('POST', '/queue/panels', { nome: f.nome, salas: f.salas, mostrar_nome: f.mostrar_nome === 'sim' });
+  await ask('Link do painel', `<p class="small">Abra este link no navegador da TV (tela cheia). Ele não aparece de novo.</p><p><code>${esc(p.link)}</code></p>`, []);
+  loadQueue();
 });
 
 // ------------------------------------------------------------------ retorno programado (ADR-098)

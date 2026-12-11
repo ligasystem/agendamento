@@ -22,6 +22,7 @@ import { pendentesDoPaciente } from './assinatura.js';
 import { doPaciente as documentosMedicos } from './atestados.js';
 import { doPaciente as receitasDoPaciente } from './receituario.js';
 import { doPaciente as retornosDoPaciente } from './retornos.js';
+import { doPacienteHoje as senhasDeHoje } from './chamada.js';
 
 export const LINK_DIAS = 7;
 export const SESSAO_MIN = 30;
@@ -250,11 +251,14 @@ export async function painel(db: Db, s: Sessao) {
              procedimento: { id: r.procedimento.id, nome: r.procedimento.nome }, agendado_para: r.agendamento?.inicio ?? null,
              marcar_pelo_portal: r.procedimento.portal && r.situacao !== 'agendado', marcar_a_partir_de: de > hojeP ? de : hojeP };
   });
+  const senhas = (await senhasDeHoje(db, s.ctx, pid)).map((q) => ({ senha: q.senha, situacao: q.situacao, sala: q.chamada?.sala ?? q.sala.nome,
+    procedimento: q.agendamento.procedimento, chamada_em: q.chamada?.em ?? null }));
   return {
     documentos,
     atestados,
     receitas,
     retornos,
+    senhas,
     proximos: prox.rows.map((a: any) => ({
       id: a.id, protocolo: a.protocol, tipo: a.type, situacao: a.status, inicio: a.start_at, procedimento: a.procedimento, profissional: a.profissional,
       sala: a.sala, teleconsulta: a.tele,
