@@ -112,10 +112,11 @@ export async function findSlots(db: Db, ctx: Ctx, a: {
   return rows;
 }
 
-export async function getAvailability(db: Db, ctx: Ctx, q: AvailabilityQuery) {
+export async function getAvailability(db: Db, ctx: Ctx, q: AvailabilityQuery, opts: { paciente?: any } = {}) {
   // ---- paciente (opcional) para checar cobertura/carteirinha/conflitos do próprio paciente
-  let patient: any = null;
-  if (q.paciente_id || q.cpf || q.telefone) {
+  // (o portal já sabe quem é o paciente pela sessão e o passa direto)
+  let patient: any = opts.paciente ?? null;
+  if (!patient && (q.paciente_id || q.cpf || q.telefone)) {
     const found = await findPatients(db, q.cpf ? { cpf: q.cpf } : q.paciente_id && !ctx.isBot ? { id: q.paciente_id } : { telefone: q.telefone });
     patient = found.length === 1 ? found[0] : null;
   }
