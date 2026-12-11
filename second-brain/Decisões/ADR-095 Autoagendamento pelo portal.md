@@ -54,6 +54,7 @@ O agente já marca sozinho com regras próprias do canal automático:
   - `POST /portal/marcar` e `POST /portal/fila` (com CSRF);
   - link "Marcar consulta ou exame" no painel.
 - **Código:** serviço `portalAgenda.ts`; `getAvailability` aceita o paciente já identificado.
+- **Correção no portal:** as respostas (página ou redirect) só saem depois do COMMIT. Antes, o navegador podia pedir a página seguinte antes de a transação terminar e ver o estado antigo: a sessão ainda aberta depois de sair, ou o painel sem o agendamento recém-marcado. O CI pegou essa corrida no teste "sair encerra a sessão".
 - **e2e 98zn:**
   - sessão; lista só do bot; horários e preço;
   - procedimento da equipe e cirurgia indisponíveis;

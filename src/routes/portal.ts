@@ -156,11 +156,24 @@ async function comSessao(req: Request, res: Response, fn: (db: any, s: portal.Se
     }
     const requestId = (req.header('x-request-id') ?? crypto.randomUUID()).slice(0, 64);
     let fechada = false;
-    await withTenantTx(r.tenant_id, async (db) => {
-      const s = await portal.abrirSessao(db, r, req.ip ?? '', requestId);
-      if (!s) { fechada = true; return; }
-      await fn(db, s, tok);
-    }, `${req.method} /portal${req.route?.path ?? ''}`);
+    // A resposta só sai depois do COMMIT: sem isso o navegador seguia o redirect (ou o teste pedia o painel)
+    // antes de a transação terminar e via o estado antigo (sessão ainda aberta, agendamento ainda ausente).
+    const end = res.end.bind(res) as (...a: any[]) => Response;
+    let segurada: any[] | null = null;
+    (res as any).end = (...a: any[]) => { segurada = a; return res; };
+    try {
+      await withTenantTx(r.tenant_id, async (db) => {
+        const s = await portal.abrirSessao(db, r, req.ip ?? '', requestId);
+        if (!s) { fechada = true; return; }
+        await fn(db, s, tok);
+      }, `${req.method} /portal${req.route?.path ?? ''}`);
+    } catch (e) {
+      (res as any).end = end;
+      res.removeHeader('Set-Cookie'); res.removeHeader('Location');
+      throw e;
+    }
+    (res as any).end = end;
+    if (segurada) return void end(...(segurada as any[]));
     if (fechada) { gravarCookie(req, res, '', 0); simples(res, 401, 'Sessão encerrada', 'Este link foi substituído ou bloqueado. Peça um novo link à recepção.'); }
   } catch (e) { falha(res, e); }
 }
