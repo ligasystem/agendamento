@@ -5992,7 +5992,105 @@ async function main() {
         await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('isolamento (RLS): outro hospital não enxerga comissionados, atribuições nem apurações', cmVida === 0, cmVida);
     })();
+    await (async () => {
+      section('98zm. Orçamento particular: itens, desconto e rateio, link com data de nascimento, aceite, recusa, bloqueio e conversão em agendamento');
+      const opA = await ptPac('Paciente Orçamento E2E', '+5511988887799', 'ORC-E2E-A', '1985-07-20');
+      const opB = await ptPac('Paciente Orçamento Sem Nascimento', '+5511988887798', 'ORC-E2E-B', null);
+      const opAg = async (pac: string, proc: string, dias: number, ins: string | null = null) => {
+        const [a] = await q1(`INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+                              VALUES ($1, next_protocol(), 'consulta', 'primeira_consulta', 'confirmado', $2, $3, $4, $5, ($6::date + time '14:00') AT TIME ZONE 'America/Sao_Paulo',
+                                      ($6::date + time '14:30') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+                           [T1, pac, proc, hnProf.id, hnSala.id, addD(crHoje, dias)]);
+        await q1(`INSERT INTO financial_records (tenant_id, appointment_id, patient_id, insurer_id, status, amount_expected) VALUES ($1, $2, $3, $4, $5, 480)`,
+                 [T1, a.id, pac, ins, ins ? 'pendente_autorizacao' : 'particular_pendente']);
+        return a.protocol as string;
+      };
+      const opSol = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/quotes', b);
+      const opItens = [{ procedimento_id: ONCP, quantidade: 2, valor_unitario: 500 }, { procedimento_id: ONCRT, valor_unitario: 300 }, { descricao: 'Material descartável', valor_unitario: 200 }];
+      check('farmácia não orça (403); sem data de nascimento → 422; só item livre → 422; desconto acima de 20% pela recepção → 403',
+            (await opSol({ prontuario: 'ORC-E2E-A', itens: opItens }, 'farmacia')).status === 403
+            && (await opSol({ prontuario: 'ORC-E2E-B', itens: opItens })).body?.erro?.codigo === 'SEM_DATA_NASCIMENTO'
+            && (await opSol({ prontuario: 'ORC-E2E-A', itens: [{ descricao: 'Diária', valor_unitario: 100 }] })).body?.erro?.codigo === 'SEM_PROCEDIMENTO'
+            && (await opSol({ prontuario: 'ORC-E2E-A', itens: opItens, desconto: { percentual: 25, motivo: 'Negociação' } })).body?.erro?.codigo === 'DESCONTO_ACIMA_DO_LIMITE');
+      const op1 = await opSol({ prontuario: 'ORC-E2E-A', itens: opItens, desconto: { percentual: 10, motivo: 'Pacote fechado' }, condicoes: 'Pix ou cartão em até 3x', validade_dias: 15 });
+      const opPart = (b: any) => b?.itens?.map((i: any) => i.parte_do_total).join();
+      check('orçamento criado: subtotal 1500, desconto 10% (150), total 1350, rateado pelos procedimentos (itens livres sem parte)', op1.status === 201
+            && /^ORC-\d{4}-\d{6}$/.test(op1.body.codigo) && op1.body.subtotal === 1500 && op1.body.desconto === 150 && op1.body.total === 1350
+            && opPart(op1.body) === '1038.46,311.54,' && op1.body.situacao === 'aberto' && op1.body.link_enviado === true
+            && (await q1(`SELECT count(*)::int AS n FROM webhook_outbox WHERE event_type = 'quote.sent' AND payload->'orcamento'->>'link' = $1`, [op1.body.link]))[0].n === 1, op1.body);
+      const opPg = (tok: string, campos?: Record<string, string>) => fetch(`${BASE}/orcamento/${tok}`, { redirect: 'manual',
+        ...(campos ? { method: 'POST', body: new URLSearchParams(campos).toString() } : {}),
+        headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'E2E-Orcamento/1.0' } });
+      const opTok = (l: string) => String(l).split('/orcamento/')[1];
+      const op1t = opTok(op1.body.link);
+      const opG = await opPg(op1t); const opGh = await opG.text();
+      check('link pede a data de nascimento sem mostrar os itens; sem script; link inválido → 404', opG.status === 200 && opGh.includes('data de nascimento')
+            && !opGh.includes('Material descartável') && !opGh.includes('<script') && (await opPg('x'.repeat(32))).status === 404, opGh.slice(0, 300));
+      check('data errada → 422 com tentativas restantes', (await (await opPg(op1t, { etapa: 'conferir', nascimento: '1985-07-21' })).text()).includes('Restam 4'));
+      const opC = await opPg(op1t, { etapa: 'conferir', nascimento: '1985-07-20' }); const opCh = await opC.text();
+      const opTk = opCh.match(/name="ticket" value="([^"]+)"/)?.[1] ?? '';
+      check('data certa → itens, desconto, total, condições e o formulário com o ticket', opC.status === 200 && opCh.includes('Material descartável') && opCh.includes('1.350,00')
+            && opCh.includes('Pix ou cartão') && !!opTk && opCh.includes(op1.body.hash));
+      check('aceitar sem ticket → 403; sem marcar o aceite → 422', (await opPg(op1t, { etapa: 'aceitar', ticket: '1999999999.' + 'a'.repeat(43), nome: 'Paciente Orçamento E2E', aceito: 'sim' })).status === 403
+            && (await opPg(op1t, { etapa: 'aceitar', ticket: opTk, nome: 'Paciente Orçamento E2E' })).status === 422);
+      const opA1 = await opPg(op1t, { etapa: 'aceitar', ticket: opTk, nome: 'Paciente Orçamento E2E', aceito: 'sim' }); const opA1h = await opA1.text();
+      const [opR] = await q1(`SELECT status, accepted_name, accepted_ua, acceptance_sha256 FROM quotes WHERE id = $1`, [op1.body.id]);
+      check('aceito: nome, navegador e hash do aceite; o link depois mostra o aceite', opA1.status === 200 && opA1h.includes('Orçamento aceito em') && opR.status === 'aceito'
+            && opR.accepted_ua === 'E2E-Orcamento/1.0' && /^[a-f0-9]{64}$/.test(opR.acceptance_sha256) && (await (await opPg(op1t)).text()).includes('Orçamento aceito em'), opR);
+      const opImut = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE quotes SET total = 1, subtotal = 1, discount_amount = 0, discount_reason = NULL WHERE id = $1`, [op1.body.id]); return 'alterou'; }
+        catch (e: any) { return String(e.message); } finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('orçamento não muda depois de criado (gatilho no banco)', opImut.includes('não pode ser alterado'), opImut);
+      // conversão em agendamento
+      const ag1 = await opAg(opA, ONCP, 3), ag2 = await opAg(opA, ONCP, 4), ag3 = await opAg(opA, ONCP, 5), agR = await opAg(opA, ONCRT, 6);
+      const agOutro = await opAg(opB, ONCP, 7), agConv = await opAg(opA, ONCP, 8, BRAD), agLonge = await opAg(opA, ONCP, 15 + 91);
+      const [itP, itR, itL] = op1.body.itens.map((i: any) => i.id);
+      const opVin = (it: string, protocolo: string) => call('recepcao', 'POST', `/api/v1/quotes/items/${it}/link`, { protocolo });
+      check('vínculo: item livre → 422; outro paciente → 422; outro procedimento → 422; convênio → 422; fora do prazo → 422',
+            (await opVin(itL, ag1)).body?.erro?.codigo === 'ITEM_LIVRE' && (await opVin(itP, agOutro)).body?.erro?.codigo === 'OUTRO_PACIENTE'
+            && (await opVin(itP, agR)).body?.erro?.codigo === 'OUTRO_PROCEDIMENTO' && (await opVin(itP, agConv)).body?.erro?.codigo === 'CONTA_NAO_PARTICULAR'
+            && (await opVin(itP, agLonge)).body?.erro?.codigo === 'FORA_DO_PRAZO');
+      const v1 = await opVin(itP, ag1.toLowerCase()), v2 = await opVin(itP, ag2), vR = await opVin(itR, agR);
+      const opVal = async (prot: string) => (await q1(`SELECT f.amount_expected::float AS v FROM financial_records f JOIN appointments a ON a.id = f.appointment_id WHERE a.protocol = $1`, [prot]))[0].v;
+      check('cada unidade vira a parte do orçamento na conta (519,23 + 519,23 + 311,54 = 1350); a 3ª unidade → 409', v1.status === 200 && v2.status === 200 && vR.status === 200
+            && (await opVal(ag1)) === 519.23 && (await opVal(ag2)) === 519.23 && (await opVal(agR)) === 311.54 && vR.body.execucao === 'agendado'
+            && (await opVin(itP, ag3)).body?.erro?.codigo === 'ITEM_COMPLETO', [v2.body?.erro, vR.body?.execucao]);
+      const lk2 = v2.body.itens[0].agendamentos.find((x: any) => x.protocolo === ag2)?.id;
+      const un = await call('recepcao', 'POST', `/api/v1/quotes/links/${lk2}/unlink`, { motivo: 'Paciente remarcou' });
+      check('desvincular devolve o valor anterior; de novo → 409; cancelar com agendamento vinculado → 409', un.status === 200 && (await opVal(ag2)) === 480 && un.body.execucao === 'parcial'
+            && (await call('recepcao', 'POST', `/api/v1/quotes/links/${lk2}/unlink`, { motivo: 'de novo aqui' })).body?.erro?.codigo === 'JA_DESVINCULADO'
+            && (await call('recepcao', 'POST', `/api/v1/quotes/${op1.body.id}/cancel`, { motivo: 'Paciente desistiu' })).body?.erro?.codigo === 'ORCAMENTO_COM_AGENDAMENTO');
+      check('a 2ª unidade de novo, com outro agendamento, fecha a conta do item', (await opVin(itP, ag3)).status === 200 && (await opVal(ag3)) === 519.23);
+      // recusa, bloqueio, novo link e cancelamento
+      const op2 = await opSol({ prontuario: 'ORC-E2E-A', itens: [{ procedimento_id: ONCP, valor_unitario: 450 }] });
+      const op2t = opTok(op2.body.link);
+      const op2tk = (await (await opPg(op2t, { etapa: 'conferir', nascimento: '1985-07-20' })).text()).match(/name="ticket" value="([^"]+)"/)?.[1] ?? '';
+      const op2r = await opPg(op2t, { etapa: 'recusar', ticket: op2tk, motivo: 'Achei caro' });
+      check('recusado pelo paciente (motivo); novo link → 409', op2r.status === 200 && (await q1(`SELECT refuse_reason FROM quotes WHERE id = $1`, [op2.body.id]))[0].refuse_reason === 'Achei caro'
+            && (await call('recepcao', 'POST', `/api/v1/quotes/${op2.body.id}/link`, {})).body?.erro?.codigo === 'ORCAMENTO_FECHADO');
+      const op3 = await opSol({ prontuario: 'ORC-E2E-A', itens: [{ procedimento_id: ONCP, valor_unitario: 400 }], enviar_link: false });
+      for (let k = 0; k < 5; k++) await opPg(opTok(op3.body.link), { etapa: 'conferir', nascimento: '2000-01-01' });
+      const op3v = (await call('recepcao', 'GET', `/api/v1/quotes/${op3.body.id}`)).body;
+      const op3n = await call('recepcao', 'POST', `/api/v1/quotes/${op3.body.id}/link`, {});
+      check('5 datas erradas bloqueiam; o link antigo morre e o novo reabre', op3.body.link_enviado === false && op3v?.situacao === 'bloqueado'
+            && op3n.status === 200 && op3n.body.situacao === 'aberto' && (await opPg(opTok(op3.body.link))).status === 404 && (await opPg(opTok(op3n.body.link))).status === 200, op3v?.situacao);
+      const op3c = await call('recepcao', 'POST', `/api/v1/quotes/${op3.body.id}/cancel`, { motivo: 'Orçamento refeito' });
+      check('cancelado; o link mostra cancelado (410)', op3c.status === 200 && op3c.body.situacao === 'cancelado' && (await opPg(opTok(op3n.body.link))).status === 410);
+      const opL = (await call('faturamento', 'GET', '/api/v1/quotes?situacao=todos&prontuario=ORC-E2E-A')).body;
+      check('lista e resumo do mês: aceitos, recusados e conversão', opL?.orcamentos?.length === 3 && opL.resumo.aceitos_no_mes >= 1 && opL.resumo.recusados_no_mes >= 1
+            && opL.resumo.conversao_do_mes !== null && (await call('recepcao', 'GET', '/api/v1/quotes?situacao=aceitos&prontuario=ORC-E2E-A')).body?.orcamentos?.length === 1, opL?.resumo);
+      const opAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'quote'`)).map((e: any) => e.action);
+      check('auditoria: inclusão, aceite, recusa, bloqueio, novo link, cancelamento, vínculo e desvínculo',
+            ['inclusao', 'aceite', 'recusa', 'bloqueio', 'novo_link', 'cancelamento', 'vinculo', 'desvinculo'].every((x) => opAud.includes(x)), opAud);
+      const opVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT (SELECT count(*) FROM quotes)::int + (SELECT count(*) FROM quote_items)::int + (SELECT count(*) FROM quote_links)::int AS n`);
+        await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('isolamento (RLS): outro hospital não enxerga orçamentos', opVida === 0, opVida);
+    })();
   }
+
 
   section('99. Desempenho: consultas por leitura');
   const acima = [...consultasGet].filter(([, n]) => n > TETO_CONSULTAS_GET).sort((a, b) => b[1] - a[1]);
