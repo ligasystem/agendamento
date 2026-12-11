@@ -194,6 +194,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - Aceito, cada procedimento é vinculado ao agendamento e a conta particular passa a ser a parte do orçamento (desconto e itens livres rateados). Resumo com a conversão do mês. Ver ADR-094.
 - **Atestado e declaração de comparecimento:** a recepção emite a partir do atendimento em andamento ou realizado. O atestado (`ATE-AAAA-NNNNNN`) sai com o médico e o CRM do atendimento, que assina e carimba, com os dias por extenso e o CID só com a autorização do paciente, até 7 dias depois. A declaração (`DEC-AAAA-NNNNNN`) traz o período da chegada ao término, para o paciente ou o acompanhante, sem citar o procedimento.
   - O texto é congelado (hash e gatilho); cancelar exige motivo. Cada documento tem um código de verificação: a empresa confere em `/verificar` (nome abreviado, sem CID). O paciente vê os seus no portal. Ver ADR-096.
+- **Receituário ambulatorial:** a recepção emite a receita (`REC-AAAA-NNNNNN`) do atendimento, no dia ou no seguinte, em nome do médico do atendimento (nome e CRM), que assina à mão.
+  - Tipos: simples (1 via); controle especial, listas C1/C5 da Portaria 344/98 (2 vias, 30 dias, até 60 dias de tratamento, endereços do hospital e do paciente, comprador e fornecedor); antimicrobiano, RDC 471/2021 (2 vias, 10 dias, campo da dispensação). Notificação A e B ficam no talão da Vigilância Sanitária.
+  - Texto congelado (hash e gatilho), cancelamento com motivo, código de verificação em `/verificar` (a farmácia vê os itens e as quantidades) e as receitas no portal. Ver ADR-097.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.
