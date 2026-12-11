@@ -5832,6 +5832,73 @@ async function main() {
       const r = await c.query(`SELECT (SELECT count(*) FROM signature_requests)::int + (SELECT count(*) FROM signature_templates)::int AS n`);
       await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
     check('isolamento (RLS): outro hospital não enxerga documentos nem modelos', asVida === 0, asVida);
+
+    section('98zk. Vendas da adquirente: relatório da maquininha, conferência de taxa, valor e parcelas, só de um lado e resolução');
+    const vaMaq = await call('admin', 'POST', '/api/v1/card/acquirers', { nome: 'Cielo conferência', debito: { taxa: 1.5, dias: 1 }, credito: { taxa: 3, dias: 30 }, parcelado: { taxa: 4, dias_por_parcela: 30, max_parcelas: 6 } });
+    const vaPaga = async (valor: number, cartao: any) => {
+      const c = await hnConta({ proc: ONCP, dia: crHoje, status: 'particular_pendente', valor });
+      const r = await call('faturamento', 'PATCH', `/api/v1/financial/${c.id}/payment`, { forma: 'cartao', cartao: { maquininha_id: vaMaq.body?.id, ...cartao } });
+      return { ...c, ok: r.status === 200 };
+    };
+    const vaA = await vaPaga(200, { modalidade: 'debito', autorizacao: '123987' });
+    const vaB = await vaPaga(400, { modalidade: 'credito' });
+    const vaC = await vaPaga(600, { modalidade: 'parcelado', parcelas: 3 });
+    const vaD = await vaPaga(100, { modalidade: 'debito' });
+    check('quatro vendas no cartão da maquininha nova', vaMaq.status === 201 && [vaA, vaB, vaC, vaD].every((v) => v.ok));
+    const vaBr = crHoje.split('-').reverse().join('/');
+    const vaCsv1 = ['Relatório de vendas - Cielo conferência', '',
+      'Data da venda;Produto;Bandeira;Parcelas;NSU;Código de autorização;Valor bruto (R$);Valor líquido (R$);Status',
+      `${vaBr} 09:12;Débito;Visa;1;55501;0123987;200,00;197,00;Aprovada`,
+      `${vaBr} 10:40;Crédito à vista;Master;1;55502;;400,00;386,00;Aprovada`,
+      `${vaBr} 11:05;Crédito à vista;Elo;1;55503;;600,00;576,00;Aprovada`,
+      `${vaBr} 15:30;Débito;Visa;1;55504;;50,00;49,25;Aprovada`,
+      `${vaBr} 16:00;Débito;Visa;1;55505;;80,00;78,80;Cancelada`,
+      `${vaBr} 16:10;Pix;;1;55506;;90,00;90,00;Aprovada`,
+      'Total;;;;;;1.420,00;1.377,05;'].join('\n');
+    const vaImp = (b: any, k: Parameters<typeof call>[0] = 'faturamento') => call(k, 'POST', '/api/v1/card/sales/imports', { maquininha_id: vaMaq.body?.id, nome_arquivo: 'vendas.csv', ...b });
+    check('recepção não importa (403); arquivo sem cabeçalho → 422', (await vaImp({ conteudo: vaCsv1 }, 'recepcao')).status === 403
+          && (await vaImp({ conteudo: 'linha 1;linha 2;linha 3\n1;2;3\n4;5;6' })).body?.erro?.codigo === 'CABECALHO_NAO_RECONHECIDO');
+    const va1 = await vaImp({ conteudo: vaCsv1 });
+    check('relatório importado: 4 vendas, cancelada, Pix e total de fora; colunas reconhecidas pelo título', va1.status === 201 && va1.body.lidas === 4 && va1.body.novas === 4
+          && va1.body.ignoradas?.['cancelada ou negada'] === 1 && va1.body.ignoradas?.['Pix, voucher ou outro meio'] === 1 && va1.body.ignoradas?.['sem data (total, rodapé)'] === 1
+          && ['data', 'nsu', 'autorizacao', 'modalidade', 'parcelas', 'bruto', 'liquido', 'bandeira', 'situacao'].every((c) => va1.body.colunas_reconhecidas.includes(c)), va1.body);
+    check('conferência: 1 conferida (pelo código de autorização), 1 taxa divergente, 1 divergente, 1 só na maquininha',
+          JSON.stringify(va1.body?.conferencia) === JSON.stringify({ conferidas: 1, taxa_divergente: 1, divergentes: 1, so_na_maquininha: 1 }), va1.body?.conferencia);
+    check('mesmo arquivo de novo → 409', (await vaImp({ conteudo: vaCsv1 })).body?.erro?.codigo === 'ARQUIVO_JA_IMPORTADO');
+    const vaRel = async () => (await call('faturamento', 'GET', `/api/v1/card/sales/reconciliation?maquininha_id=${vaMaq.body?.id}&de=${crHoje}&ate=${crHoje}`)).body;
+    const vr1 = await vaRel();
+    const vaL = (bruto: number) => vr1?.linhas?.find((l: any) => l.bruto === bruto);
+    check('relatório: taxa cobrada x contratada, divergências e venda só no sistema', vr1?.resumo?.so_no_sistema === 1 && vr1.so_no_sistema[0].registro_id === vaD.id
+          && vr1.resumo.taxa_a_mais === 2 && vaL(400)?.situacao === 'taxa_divergente' && vaL(400)?.taxa_contratada === 12 && vaL(400)?.diferenca_taxa === 2
+          && vaL(600)?.situacao === 'divergente' && vaL(600)?.divergencias.join() === 'modalidade,parcelas' && vaL(200)?.situacao === 'conferida' && vaL(200)?.atendimento === vaA.protocolo
+          && vaL(50)?.situacao === 'so_na_maquininha' && vaL(50)?.atendimento === null, vr1);
+    // outro formato (vírgula, data ISO, taxa em %): período sobreposto não duplica e a venda que faltava confere
+    const vaCsv2 = ['data,tipo,parcelas,nsu,autorizacao,valor,taxa',
+      `${crHoje},debito,1,55501,0123987,200.00,1.5%`, `${crHoje},debito,1,55507,,100.00,1.5%`].join('\n');
+    const va2 = await vaImp({ nome_arquivo: 'vendas-2.csv', conteudo: vaCsv2 });
+    const vr2 = await vaRel();
+    check('segundo relatório: a linha repetida não duplica; a venda só no sistema passa a conferida', va2.status === 201 && va2.body.lidas === 2 && va2.body.novas === 1
+          && va2.body.ja_importadas === 1 && vr2?.resumo?.so_no_sistema === 0 && vr2.resumo.conferidas === 2 && vr2.linhas.length === 5, [va2.body, vr2?.resumo]);
+    const vaRes = (id: string, b: any) => call('faturamento', 'POST', `/api/v1/card/sales/lines/${id}/resolve`, b);
+    const vrs = await vaRes(vaL(400)?.id, { observacao: 'Taxa promocional cobrada errado; aberto chamado na Cielo' });
+    check('resolver a taxa divergente; de novo → 409; linha conferida → 409', vrs.status === 200
+          && (await vaRes(vaL(400)?.id, { observacao: 'de novo aqui' })).body?.erro?.codigo === 'LINHA_JA_RESOLVIDA'
+          && (await vaRes(vaL(200)?.id, { observacao: 'não precisa' })).body?.erro?.codigo === 'LINHA_CONFERIDA', vrs.body);
+    const vr3 = (await call('faturamento', 'POST', '/api/v1/card/sales/reconciliation', { maquininha_id: vaMaq.body?.id, de: crHoje, ate: crHoje })).body;
+    check('conferir de novo mantém a resolvida e as conferidas', vr3?.resumo?.resolvidas === 1 && vr3.resumo.taxa_divergente === 0 && vr3.resumo.conferidas === 2
+          && vr3.resumo.divergentes === 1 && vr3.resumo.so_na_maquininha === 1, vr3?.resumo);
+    const vaImps = (await call('faturamento', 'GET', `/api/v1/card/sales/imports?maquininha_id=${vaMaq.body?.id}`)).body?.importacoes;
+    const vaUn = await call('faturamento', 'POST', `/api/v1/card/sales/imports/${va2.body?.id}/undo`, { motivo: 'Importado na maquininha errada' });
+    const vr4 = await vaRel();
+    check('desfazer o segundo relatório apaga só as linhas dele; a venda volta a só no sistema', vaImps?.length === 2 && vaUn.status === 200 && vaUn.body.linhas_apagadas === 1
+          && vr4?.linhas?.length === 4 && vr4.resumo.so_no_sistema === 1, [vaUn.body, vr4?.resumo]);
+    const vaAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('card_sale_import', 'card_sale_line', 'card_acquirer') AND action IN ('importacao', 'resolucao', 'desfeita', 'conferencia_vendas')`)).map((e: any) => e.action);
+    check('auditoria: importação, resolução, desfazer e conferência', vaAud.length === 4, vaAud);
+    const vaVida = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+      await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+      const r = await c.query(`SELECT (SELECT count(*) FROM card_sale_imports)::int + (SELECT count(*) FROM card_sale_lines)::int AS n`);
+      await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+    check('isolamento (RLS): outro hospital não enxerga relatórios nem linhas', vaVida === 0, vaVida);
   }
 
   section('99. Desempenho: consultas por leitura');

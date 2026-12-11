@@ -54,6 +54,7 @@ import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js
 import * as hon from '../services/honorarios.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
+import * as vad from '../services/vendasAdquirente.js';
 import * as dmed from '../services/dmed.js';
 import * as nfse from '../services/nfse.js';
 import * as esc from '../services/escala.js';
@@ -1118,6 +1119,33 @@ api.post('/card/advances/:id/cancel', allow('faturamento'), h(async (req, res) =
   const id = uuidParam(req);
   const b = car.cancelarAntecipacaoSchema.parse(req.body);
   res.json(await tx(req, (db) => car.cancelarAntecipacao(db, req.ctx, id, b)));
+}));
+// conferência das vendas da adquirente (ADR-092): importa o relatório da maquininha e confere com as vendas do sistema
+api.post('/card/sales/imports', allow('faturamento'), h(async (req, res) => {
+  const b = vad.importarSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => vad.importar(db, req.ctx, b)));
+}));
+api.get('/card/sales/imports', allow('faturamento'), h(async (req, res) => {
+  const q = vad.listaImportsSchema.parse(req.query);
+  res.json(await tx(req, (db) => vad.listarImportacoes(db, q)));
+}));
+api.post('/card/sales/imports/:id/undo', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = vad.desfazerSchema.parse(req.body);
+  res.json(await tx(req, (db) => vad.desfazerImportacao(db, req.ctx, id, b)));
+}));
+api.get('/card/sales/reconciliation', allow('faturamento'), h(async (req, res) => {
+  const q = vad.periodoSchema.parse(req.query);
+  res.json(await tx(req, (db) => vad.relatorio(db, req.ctx, q)));
+}));
+api.post('/card/sales/reconciliation', allow('faturamento'), h(async (req, res) => {
+  const b = vad.periodoSchema.parse(req.body);
+  res.json(await tx(req, (db) => vad.reconferir(db, req.ctx, b)));
+}));
+api.post('/card/sales/lines/:id/resolve', allow('faturamento'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = vad.resolverSchema.parse(req.body);
+  res.json(await tx(req, (db) => vad.resolver(db, req.ctx, id, b)));
 }));
 // retenções na fonte das notas de serviço e guias de recolhimento (ADR-081); antes de /payables/:id
 api.get('/payables/withholdings', allow('faturamento'), h(async (req, res) => {

@@ -151,6 +151,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - O desconto vem em reais ou pela taxa ao mês (pro rata dia), com simulação antes de confirmar.
   - O crédito único concilia no extrato e liquida todos os recebíveis da antecipação. Antes do crédito, dá para cancelar.
   - O desconto vai para "Antecipação de recebíveis de cartão" (despesa financeira). Ver ADR-083.
+- **Vendas da adquirente:** o financeiro importa o relatório de vendas da maquininha (CSV de qualquer adquirente; colunas reconhecidas pelo título).
+  - Cada venda é conferida com as do sistema (NSU/autorização, ou data, valor e parcelas): conferida, taxa divergente, divergente (valor, modalidade, parcelas) ou só na maquininha; e as vendas só no sistema.
+  - Mostra a taxa cobrada a mais. A divergência pode ser resolvida com observação; a importação pode ser desfeita. Reimportar não duplica. Ver ADR-092.
 - **DMED:** o arquivo da Declaração de Serviços Médicos e de Saúde para importar no PGD Dmed da Receita.
   - Entra o que cada pessoa física pagou de atendimento particular no ano, pela data do pagamento. Estornos saem; convênio e SUS não entram.
   - Quem paga é o responsável financeiro do paciente (pais de menor, cônjuge) ou, sem ele, o próprio paciente. O CPF do responsável fica cifrado como o do paciente.

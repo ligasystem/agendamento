@@ -232,6 +232,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Assinatura eletrônica: modelos com versão, documento congelado com SHA-256, link com data de nascimento ou portal, assinatura e recusa com evidências, comprovante → [[ADR-091 Assinatura eletrônica]]
 - [ ] Em produção, o admin cadastra os modelos (revisar TCLE e contrato com o jurídico) e o LigaZap assina o evento `document.signature_requested`
 - [ ] Avaliar assinatura avançada (ICP-Brasil, gov.br) para documentos do médico, quando algum cliente pedir
+- [x] Vendas da adquirente: importação do relatório CSV da maquininha, conferência de taxa, valor, modalidade e parcelas, vendas só de um lado, resolução e desfazer → [[ADR-092 Vendas da adquirente]]
+- [ ] Em produção, o financeiro importa o relatório de vendas de cada maquininha (semanal); se um layout não for reconhecido, acrescentar o título da coluna aos sinônimos
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
