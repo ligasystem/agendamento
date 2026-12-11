@@ -6510,6 +6510,105 @@ async function main() {
       check('auditoria (chegada, chamada, rechamada, ausente, volta, início, cancelamento, painel) e isolamento (RLS)',
             ['chegada', 'chamada', 'rechamada', 'ausente', 'volta_a_fila', 'inicio', 'cancelamento', 'inclusao', 'revogacao'].every((x) => qcAud.includes(x)) && qcRls === 0, { qcAud, qcRls });
     })();
+
+    await (async () => {
+      section('98zs. Questionário pré-consulta: resposta pelo portal (30 dias antes), pela recepção, conferência com o prontuário e revisão que leva as alergias');
+      const pvHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), pvDia = addD(pvHoje, 5);
+      const pvA = await ptPac('Marina Questionário Rocha', '+5511988887801', 'PV-E2E-A', '1985-03-03');
+      const pvB = await ptPac('Rafael Questionário Melo', null, 'PV-E2E-B', '1970-07-07');
+      await q1(`INSERT INTO patient_allergies (tenant_id, patient_id, substance, category, reaction, severity, recorded_by) VALUES ($1, $2, 'Dipirona', 'medicamento', 'Urticária', 'moderada', 'e2e')`, [T1, pvA]);
+      const pvAg = async (pac: string, dia: string, hora = '10:00') => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', 'agendado', $2, $3, $4, ($5::date + $6::time) AT TIME ZONE 'America/Sao_Paulo',
+                 ($5::date + $6::time + interval '20 minutes') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, pac, ONCRT, hnSala.id, dia, hora]))[0] as { id: string; protocol: string };
+      const apA = await pvAg(pvA, pvDia), apLonge = await pvAg(pvA, addD(pvHoje, 40)), apB = await pvAg(pvB, pvDia, '11:00');
+
+      // portal
+      const pvLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'PV-E2E-A', enviar_link: false })).body.link as string;
+      const pvOkL = await fetch(`${BASE}/portal/l/${pvLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1985-03-03', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const pvCk = `lsportal=${(pvOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const pvGet = async (id: string) => { const r = await fetch(`${BASE}/portal/questionario/${id}`, { headers: { cookie: pvCk } }); return { status: r.status, html: await r.text() }; };
+      const pvHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: pvCk } })).text();
+      check('portal: link do questionário só no agendamento dos próximos 30 dias', pvHome.includes(`/portal/questionario/${apA.id}`) && pvHome.includes('Responder o questionário pré-consulta')
+            && !pvHome.includes(`/portal/questionario/${apLonge.id}`), pvHome.slice(0, 200));
+      const f1 = await pvGet(apA.id);
+      const pvCsrf = f1.html.match(/name="csrf" value="([0-9a-f]{32})"/)?.[1] ?? '';
+      check('formulário sem script, com a declaração obrigatória', f1.status === 200 && !!pvCsrf && f1.html.includes('name="declaracao"') && !f1.html.includes('<script')
+            && f1.html.includes('Pressão alta'), f1.html.slice(0, 200));
+      const pvPost = async (id: string, campos: [string, string][]) => {
+        const r = await fetch(`${BASE}/portal/questionario/${id}`, { method: 'POST', redirect: 'manual', body: new URLSearchParams(campos).toString(),
+          headers: { cookie: pvCk, 'content-type': 'application/x-www-form-urlencoded' } });
+        return { status: r.status, location: r.headers.get('location'), html: await r.text() };
+      };
+      const base: [string, string][] = [['csrf', pvCsrf], ['queixa', 'Dor de cabeça há duas semanas'], ['medicamentos', 'Losartana 50 mg, 1 vez ao dia\nMetformina 850 mg, 2 vezes ao dia'],
+        ['alergias', 'sim'], ['alergias_itens', 'Dipirona - placas na pele\nAmoxicilina - falta de ar\nCamarão'], ['doencas', 'hipertensao'], ['doencas', 'diabetes'],
+        ['fuma', 'ex'], ['traz_exames', 'sim']];
+      const semDecl = await pvPost(apA.id, base);
+      const semItens = await pvPost(apA.id, [...base.filter(([k]) => k !== 'alergias_itens'), ['declaracao', 'sim']]);
+      const csrfRuim = await pvPost(apA.id, [['csrf', 'x'.repeat(32)], ...base.slice(1), ['declaracao', 'sim']]);
+      check('sem a declaração ou alergia "sim" sem dizer a que → 422 com o formulário preenchido; CSRF inválido → 403', semDecl.status === 422 && semDecl.html.includes('Marque a declaração')
+            && semDecl.html.includes('Dor de cabeça há duas semanas') && semItens.status === 422 && semItens.html.includes('escreva a que') && csrfRuim.status === 403);
+      const ok1 = await pvPost(apA.id, [...base, ['declaracao', 'sim']]);
+      const ok2 = await pvPost(apA.id, [...base, ['observacoes', 'Estou em jejum de exames'], ['declaracao', 'sim']]);
+      const [pvF] = await q1(`SELECT edits, answered_via, status, answers FROM pre_visit_forms WHERE appointment_id = $1`, [apA.id]);
+      check('resposta e correção pelo portal: redireciona com aviso; uma correção contada', ok1.status === 303 && ok1.location === '/portal/?m=questionario' && ok2.status === 303
+            && pvF.edits === 1 && pvF.answered_via === 'portal' && pvF.status === 'respondido' && pvF.answers.medicamentos.length === 2 && pvF.answers.alergias_itens.length === 3
+            && pvF.answers.alergias_itens[1].reacao === 'falta de ar' && pvF.answers.observacoes === 'Estou em jejum de exames' && pvF.answers.doencas.join() === 'hipertensao,diabetes', pvF);
+      const fLonge = await pvGet(apLonge.id), pLonge = await pvPost(apLonge.id, [...base, ['declaracao', 'sim']]), fB = await pvGet(apB.id);
+      check('fora da janela de 30 dias → fechado (e o envio → 409); agendamento de outro paciente → 404', fLonge.status === 200 && fLonge.html.includes('Questionário fechado')
+            && pLonge.status === 409 && fB.status === 404);
+
+      // equipe: lista, conferência e resposta pela recepção
+      const pvLista = async (sit = '') => (await call('faturamento', 'GET', `/api/v1/pre-visits?data=${pvDia}${sit ? `&situacao=${sit}` : ''}`)).body;
+      const l1 = await pvLista(), l1A = l1.questionarios.find((x: any) => x.agendamento.id === apA.id), l1B = l1.questionarios.find((x: any) => x.agendamento.id === apB.id);
+      const lAl = await pvLista('alerta');
+      check('lista do dia: respondido com alerta de alergia fora do prontuário (Amoxicilina, Camarão; Dipirona já está), pendente sem resposta',
+            l1A?.situacao === 'respondido' && l1A.respondido.via === 'portal' && l1A.respondido.edicoes === 1 && l1B?.situacao === 'pendente' && l1B.respostas === null
+            && l1A.conferencia.alergias_novas.map((a: any) => `${a.indice}:${a.substancia}`).join() === '1:Amoxicilina,2:Camarão'
+            && l1A.conferencia.alertas.some((a: string) => a.includes('fora do prontuário')) && l1.contagem.alerta >= 1 && l1.contagem.pendente >= 1
+            && lAl.questionarios.some((x: any) => x.agendamento.id === apA.id) && !lAl.questionarios.some((x: any) => x.agendamento.id === apB.id), l1A?.conferencia);
+      const pvPut = (id: string, b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'PUT', `/api/v1/pre-visits/${id}`, b);
+      const rB = { queixa: 'Revisão de rotina', medicamentos: [], alergias: 'nao', alergias_itens: [], doencas: [] };
+      const putB = await pvPut(apB.id, rB);
+      check('pela recepção: faturamento e farmácia 403; "sim" sem alergias → 400; registrado como recepção', (await pvPut(apB.id, rB, 'faturamento')).status === 403
+            && (await pvPut(apB.id, rB, 'farmacia')).status === 403 && (await pvPut(apB.id, { ...rB, alergias: 'sim' })).status === 400
+            && putB.status === 200 && putB.body.situacao === 'respondido' && putB.body.respondido.via === 'recepcao' && putB.body.conferencia.alertas.length === 0, putB.body);
+
+      // revisão
+      const pvRev = (id: string, b: any, k: Parameters<typeof call>[0] = 'farmacia') => call(k, 'POST', `/api/v1/pre-visits/${id}/review`, b);
+      check('revisão: faturamento 403; sem resposta → 409; "nega alergias" de quem disse sim → 422; posição inexistente → 422',
+            (await pvRev(apA.id, {}, 'faturamento')).status === 403 && (await pvRev(apLonge.id, {})).body?.erro?.codigo === 'NAO_RESPONDIDO'
+            && (await pvRev(apA.id, { nega_alergias: true })).body?.erro?.codigo === 'NEGA_ALERGIAS_INVALIDO'
+            && (await pvRev(apA.id, { alergias: [{ indice: 5, categoria: 'outro', gravidade: 'leve' }] })).body?.erro?.codigo === 'ALERGIA_INEXISTENTE');
+      const revA = await pvRev(apA.id, { nota: 'Conferido com a paciente', alergias: [{ indice: 0, categoria: 'medicamento', gravidade: 'moderada' },
+        { indice: 1, categoria: 'medicamento', gravidade: 'anafilaxia' }, { indice: 2, categoria: 'alimento', gravidade: 'moderada' }] });
+      const alA = await q1(`SELECT substance, category, severity, reaction FROM patient_allergies WHERE patient_id = $1 AND status = 'ativa' ORDER BY substance`, [pvA]);
+      check('revisão leva as alergias ao prontuário (a já registrada é pulada); reação padrão quando o paciente não disse', revA.status === 200 && revA.body.situacao === 'revisado'
+            && revA.body.alergias_registradas.join() === 'Amoxicilina,Camarão' && revA.body.alergias_ja_registradas.join() === 'Dipirona' && revA.body.revisao.nota === 'Conferido com a paciente'
+            && revA.body.conferencia.alergias_novas.length === 0 && alA.length === 3 && alA.find((a: any) => a.substance === 'Amoxicilina')?.severity === 'anafilaxia'
+            && alA.find((a: any) => a.substance === 'Camarão')?.reaction.includes('questionário pré-consulta'), { body: revA.body, alA });
+      const revB = await pvRev(apB.id, { nega_alergias: true }, 'recepcao');
+      const [pB] = await q1(`SELECT no_known_allergies FROM patients WHERE id = $1`, [pvB]);
+      check('revisão de quem disse não ter alergia registra "nega alergias"; revisar de novo → 409', revB.status === 200 && pB.no_known_allergies === true
+            && (await pvRev(apB.id, {})).body?.erro?.codigo === 'JA_REVISADO');
+
+      // depois da revisão
+      const pvHome2 = await (await fetch(`${BASE}/portal/`, { headers: { cookie: pvCk } })).text();
+      const f2 = await pvGet(apA.id), p2 = await pvPost(apA.id, [...base, ['declaracao', 'sim']]);
+      const trava = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE pre_visit_forms SET answers = '{"x":1}' WHERE appointment_id = $1`, [apA.id]); return 'alterou'; } catch (e: any) { return e.message as string; }
+        finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('revisado: portal mostra "conferido", não abre nem aceita correção; recepção → 409; o banco recusa alteração', pvHome2.includes('conferido pela equipe')
+            && f2.html.includes('Questionário conferido') && p2.status === 409 && (await pvPut(apA.id, rB)).body?.erro?.codigo === 'JA_REVISADO'
+            && trava.includes('revisado'), trava);
+      const pvAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'pre_visit_form'`)).map((e: any) => e.action);
+      const pvRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM pre_visit_forms`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (resposta, correção, revisão) e isolamento (RLS)', ['resposta', 'correcao', 'revisao'].every((x) => pvAud.includes(x)) && pvRls === 0, { pvAud, pvRls });
+    })();
   }
 
 

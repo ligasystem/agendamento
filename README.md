@@ -204,6 +204,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - A sala chama o próximo pela prioridade e depois pelo horário marcado; dá para rechamar, marcar quem não apareceu e iniciar o atendimento junto com o agendamento.
   - A TV da recepção abre `/painel/<token>` sem login e sem script: mostra a senha e a sala, com o nome abreviado opcional, e se atualiza sozinha.
   - A tela mede a espera, e no portal o paciente vê a senha. Ver ADR-099.
+- **Questionário pré-consulta:** o paciente responde pelo portal, nos 30 dias antes do agendamento, o motivo da consulta, os remédios, as alergias, as doenças e os hábitos; sem portal, a recepção responde com ele.
+  - A lista do dia confere com o prontuário e alerta: alergia informada que não está registrada, "não sei" ou "não tenho" com alergia no prontuário.
+  - Na revisão (recepção ou farmácia), as alergias novas vão ao prontuário com categoria e gravidade, ou fica registrado que o paciente nega alergias; revisado, o questionário trava. Ver ADR-100.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

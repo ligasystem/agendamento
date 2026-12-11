@@ -58,6 +58,7 @@ import * as atd from '../services/atestados.js';
 import * as rec from '../services/receituario.js';
 import * as rtn from '../services/retornos.js';
 import * as ch from '../services/chamada.js';
+import * as pre from '../services/preConsulta.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1452,6 +1453,26 @@ api.post('/prescriptions/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const b = rec.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => rec.cancelar(db, req.ctx, id, b)));
 }));
+// ---------------------------------------------------------------- questionário pré-consulta (ADR-100)
+api.get('/pre-visits', allow(...STAFF), h(async (req, res) => {
+  const q = pre.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => pre.listar(db, req.ctx, q)));
+}));
+api.get('/pre-visits/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => pre.ver(db, id)));
+}));
+api.put('/pre-visits/:id', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pre.respostasSchema.parse(req.body);
+  res.json(await tx(req, (db) => pre.responderPelaRecepcao(db, req.ctx, id, b)));
+}));
+api.post('/pre-visits/:id/review', allow('recepcao', 'farmacia'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = pre.revisarSchema.parse(req.body);
+  res.json(await tx(req, (db) => pre.revisar(db, req.ctx, id, b)));
+}));
+
 // ---------------------------------------------------------------- painel de chamada (ADR-099)
 const FRENTE = ['recepcao', 'farmacia'] as const;
 api.get('/queue', allow(...STAFF), h(async (req, res) => {
