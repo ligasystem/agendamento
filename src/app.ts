@@ -7,6 +7,7 @@ import { teleRouter } from './routes/tele.js';
 import { portalRouter } from './routes/portal.js';
 import { assinarRouter } from './routes/assinar.js';
 import { orcamentoRouter } from './routes/orcamento.js';
+import { verificarRouter } from './routes/verificar.js';
 import { errorHandler } from './middleware/errors.js';
 import { pool } from './db.js';
 import { login, loginSchema } from './services/users.js';
@@ -75,6 +76,7 @@ export function buildApp() {
   app.use('/tele', teleRouter);
   app.use('/assinar', assinarRouter); // link de assinatura do paciente (ADR-091)
   app.use('/orcamento', orcamentoRouter); // link do orçamento particular do paciente (ADR-094)
+  app.use('/verificar', verificarRouter); // conferência pública de atestado e declaração (ADR-096)
   app.use('/portal', portalRouter); // portal do paciente (ADR-090): link pessoal + data de nascimento, sessão por cookie   // link do paciente da teleconsulta (ADR-089): sem login, pelo token
   app.get('/docs/openapi.yaml', (_req, res) => res.sendFile(path.resolve(root, 'docs/openapi.yaml')));
   app.use(express.static(path.resolve(root, 'public')));

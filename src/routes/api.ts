@@ -54,6 +54,7 @@ import { bancoContabil, bancoContabilSchema } from '../services/bancoContabil.js
 import * as hon from '../services/honorarios.js';
 import * as com from '../services/comissoes.js';
 import * as orp from '../services/orcamentoParticular.js';
+import * as atd from '../services/atestados.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1391,6 +1392,32 @@ api.post('/quotes/links/:id/unlink', allow('recepcao', 'faturamento'), h(async (
   const id = uuidParam(req);
   const b = orp.motivoSchema.parse(req.body);
   res.json(await tx(req, (db) => orp.desvincular(db, req.ctx, id, b)));
+}));
+
+// ---- atestado médico e declaração de comparecimento (ADR-096)
+api.get('/medical-documents', allow(...STAFF), h(async (req, res) => {
+  const q = atd.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => atd.listar(db, q)));
+}));
+api.post('/medical-documents', allow('recepcao'), h(async (req, res) => {
+  const b = atd.emitirSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => atd.emitir(db, req.ctx, b)));
+}));
+api.get('/medical-documents/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => atd.ver(db, req.ctx, id)));
+}));
+api.get('/medical-documents/:id/print', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const d = await tx(req, (db) => atd.ver(db, req.ctx, id));
+  const url = `${baseLink(req)}/verificar/${d.verificacao}`;
+  res.type('html').setHeader('Content-Disposition', `attachment; filename="${d.codigo}.html"`);
+  res.send(atd.paginaImpressa(d, req.ctx.tenantName, req.ctx.timezone, url));
+}));
+api.post('/medical-documents/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = atd.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => atd.cancelar(db, req.ctx, id, b)));
 }));
 // comissões de equipe e parceiros (ADR-093): admin cadastra comissionados e regras; recepção (ou o bot, pelo código) atribui; faturamento apura
 api.get('/comissoes/comissionados', allow('recepcao', 'faturamento'), h(async (req, res) => { res.json(await tx(req, (db) => com.listarComissionados(db))); }));

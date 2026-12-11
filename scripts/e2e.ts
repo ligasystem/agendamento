@@ -6145,6 +6145,96 @@ async function main() {
       const paP = await paGet(`?proc=${ONCRT}&de=${paDe}`);
       check('pendência financeira aparece antes da escolha e não há horários para tocar', paP.html.includes('pendência financeira') && paSlots(paP.html).length === 0, paP.html.slice(0, 300));
     })();
+    await (async () => {
+      section('98zo. Atestado e declaração de comparecimento: médico com CRM, CID com autorização, período do atendimento, código de verificação, conferência pública, cancelamento e portal');
+      const mdA = await ptPac('Joana Beatriz de Souza Lima', '+5511988887771', 'ATE-E2E-A', '1990-08-15');
+      const [mdMed] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Dra. Atestado E2E', 'medico', 'CRM-SP 123456') RETURNING id`, [T1]);
+      const [mdSemCrm] = await q1(`INSERT INTO professionals (tenant_id, name, kind) VALUES ($1, 'Dr. Sem CRM E2E', 'medico') RETURNING id`, [T1]);
+      const [mdEnf] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Enf. E2E', 'enfermeiro', 'COREN-SP 1') RETURNING id`, [T1]);
+      const mdDia = addD(crHoje, -1);
+      const mdAg = async (prof: string | null, status: string, tipo = 'consulta') => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), $2::appointment_type, $3::appointment_subtype, $4, $5, $6, $7, $8, ($9::date + time '14:00') AT TIME ZONE 'America/Sao_Paulo',
+                 ($9::date + time '14:30') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, tipo, tipo === 'exame' ? 'exame' : 'retorno', status, mdA, ONCP, prof, hnSala.id, mdDia]))[0] as { id: string; protocol: string };
+      const mdOk = await mdAg(mdMed.id, 'realizado');
+      const mdVelho = await mdAg(mdMed.id, 'realizado'); await q1(`UPDATE appointments SET start_at = start_at - interval '9 days', end_at = end_at - interval '9 days' WHERE id = $1`, [mdVelho.id]);
+      const mdAgendado = await mdAg(mdMed.id, 'agendado');
+      const mdSem = await mdAg(mdSemCrm.id, 'realizado');
+      const mdEx = await mdAg(null, 'realizado', 'exame');
+      const mdEn = await mdAg(mdEnf.id, 'realizado');
+      // marcações do atendimento: chegada 14:05 e término 15:10 (hora de São Paulo)
+      for (const [st, h] of [['em_atendimento', '14:05'], ['realizado', '15:10']])
+        await q1(`INSERT INTO audit_logs (tenant_id, entity, entity_id, action, new_status, origin, actor_type, actor_name, created_at)
+                  VALUES ($1, 'appointment', $2, 'status', $3, 'recepcao', 'api_key', 'e2e', ($4::date + $5::time) AT TIME ZONE 'America/Sao_Paulo')`, [T1, mdOk.id, st, mdDia, h]);
+      const mdEm = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/medical-documents', b);
+      const atb = (protocolo: string, extra: any = {}) => ({ tipo: 'atestado', protocolo, dias: 3, ...extra });
+      const cod = async (b: any) => (await mdEm(b)).body?.erro?.codigo;
+      check('farmácia e faturamento não emitem (403); atendimento não realizado → 422', (await mdEm(atb(mdOk.protocol), 'farmacia')).status === 403
+            && (await mdEm(atb(mdOk.protocol), 'faturamento')).status === 403 && await cod(atb(mdAgendado.protocol)) === 'ATENDIMENTO_NAO_REALIZADO');
+      check('atestado: sem CRM, sem médico (exame), não médico, CID sem autorização, início fora do dia e mais de 7 dias depois → 422 (a declaração ainda sai)',
+            await cod(atb(mdSem.protocol)) === 'SEM_CONSELHO' && await cod(atb(mdEx.protocol)) === 'SEM_MEDICO' && await cod(atb(mdEn.protocol)) === 'SEM_MEDICO'
+            && await cod(atb(mdOk.protocol, { cid: 'C50.9' })) === 'CID_SEM_AUTORIZACAO' && await cod(atb(mdOk.protocol, { inicio: addD(mdDia, 2) })) === 'INICIO_INVALIDO'
+            && await cod(atb(mdOk.protocol, { inicio: addD(mdDia, -1) })) === 'INICIO_INVALIDO' && await cod(atb(mdVelho.protocol)) === 'FORA_DO_PRAZO'
+            && (await mdEm({ tipo: 'comparecimento', protocolo: mdVelho.protocol })).status === 201);
+      const md1 = await mdEm(atb(mdOk.protocol, { cid: 'c50.9', cid_autorizado: true, inicio: addD(mdDia, 1) }));
+      check('atestado emitido: médico e CRM congelados, dias por extenso, CID autorizado, código de verificação', md1.status === 201
+            && /^ATE-\d{4}-\d{6}$/.test(md1.body.codigo) && md1.body.medico?.conselho === 'CRM-SP 123456' && md1.body.texto.includes('3 (três) dias')
+            && md1.body.texto.includes('CID-10 C50.9') && md1.body.texto.includes(mdDia.split('-').reverse().join('/'))
+            && /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/.test(md1.body.verificacao) && /^[a-f0-9]{64}$/.test(md1.body.hash), md1.body);
+      check('um atestado por atendimento → 409 JA_EMITIDO', await cod(atb(mdOk.protocol)) === 'JA_EMITIDO');
+      const md2 = await mdEm({ tipo: 'comparecimento', protocolo: mdOk.protocol });
+      check('declaração: período das marcações do atendimento, sem citar o procedimento', md2.status === 201 && /^DEC-\d{4}-\d{6}$/.test(md2.body.codigo)
+            && md2.body.texto.includes('das 14:05 às 15:10') && !md2.body.texto.includes('Oncologia') && !md2.body.texto.includes('consulta'), md2.body?.texto ?? md2.body);
+      const md3 = await mdEm({ tipo: 'comparecimento', protocolo: mdOk.protocol, acompanhante: 'Carlos Eduardo Lima', entrada: '13:50', saida: '15:20' });
+      check('declaração do acompanhante, com horário informado; repetida → 409; saída antes da entrada → 422', md3.status === 201
+            && md3.body.texto.startsWith('Declaro, para os devidos fins, que Carlos Eduardo Lima') && md3.body.texto.includes('das 13:50 às 15:20')
+            && await cod({ tipo: 'comparecimento', protocolo: mdOk.protocol }) === 'JA_EMITIDO'
+            && await cod({ tipo: 'comparecimento', protocolo: mdEx.protocol, entrada: '15:00', saida: '14:00' }) === 'PERIODO_INVALIDO', md3.body);
+      const mdPr = await fetch(`${BASE}/api/v1/medical-documents/${md1.body.id}/print`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } });
+      const mdPh = await mdPr.text();
+      check('impressão: nome e CRM do médico, código e endereço de conferência, sem script', mdPr.status === 200 && mdPh.includes('Dra. Atestado E2E') && mdPh.includes('CRM-SP 123456')
+            && mdPh.includes(md1.body.verificacao) && mdPh.includes(`/verificar/${md1.body.verificacao}`) && !mdPh.includes('<script'));
+      const mdV = async (c: string) => { const r = await fetch(`${BASE}/verificar/${c}`); return { status: r.status, html: await r.text() }; };
+      const mdV1 = await mdV(md1.body.verificacao);
+      check('conferência pública: válido, nome abreviado, médico e afastamento, sem CID nem texto completo', mdV1.status === 200 && mdV1.html.includes('Documento válido')
+            && mdV1.html.includes('Joana B. de S. L.') && !mdV1.html.includes('Joana Beatriz') && mdV1.html.includes('CRM-SP 123456') && mdV1.html.includes('3 dias')
+            && !mdV1.html.includes('C50') && !mdV1.html.includes('Atesto') && !mdV1.html.includes('<script'), mdV1.html.slice(0, 400));
+      check('conferência aceita minúsculas e sem hífen, e pelo formulário; código inexistente → 404',
+            (await mdV(md1.body.verificacao.replace('-', '').toLowerCase())).status === 200 && (await fetch(`${BASE}/verificar?c=${md2.body.verificacao}`)).status === 200
+            && (await mdV('ZZZZZ-ZZZZZ')).status === 404 && (await mdV('0')).status === 404 && (await fetch(`${BASE}/verificar`)).status === 200);
+      const mdGat = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        await c.query(`UPDATE medical_documents SET content = content || ' (alterado)' WHERE id = $1`, [md1.body.id]); return 'alterou'; }
+        catch (e: any) { return String(e.message); } finally { await c.query('ROLLBACK').catch(() => {}); c.release(); } })();
+      check('documento emitido não muda (gatilho)', mdGat.includes('não pode ser alterado'), mdGat);
+      // portal: o paciente vê e abre os seus
+      const mdLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'ATE-E2E-A', enviar_link: false })).body.link as string;
+      const mdOkL = await fetch(`${BASE}/portal/l/${mdLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1990-08-15', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const mdCk = `lsportal=${(mdOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const mdHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: mdCk } })).text();
+      const mdPa = await fetch(`${BASE}/portal/atestado/${md1.body.id}`, { headers: { cookie: mdCk } });
+      check('portal: lista atestado e declarações e abre o impresso do próprio paciente', mdHome.includes('Atestados e declarações') && mdHome.includes(md1.body.codigo)
+            && mdHome.includes(md3.body.codigo) && mdPa.status === 200 && (await mdPa.text()).includes('Atesto, para os devidos fins')
+            && (await fetch(`${BASE}/portal/atestado/${crypto.randomUUID()}`, { headers: { cookie: mdCk } })).status === 404);
+      const mdC = (id: string, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/medical-documents/${id}/cancel`, { motivo: 'Emitido com dias errados' });
+      const mdC1 = await mdC(md1.body.id);
+      check('cancelar: faturamento 403; recepção cancela; de novo → 409; conferência mostra cancelado e o portal deixa de listar',
+            (await mdC(md2.body.id, 'faturamento')).status === 403 && mdC1.status === 200 && mdC1.body.situacao === 'cancelado' && (await mdC(md1.body.id)).body?.erro?.codigo === 'JA_CANCELADO'
+            && (await mdV(md1.body.verificacao)).html.includes('Documento cancelado') && !(await (await fetch(`${BASE}/portal/`, { headers: { cookie: mdCk } })).text()).includes(md1.body.codigo)
+            && (await fetch(`${BASE}/portal/atestado/${md1.body.id}`, { headers: { cookie: mdCk } })).status === 404, mdC1.body);
+      const md4 = await mdEm(atb(mdOk.protocol, { dias: 2 }));
+      const mdL = (await call('faturamento', 'GET', `/api/v1/medical-documents?protocolo=${mdOk.protocol}`)).body;
+      check('depois de cancelar, emite outro; lista por protocolo, tipo e busca (prontuário ou protocolo)', md4.status === 201 && md4.body.texto.includes('2 (dois) dias') && !md4.body.cid
+            && mdL?.documentos?.length === 4 && (await call('recepcao', 'GET', `/api/v1/medical-documents?prontuario=ATE-E2E-A&tipo=atestado`)).body?.documentos?.length === 2
+            && (await call('recepcao', 'GET', `/api/v1/medical-documents?busca=${mdOk.protocol.toLowerCase()}`)).body?.documentos?.length === 4
+            && (await call('recepcao', 'GET', `/api/v1/medical-documents?busca=ATE-E2E-A`)).body?.documentos?.length === 5, mdL);
+      const mdAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'medical_document'`)).map((e: any) => e.action);
+      const mdRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM medical_documents`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (emissão e cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => mdAud.includes(x)) && mdRls === 0, { mdAud, mdRls });
+    })();
   }
 
 

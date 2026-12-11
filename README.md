@@ -192,6 +192,8 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Orçamento particular:** a recepção monta a proposta (`ORC-AAAA-NNNNNN`) com procedimentos (preço particular do cadastro ou outro), itens livres (material, diária), desconto com motivo (acima de 20% só o admin), validade e condições.
   - O paciente recebe o link pelo WhatsApp, confere a data de nascimento e aceita (nome, data, IP, navegador e hash) ou recusa. O orçamento não muda depois de criado (gatilho).
   - Aceito, cada procedimento é vinculado ao agendamento e a conta particular passa a ser a parte do orçamento (desconto e itens livres rateados). Resumo com a conversão do mês. Ver ADR-094.
+- **Atestado e declaração de comparecimento:** a recepção emite a partir do atendimento em andamento ou realizado. O atestado (`ATE-AAAA-NNNNNN`) sai com o médico e o CRM do atendimento, que assina e carimba, com os dias por extenso e o CID só com a autorização do paciente, até 7 dias depois. A declaração (`DEC-AAAA-NNNNNN`) traz o período da chegada ao término, para o paciente ou o acompanhante, sem citar o procedimento.
+  - O texto é congelado (hash e gatilho); cancelar exige motivo. Cada documento tem um código de verificação: a empresa confere em `/verificar` (nome abreviado, sem CID). O paciente vê os seus no portal. Ver ADR-096.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

@@ -68,6 +68,7 @@
         <button data-tab="honorarios" data-apac-fat>Honorários médicos</button>
         <button data-tab="comissoes" data-apac-sol>Comissões</button>
         <button data-tab="orcamentos" data-apac-sol>Orçamentos</button>
+        <button data-tab="atestados" data-apac-sol>Atestados</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -714,6 +715,18 @@
         <p class="muted small">Proposta de preço para o particular. O paciente abre o link, confere a data de nascimento e aceita ou recusa. Aceito, vincule cada procedimento ao agendamento: a conta passa a ser a parte do orçamento (desconto e itens livres rateados).</p>
         <div id="opResumo" class="ld-resumo"></div>
         <div id="opList"></div>
+      </section>
+
+      <section id="tab-atestados" class="tab" hidden>
+        <div class="toolbar">
+          <select id="mdTipo"><option value="">Atestados e declarações</option><option value="atestado">Só atestados</option><option value="comparecimento">Só declarações</option></select>
+          <input id="mdBusca" placeholder="Prontuário ou protocolo">
+          <button id="mdRefresh">Atualizar</button>
+          <button id="mdAtestado" class="primary">Emitir atestado</button>
+          <button id="mdDecl">Declaração de comparecimento</button>
+        </div>
+        <p class="muted small">Emitidos a partir do atendimento em andamento ou realizado. O atestado sai com o nome e o CRM do médico do atendimento, que assina e carimba; o CID só com a autorização do paciente. Cada documento tem um código de verificação: a empresa ou a escola confere em <code>/verificar</code>. O paciente também vê os seus no portal.</p>
+        <div id="mdList"></div>
       </section>
 
       <section id="tab-comissoes" class="tab" hidden>
