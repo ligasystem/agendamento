@@ -1973,7 +1973,7 @@ async function main() {
         && ov_c1.historico.length === 1, ov_c1);
   const ov_r2 = await ov_post('', { tipo: 'denuncia', canal: 'site', anonimo: true, area: 'enfermagem', descricao: 'Profissional usando celular durante o preparo de medicação' });
   check('denúncia anônima: prioridade alta e prazo de 5 dias úteis', ov_r2.status === 201 && ov_r2.body.prioridade === 'alta' && ov_r2.body.nome === null
-        && ov_r2.body.prazo < ov_c1.prazo && ov_r2.body.prazo > addD(today(), 6), ov_r2.body);
+        && ov_r2.body.prazo < ov_c1.prazo && ov_r2.body.prazo >= addD(today(), 5), ov_r2.body);   // 5 dias úteis: de um sábado, a sexta seguinte (+6); de um domingo, +5
   check('responder antes de encaminhar → 409', (await ov_post(`/${ov_c1.id}/answer`, { resposta: 'Pedimos desculpas pela demora no atendimento.', meio: 'whatsapp' })).body?.erro?.codigo === 'ENCAMINHE_ANTES');
   check('parecer antes de encaminhar → 409', (await ov_post(`/${ov_c1.id}/opinion`, { texto: 'A recepção estava com uma pessoa a menos.' })).body?.erro?.codigo === 'SITUACAO_INVALIDA');
   const ov_e1 = await ov_post(`/${ov_c1.id}/forward`, { responsavel: 'Coordenação da recepção', observacao: 'Verificar escala do dia' });
@@ -4550,7 +4550,8 @@ async function main() {
           ad1.status === 201 && ad1.body.aditivo.situacao === 'agendado' && ad1P.some((p: any) => p.procedimento_id === ONC1 && p.preco_antes === adP0 && p.preco_novo === adP1)
           && ad1.body.contas.contas_atualizadas_lista.some((c: any) => c.protocolo === adA2.body.protocolo && c.preco_novo === adP1)
           && (await adVal(adA2.body.id)) === adP1 && (await adVal(adA1.body.id)) === adP0, [ad1.status, ad1.body?.erro, ad1.body?.contas]);
-    const adA3 = await adAg(weekday(72), '17:00');
+    const adD3 = (() => { let n = 72; while (weekday(n) === adD2) n++; return weekday(n); })();   // fim de semana pode juntar +70 e +72 na mesma segunda
+    const adA3 = await adAg(adD3, '17:00');
     check('agendamento novo depois da vigência já sai no preço novo', adA3.status === 201 && Number(adA3.body.financeiro?.valor_previsto) === adP1, adA3.body?.financeiro ?? adA3.body);
     const adC1 = await adCob();
     check('tabela de cobertura: preço de hoje e o próximo reajuste com o aditivo', adC1?.efetiva?.valor_previsto === adP0
@@ -6724,6 +6725,102 @@ async function main() {
         await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
         const r = await c.query(`SELECT count(*)::int AS n FROM referrals`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (emissão, contrarreferência, cancelamento) e isolamento (RLS)', ['emissao', 'contrarreferencia', 'cancelamento'].every((x) => ecAud.includes(x)) && ecRls === 0, { ecAud, ecRls });
+    })();
+
+    await (async () => {
+      section('98zu. Pedido de exames: exames do hospital (situação pela agenda, preparo) e de fora, conferência pública e portal');
+      const pxHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const pid = async (code: string) => (await q1(`SELECT id FROM procedures WHERE code = $1`, [code]))[0].id as string;
+      const MAMO = await pid('40808041-MAMO'), US = await pid('40901122-US');
+      const [pxMed] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Dr. Pedido E2E', 'medico', 'CRM-SP 777201') RETURNING id`, [T1]);
+      const [pxSemCrm] = await q1(`INSERT INTO professionals (tenant_id, name, kind) VALUES ($1, 'Dr. Pedido Sem CRM E2E', 'medico') RETURNING id`, [T1]);
+      const pxA = await ptPac('Clara Exames Prado', '+5511988887821', 'PEX-E2E-A', '1970-01-20');
+      const pxB = await ptPac('Bruno Exames Silva', null, 'PEX-E2E-B', '1980-02-02');
+      const pxAg = async (pac: string, proc: string, status: string, dia: string, hora = '09:00', prof: string | null = pxMed.id, tipo = 'consulta') => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), $9::appointment_type, $10::appointment_subtype, $2, $3, $4, $5, $6, ($7::date + $8::time) AT TIME ZONE 'America/Sao_Paulo',
+                 ($7::date + $8::time + interval '30 minutes') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, status, pac, proc, prof, hnSala.id, dia, hora, tipo, tipo === 'exame' ? 'exame' : 'retorno']))[0] as { id: string; protocol: string };
+      const oA = await pxAg(pxA, ONCP, 'realizado', pxHoje), oB = await pxAg(pxB, ONCP, 'realizado', pxHoje, '10:00');
+      const oAgd = await pxAg(pxA, ONCP, 'agendado', addD(pxHoje, 2)), oVelho = await pxAg(pxA, ONCP, 'realizado', addD(pxHoje, -3));
+      const oSemCrm = await pxAg(pxB, ONCP, 'realizado', pxHoje, '11:00', pxSemCrm.id);
+      const pxP = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/exam-requests', b);
+      const pxCod = async (b: any) => (await pxP(b)).body?.erro?.codigo;
+      const b1 = { protocolo: oA.protocol, itens: [{ procedimento_id: MAMO }, { procedimento_id: US, observacao: 'com doppler' }, { exame: 'Ecocardiograma transtorácico' }],
+                   indicacao_clinica: 'Estadiamento de carcinoma de mama; avaliar função cardíaca antes da antraciclina', cid: 'c50.9', urgente: true };
+      check('permissões (farmácia e faturamento 403); atendimento não realizado; fora do prazo; sem CRM; consulta não é exame; exame repetido; validação → 400',
+            (await pxP(b1, 'farmacia')).status === 403 && (await pxP(b1, 'faturamento')).status === 403
+            && await pxCod({ ...b1, protocolo: oAgd.protocol }) === 'ATENDIMENTO_NAO_REALIZADO' && await pxCod({ ...b1, protocolo: oVelho.protocol }) === 'FORA_DO_PRAZO'
+            && await pxCod({ ...b1, protocolo: oSemCrm.protocol }) === 'SEM_CONSELHO' && await pxCod({ ...b1, itens: [{ procedimento_id: ONCP }] }) === 'NAO_E_EXAME'
+            && await pxCod({ ...b1, itens: [{ procedimento_id: MAMO }, { procedimento_id: MAMO }] }) === 'EXAME_REPETIDO'
+            && (await pxP({ ...b1, itens: [{ procedimento_id: MAMO, exame: 'Mamografia' }] })).status === 400 && (await pxP({ ...b1, itens: [] })).status === 400
+            && (await pxP({ ...b1, indicacao_clinica: 'curta' })).status === 400);
+      const p1 = await pxP(b1);
+      check('pedido emitido: código PEX, nomes do cadastro, preparo do exame do hospital, item de fora, urgente, CID normalizado', p1.status === 201
+            && /^PEX-\d{4}-\d{6}$/.test(p1.body.codigo) && p1.body.situacao === 'pendente' && p1.body.urgente === true && p1.body.cid === 'C50.9'
+            && p1.body.itens[0].exame === 'Mamografia digital bilateral' && !!p1.body.itens[0].preparo && p1.body.itens[1].observacao === 'com doppler'
+            && p1.body.itens[2].situacao === 'fora' && p1.body.pendentes_no_hospital === 2 && p1.body.medico.conselho === 'CRM-SP 777201', p1.body);
+      const p2 = await pxP({ protocolo: oA.protocol, itens: [{ exame: 'Cintilografia óssea' }], indicacao_clinica: 'Dor óssea em coluna lombar, investigar metástase' });
+      check('só exames de fora → emitido', p2.status === 201 && p2.body.situacao === 'emitido' && p2.body.pendentes_no_hospital === 0, p2.body);
+
+      // situação pela agenda
+      const pxGet = async (id: string) => (await call('faturamento', 'GET', `/api/v1/exam-requests/${id}`)).body;
+      const agMamo = await pxAg(pxA, MAMO, 'agendado', addD(pxHoje, 3), '08:00', null, 'exame');
+      const s1 = await pxGet(p1.body.id);
+      const agUs = await pxAg(pxA, US, 'agendado', addD(pxHoje, 4), '08:00', null, 'exame');
+      const s2 = await pxGet(p1.body.id);
+      await q1(`UPDATE appointments SET status = 'realizado' WHERE id = $1`, [agMamo.id]);
+      await q1(`UPDATE appointments SET status = 'cancelado', cancel_reason = 'e2e' WHERE id = $1`, [agUs.id]);
+      const s3 = await pxGet(p1.body.id);
+      check('situação pela agenda: um exame marcado → ainda pendente; os dois → agendado; mamografia realizada e US cancelada → pendente com a US a marcar',
+            s1.situacao === 'pendente' && s1.itens[0].situacao === 'agendado' && s1.itens[0].agendamento?.protocolo === agMamo.protocol && s1.itens[1].situacao === 'pendente'
+            && s2.situacao === 'agendado' && s3.situacao === 'pendente' && s3.itens[0].situacao === 'realizado' && s3.itens[1].situacao === 'pendente' && s3.pendentes_no_hospital === 1,
+            { s1: s1.situacao, s2: s2.situacao, s3: s3.situacao });
+      const p3 = await pxP({ ...b1, itens: [{ procedimento_id: MAMO }], urgente: false });
+      check('o mesmo agendamento não cumpre dois pedidos: a mamografia do pedido novo fica a marcar', p3.status === 201 && p3.body.itens[0].situacao === 'pendente'
+            && (await pxGet(p1.body.id)).itens[0].situacao === 'realizado', p3.body.itens);
+
+      // lista, cancelamento e gatilho
+      const pxL = (await call('recepcao', 'GET', '/api/v1/exam-requests?busca=PEX-E2E-A')).body;
+      check('lista: busca por prontuário com a contagem; filtro "só de fora"', pxL.pedidos.length === 3 && pxL.contagem.pendente === 2 && pxL.contagem.emitido === 1
+            && (await call('faturamento', 'GET', '/api/v1/exam-requests?situacao=emitido&busca=pex-e2e-a')).body.pedidos.map((x: any) => x.id).join() === p2.body.id, pxL.contagem);
+      const cn = (id: string, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/exam-requests/${id}/cancel`, { motivo: 'Pedido emitido em duplicidade' });
+      const cn3 = await cn(p3.body.id);
+      check('cancelar: faturamento 403; com exame realizado → 422; cancela; de novo → 409', (await cn(p3.body.id, 'faturamento')).status === 403
+            && (await cn(p1.body.id)).body?.erro?.codigo === 'EXAME_REALIZADO' && cn3.body?.situacao === 'cancelado' && (await cn(p3.body.id)).body?.erro?.codigo === 'JA_CANCELADO');
+      const trava = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE exam_requests SET items = items || '[{"exame":"PET-CT","procedimento_id":null,"observacao":null}]'::jsonb WHERE id = $1`, [p2.body.id]); return 'alterou'; }
+        catch (e: any) { return e.message as string; } finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('o banco recusa acrescentar exame ao pedido emitido', trava.includes('não pode ser alterado'), trava);
+
+      // impressão e conferência pública
+      const pr = await fetch(`${BASE}/api/v1/exam-requests/${p1.body.id}/print`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } }), prHtml = await pr.text();
+      check('impressão: exames, preparo, urgente, indicação, CID e assinatura', pr.status === 200 && prHtml.includes('Solicitação de exames') && prHtml.includes('URGENTE')
+            && prHtml.includes('Mamografia digital bilateral') && prHtml.includes('preparo:') && prHtml.includes('Ecocardiograma transtorácico') && prHtml.includes('Estadiamento')
+            && prHtml.includes('CID-10 C50.9') && prHtml.includes('CRM-SP 777201') && prHtml.includes(p1.body.verificacao));
+      const vf = await fetch(`${BASE}/verificar/${p1.body.verificacao}`), vfHtml = await vf.text();
+      const vfC = await (await fetch(`${BASE}/verificar/${p3.body.verificacao.toLowerCase()}`)).text();
+      check('/verificar: válido, exames listados, nome abreviado; sem indicação nem CID; cancelado aparece como cancelado', vf.status === 200
+            && vfHtml.includes('Conferência de pedido de exames') && vfHtml.includes('Pedido válido') && vfHtml.includes('Ecocardiograma transtorácico') && vfHtml.includes('Clara E. P.')
+            && !vfHtml.includes('Estadiamento') && !vfHtml.includes('C50') && !vfHtml.includes('Prado') && vfC.includes('Pedido cancelado'), vfHtml.slice(0, 300));
+
+      // portal
+      const p4 = await pxP({ protocolo: oB.protocol, itens: [{ exame: 'Densitometria óssea' }], indicacao_clinica: 'Uso prolongado de corticoide, avaliar osteoporose' });
+      const pxLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'PEX-E2E-A', enviar_link: false })).body.link as string;
+      const pxOkL = await fetch(`${BASE}/portal/l/${pxLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1970-01-20', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const pxCk = `lsportal=${(pxOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const pxHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: pxCk } })).text();
+      const pxPg = await fetch(`${BASE}/portal/pedido-exames/${p1.body.id}`, { headers: { cookie: pxCk } });
+      check('portal: pedidos com a situação de cada exame e o link para marcar o que falta; imprime o seu; cancelado e de outro paciente não aparecem',
+            pxHome.includes('Pedidos de exame (12 meses)') && pxHome.includes(`/portal/marcar?proc=${US}`) && pxHome.includes('fazer em outro serviço')
+            && pxHome.includes(p1.body.codigo) && !pxHome.includes(p3.body.codigo) && pxPg.status === 200 && (await pxPg.text()).includes('Solicitação de exames')
+            && (await fetch(`${BASE}/portal/pedido-exames/${p4.body.id}`, { headers: { cookie: pxCk } })).status === 404, pxHome.slice(0, 200));
+      const pxAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'exam_request'`)).map((e: any) => e.action);
+      const pxRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM exam_requests`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (emissão, cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => pxAud.includes(x)) && pxRls === 0, { pxAud, pxRls });
     })();
   }
 
