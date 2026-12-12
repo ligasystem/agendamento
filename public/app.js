@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, relmedicos: loadMedReports, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, relmedicos: loadMedReports, retornos: loadFollowUps, chamada: loadQueue, sintomas: loadSymptoms, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6581,6 +6581,49 @@ $('#qcNovoPainel').onclick = run(async () => {
   await ask('Link do painel', `<p class="small">Abra este link no navegador da TV (tela cheia). Ele não aparece de novo.</p><p><code>${esc(p.link)}</code></p>`, []);
   loadQueue();
 });
+
+// ------------------------------------------------------------------ diário de sintomas (ADR-105)
+const SD_SINT = { nausea: 'Enjoo (náusea)', vomito: 'Vômito', diarreia: 'Diarreia', constipacao: 'Intestino preso', mucosite: 'Feridas na boca', dor: 'Dor', fadiga: 'Cansaço', falta_de_ar: 'Falta de ar', sangramento: 'Sangramento', apetite: 'Falta de apetite' };
+const SD_GRAU = [['0', 'Nenhum'], ['1', 'Leve'], ['2', 'Moderado'], ['3', 'Grave']];
+const SD_DESF = [['orientado', 'Orientado por telefone'], ['consulta_antecipada', 'Consulta antecipada'], ['pronto_atendimento', 'Encaminhado ao pronto atendimento'], ['internacao', 'Internação'], ['sem_contato', 'Sem contato após tentativas']];
+const sdPode = () => ['recepcao', 'farmacia', 'admin'].includes(state.me?.papel);
+const loadSymptoms = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#sdSituacao').value });
+  if ($('#sdBusca').value.trim()) qs.set('busca', $('#sdBusca').value.trim());
+  const r = await api('GET', `/symptom-reports?${qs}`), c = r.contagem;
+  $('#sdNovo').hidden = !sdPode();
+  $('#sdResumo').innerHTML = `<div><b>${c.urgentes}</b><span>urgentes a tratar</span></div><div><b>${c.abertos}</b><span>alertas a tratar</span></div><div><b>${c.atrasados}</b><span>fora do prazo</span></div><div><b>${c.relatos_24h}</b><span>relatos em 24 h</span></div>`;
+  const quando = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: state.tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  $('#sdList').innerHTML = r.relatos.length ? table([
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)}${x.paciente.telefone ? ` · ${esc(x.paciente.telefone)}` : ''}</div>`],
+    ['Relato', (x) => `${quando(x.relatado_em)} · ${x.canal === 'portal' ? 'portal' : 'telefone'}<div class="sub">${esc([x.temperatura !== null ? `${String(x.temperatura).replace('.', ',')} °C` : '', ...x.itens.filter((i) => i.grau > 0).map((i) => `${i.nome} ${i.grau_nome}`)].filter(Boolean).join(' · ') || 'sem sintomas')}</div>${x.quimio ? `<div class="sub">${x.quimio.dias_depois} dia(s) após a quimio ${esc(x.quimio.protocolo)}</div>` : ''}${x.observacao ? `<div class="sub">"${esc(x.observacao)}"</div>` : ''}`],
+    ['Alarme', (x) => x.severidade === 'sem_alarme' ? badge('sem alarme') : `<b style="color:${x.severidade === 'urgente' ? '#b42318' : '#b54708'}">${x.severidade === 'urgente' ? 'URGENTE' : 'moderado'}</b>${x.motivos.map((m) => `<div class="sub">${esc(m)}</div>`).join('')}`],
+    ['Contato', (x) => !x.alerta ? '' : x.alerta.contato ? `${badge(SD_DESF.find((d) => d[0] === x.alerta.contato.desfecho)[1])}<div class="sub">${quando(x.alerta.contato.em)} · ${esc(x.alerta.contato.por)}</div><div class="sub">${esc(x.alerta.contato.nota)}</div>`
+      : `${badge(x.alerta.situacao === 'atrasado' ? 'fora do prazo' : 'a ligar')}<div class="sub">até ${quando(x.alerta.prazo)}</div>`],
+    ['', (x) => x.alerta && !x.alerta.contato && sdPode() ? `<button class="sm" data-sd-ct="${x.id}">Registrar contato</button>` : ''],
+  ], r.relatos) : '<p class="muted">Nada aqui.</p>';
+  document.querySelectorAll('#sdList [data-sd-ct]').forEach((b) => b.onclick = run(async () => {
+    const x = r.relatos.find((y) => y.id === b.dataset.sdCt);
+    const f = await ask(`Contato · ${x.paciente.nome}`, `<p class="small">${x.motivos.map(esc).join('<br>')}</p>`, [
+      { name: 'desfecho', label: 'Conduta', options: SD_DESF }, { name: 'nota', label: 'O que foi feito e orientado', type: 'textarea', rows: 3, required: true }]);
+    if (f) { await api('POST', `/symptom-reports/${x.id}/contact`, f); toast('Contato registrado'); loadSymptoms(); }
+  }));
+});
+$('#sdNovo').onclick = run(async () => {
+  const f = await ask('Relato de sintomas por telefone', '<p class="small">As mesmas regras de alarme do portal.</p>', [
+    { name: 'prontuario', label: 'Prontuário', required: true },
+    { name: 'temperatura', label: 'Temperatura (°C, opcional)' },
+    ...Object.entries(SD_SINT).map(([k, v]) => ({ name: k, label: v, options: SD_GRAU })),
+    { name: 'observacao', label: 'Observação (opcional)', type: 'textarea', rows: 2 }]);
+  if (!f) return;
+  const t = f.temperatura.trim().replace(',', '.');
+  const out = await api('POST', '/symptom-reports', { prontuario: f.prontuario.trim(), temperatura: t ? Number(t) : undefined, observacao: f.observacao.trim() || undefined,
+    itens: Object.keys(SD_SINT).map((k) => ({ sintoma: k, grau: Number(f[k]) })) });
+  toast(out.severidade === 'urgente' ? 'Sinal de alarme URGENTE: ligar em até 1 hora' : out.severidade === 'moderado' ? 'Alarme moderado: ligar em até 24 horas' : 'Relato registrado');
+  loadSymptoms();
+});
+$('#sdRefresh').onclick = () => loadSymptoms();
+$('#sdSituacao').onchange = () => loadSymptoms();
 
 // ------------------------------------------------------------------ retorno programado (ADR-098)
 const RP_SIT = { pendente: 'pendente', atrasado: 'atrasado', agendado: 'agendado', realizado: 'realizado', cancelado: 'cancelado' };
