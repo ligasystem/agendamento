@@ -8,7 +8,7 @@ tags: [adr, portal, quimioterapia, seguranca-do-paciente, enfermagem]
 # ADR-105: Diário de sintomas
 
 ## Contexto
-Entre um ciclo e outro de quimioterapia, o paciente fica em casa e os efeitos (febre, vômito, diarreia, feridas na boca) aparecem justamente nesses dias. A febre até 21 dias depois da quimio pode ser neutropenia febril, uma emergência. Hoje o hospital só sabe disso se o paciente liga ou chega ao pronto atendimento. A nutrição (ADR da nutrição) registra sintomas, mas na consulta. O relato do paciente fora do hospital, com triagem e retorno da equipe, melhora a segurança e evita internações.
+Entre um ciclo e outro de quimioterapia, o paciente fica em casa e os efeitos (febre, vômito, diarreia, feridas na boca) aparecem justamente nesses dias. A febre até 21 dias depois da quimio pode ser neutropenia febril, uma emergência. Hoje o hospital só sabe disso se o paciente liga ou chega ao pronto atendimento. A nutrição (ADR-033) registra sintomas, mas na consulta. O relato do paciente fora do hospital, com triagem e retorno da equipe, melhora a segurança e evita internações.
 
 ## Decisão
 - **Relato:** pelo portal (ou pela equipe, por telefone). Traz 10 sintomas em 4 graus (nenhum, leve, moderado, grave), a temperatura (opcional) e uma observação.
