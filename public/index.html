@@ -72,6 +72,7 @@
         <button data-tab="receitas" data-apac-sol>Receitas</button>
         <button data-tab="encaminhamentos">Encaminhamentos</button>
         <button data-tab="pedidosexame">Pedidos de exame</button>
+        <button data-tab="relmedicos">Relatórios médicos</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -772,6 +773,18 @@
         <p class="muted small">Solicitação de exames do atendimento, em nome do médico do atendimento, que assina à mão, com a indicação clínica. Exame do hospital: a guia mostra o preparo e o agendamento do exame cumpre o item. Exame de fora: o paciente faz em outro serviço. Quem recebe confere o código em <code>/verificar</code> (os exames aparecem; a indicação e o CID, não).</p>
         <div id="pxResumo" class="ld-resumo"></div>
         <div id="pxList"></div>
+      </section>
+
+      <section id="tab-relmedicos" class="tab" hidden>
+        <div class="toolbar">
+          <select id="rmSituacao"><option value="valido">Válidos</option><option value="">Todos</option><option value="cancelado">Cancelados</option></select>
+          <select id="rmFinalidade"><option value="">Todas as finalidades</option><option value="pericia">Perícia médica (INSS)</option><option value="escola">Escola</option><option value="trabalho">Trabalho</option><option value="outro">Outra</option></select>
+          <input id="rmBusca" placeholder="Prontuário, protocolo ou REL-…">
+          <button id="rmRefresh">Atualizar</button>
+          <button id="rmNovo" class="primary">Novo relatório</button>
+        </div>
+        <p class="muted small">Relatório do atendimento (até 30 dias depois), em nome do médico do atendimento, que assina à mão, para perícia/INSS, escola, trabalho ou outro destinatário. O CID só vai com a autorização expressa do paciente. Quem recebe confere o código em <code>/verificar</code> (a finalidade e o médico aparecem; o texto e o CID, não).</p>
+        <div id="rmList"></div>
       </section>
 
       <section id="tab-comissoes" class="tab" hidden>

@@ -6822,6 +6822,91 @@ async function main() {
         const r = await c.query(`SELECT count(*)::int AS n FROM exam_requests`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (emissão, cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => pxAud.includes(x)) && pxRls === 0, { pxAud, pxRls });
     })();
+
+    await (async () => {
+      section('98zv. Relatório médico: finalidade, CID só com autorização, texto congelado, conferência pública e portal');
+      const rmHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const [rmMed] = await q1(`INSERT INTO professionals (tenant_id, name, kind, council) VALUES ($1, 'Dra. Relatório E2E', 'medico', 'CRM-SP 777301') RETURNING id`, [T1]);
+      const [rmSemCrm] = await q1(`INSERT INTO professionals (tenant_id, name, kind) VALUES ($1, 'Dr. Relatório Sem CRM E2E', 'medico') RETURNING id`, [T1]);
+      const rmA = await ptPac('Helena Relato Souza', '+5511988887831', 'REL-E2E-A', '1975-03-10');
+      const rmB = await ptPac('Otávio Relato Lima', null, 'REL-E2E-B', '1988-04-04');
+      const rmAg = async (pac: string, status: string, dia: string, hora = '09:00', prof: string | null = rmMed.id) => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, professional_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', $2, $3, $4, $5, $6, ($7::date + $8::time) AT TIME ZONE 'America/Sao_Paulo',
+                 ($7::date + $8::time + interval '30 minutes') AT TIME ZONE 'America/Sao_Paulo', 'recepcao', 'e2e') RETURNING id, protocol`,
+        [T1, status, pac, ONCP, prof, hnSala.id, dia, hora]))[0] as { id: string; protocol: string };
+      const oA = await rmAg(rmA, 'realizado', addD(rmHoje, -10)), oB = await rmAg(rmB, 'realizado', rmHoje, '10:00');
+      const oAgd = await rmAg(rmA, 'agendado', addD(rmHoje, 2)), oVelho = await rmAg(rmA, 'realizado', addD(rmHoje, -40));
+      const oSemCrm = await rmAg(rmB, 'realizado', rmHoje, '11:00', rmSemCrm.id), oSemMed = await rmAg(rmB, 'realizado', rmHoje, '12:00', null);
+      const rmP = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/medical-reports', b);
+      const rmCod = async (b: any) => (await rmP(b)).body?.erro?.codigo;
+      const b1 = { protocolo: oA.protocol, finalidade: 'pericia', destinatario: 'INSS', cid: 'c50.9', cid_autorizado: true,
+                   quadro_clinico: 'Paciente em tratamento de carcinoma de mama esquerda, em quimioterapia adjuvante desde setembro',
+                   tratamento: 'Quimioterapia com antraciclina, ciclos a cada 21 dias', conclusao: 'Incapacitada para o trabalho durante o tratamento, previsão de 6 meses' };
+      check('permissões (farmácia e faturamento 403); não realizado; fora do prazo (30 dias); sem CRM; sem médico; CID sem autorização; outra finalidade sem destinatário; validação → 400',
+            (await rmP(b1, 'farmacia')).status === 403 && (await rmP(b1, 'faturamento')).status === 403
+            && await rmCod({ ...b1, protocolo: oAgd.protocol }) === 'ATENDIMENTO_NAO_REALIZADO' && await rmCod({ ...b1, protocolo: oVelho.protocol }) === 'FORA_DO_PRAZO'
+            && await rmCod({ ...b1, protocolo: oSemCrm.protocol }) === 'SEM_CONSELHO' && await rmCod({ ...b1, protocolo: oSemMed.protocol }) === 'SEM_MEDICO'
+            && await rmCod({ ...b1, cid_autorizado: false }) === 'CID_SEM_AUTORIZACAO' && await rmCod({ ...b1, finalidade: 'outro', destinatario: undefined }) === 'SEM_DESTINATARIO'
+            && (await rmP({ ...b1, finalidade: 'banco' })).status === 400 && (await rmP({ ...b1, conclusao: 'curta' })).status === 400);
+      const r1 = await rmP(b1);
+      check('relatório emitido: código REL, finalidade, CID normalizado no texto, médico congelado, válido', r1.status === 201
+            && /^REL-\d{4}-\d{6}$/.test(r1.body.codigo) && r1.body.situacao === 'valido' && r1.body.finalidade === 'pericia' && r1.body.cid === 'C50.9'
+            && r1.body.texto.includes('para fins de perícia médica (INSS)') && r1.body.texto.includes('CID-10 C50.9') && r1.body.texto.includes('Tratamento:')
+            && r1.body.medico.conselho === 'CRM-SP 777301', r1.body);
+      check('um válido por atendimento e finalidade: o segundo para perícia → 409',
+            await rmCod(b1) === 'JA_EMITIDO', null);
+      const r2 = await rmP({ protocolo: oA.protocol, finalidade: 'outro', destinatario: 'Academia Corpo Ativo', quadro_clinico: 'Paciente em quimioterapia, com neutropenia recorrente entre os ciclos',
+                            conclusao: 'Contraindicada atividade física intensa até o fim do tratamento' });
+      check('outra finalidade com destinatário; sem CID nem tratamento', r2.status === 201 && r2.body.cid === null && r2.body.tratamento === null
+            && r2.body.texto.startsWith('Declaro, para apresentação a Academia Corpo Ativo') && !r2.body.texto.includes('CID'), r2.body);
+
+      // lista, cancelamento e gatilho
+      const rmL = (await call('faturamento', 'GET', '/api/v1/medical-reports?busca=REL-E2E-A')).body;
+      check('lista: busca por prontuário; filtro por finalidade', rmL.relatorios.length === 2
+            && (await call('recepcao', 'GET', '/api/v1/medical-reports?finalidade=pericia&busca=rel-e2e-a')).body.relatorios.map((x: any) => x.id).join() === r1.body.id, rmL);
+      const cn = (id: string, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/medical-reports/${id}/cancel`, { motivo: 'Destinatário informado errado' });
+      const cn2 = await cn(r2.body.id);
+      check('cancelar: faturamento 403; cancela; de novo → 409; filtro de cancelados; pode emitir outro para a mesma finalidade',
+            (await cn(r2.body.id, 'faturamento')).status === 403 && cn2.body?.situacao === 'cancelado' && (await cn(r2.body.id)).body?.erro?.codigo === 'JA_CANCELADO'
+            && (await call('recepcao', 'GET', '/api/v1/medical-reports?situacao=cancelado&busca=REL-E2E-A')).body.relatorios.length === 1
+            && (await rmP({ protocolo: oA.protocol, finalidade: 'outro', destinatario: 'Academia Corpo Ativo', quadro_clinico: 'Paciente em quimioterapia adjuvante, neutropenia',
+                           conclusao: 'Liberada para caminhada leve, sem esforço intenso' })).status === 201);
+      const trava = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE medical_reports SET conclusion = 'Apta para o trabalho' WHERE id = $1`, [r1.body.id]); return 'alterou'; }
+        catch (e: any) { return e.message as string; } finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('o banco recusa alterar o relatório emitido', trava.includes('não pode ser alterado'), trava);
+
+      // impressão e conferência pública
+      const pr = await fetch(`${BASE}/api/v1/medical-reports/${r1.body.id}/print`, { headers: { authorization: `Bearer ${KEYS.faturamento}` } }), prHtml = await pr.text();
+      check('impressão: título, texto, CID autorizado, assinatura e código', pr.status === 200 && prHtml.includes('Relatório médico') && prHtml.includes('quimioterapia adjuvante')
+            && prHtml.includes('CID-10 C50.9') && prHtml.includes('CRM-SP 777301') && prHtml.includes(r1.body.verificacao));
+      const vf = await fetch(`${BASE}/verificar/${r1.body.verificacao}`), vfHtml = await vf.text();
+      const vfC = await (await fetch(`${BASE}/verificar/${r2.body.verificacao.toLowerCase()}`)).text();
+      check('/verificar: válido, finalidade, destinatário, médico, nome abreviado; sem texto nem CID; cancelado aparece como cancelado', vf.status === 200
+            && vfHtml.includes('Conferência de relatório médico') && vfHtml.includes('Relatório válido') && vfHtml.includes('Perícia médica (INSS)') && vfHtml.includes('INSS')
+            && vfHtml.includes('Helena R. S.') && vfHtml.includes('CRM-SP 777301') && !vfHtml.includes('quimioterapia') && !vfHtml.includes('C50') && !vfHtml.includes('Souza')
+            && vfC.includes('Relatório cancelado'), vfHtml.slice(0, 300));
+
+      // portal
+      const r4 = await rmP({ protocolo: oB.protocol, finalidade: 'escola', quadro_clinico: 'Paciente com crise asmática atendida no pronto atendimento',
+                            conclusao: 'Dispensado da educação física por 15 dias' });
+      const rmLk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'REL-E2E-A', enviar_link: false })).body.link as string;
+      const rmOkL = await fetch(`${BASE}/portal/l/${rmLk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1975-03-10', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const rmCk = `lsportal=${(rmOkL.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const rmHome = await (await fetch(`${BASE}/portal/`, { headers: { cookie: rmCk } })).text();
+      const rmPg = await fetch(`${BASE}/portal/relatorio/${r1.body.id}`, { headers: { cookie: rmCk } });
+      check('portal: relatórios válidos com a finalidade; imprime o seu; cancelado e de outro paciente não aparecem',
+            r4.status === 201 && rmHome.includes('Relatórios médicos (12 meses)') && rmHome.includes(r1.body.codigo) && !rmHome.includes(r2.body.codigo)
+            && rmPg.status === 200 && (await rmPg.text()).includes('Relatório médico') && (await fetch(`${BASE}/portal/relatorio/${r2.body.id}`, { headers: { cookie: rmCk } })).status === 404
+            && (await fetch(`${BASE}/portal/relatorio/${r4.body.id}`, { headers: { cookie: rmCk } })).status === 404, rmHome.slice(0, 200));
+      const rmAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'medical_report'`)).map((e: any) => e.action);
+      const rmRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM medical_reports`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (emissão, cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => rmAud.includes(x)) && rmRls === 0, { rmAud, rmRls });
+    })();
   }
 
 

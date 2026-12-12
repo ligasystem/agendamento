@@ -11,6 +11,8 @@
     "e2e": "bash scripts/db-reset.sh && RATE_LIMIT_PER_MIN=100000 tsx --env-file=.env scripts/e2e.ts",
     "ligazap:contract": "tsx --env-file=.env scripts/ligazap-contract.ts",
     "typecheck": "tsc --noEmit",
+    "check": "bash scripts/check.sh",
+    "smoke": "bash scripts/smoke.sh",
     "verify:targets": "bash scripts/verify-targets.sh",
     "key:create": "tsx --env-file=.env scripts/create-api-key.ts",
     "tenant:import": "tsx --env-file=.env scripts/tenant-import.ts",

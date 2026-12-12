@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, relmedicos: loadMedReports, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6379,6 +6379,55 @@ $('#pxNovo').onclick = run(async () => {
 });
 $('#pxRefresh').onclick = () => loadExamRequests();
 $('#pxSituacao').onchange = () => loadExamRequests();
+
+// ------------------------------------------------------------------ relatório médico (ADR-103)
+const RM_FIN = { pericia: 'Perícia médica (INSS)', escola: 'Escola', trabalho: 'Trabalho', outro: 'Outra' };
+const loadMedReports = run(async () => {
+  const qs = new URLSearchParams();
+  for (const [k, el] of [['situacao', '#rmSituacao'], ['finalidade', '#rmFinalidade']]) if ($(el).value) qs.set(k, $(el).value);
+  if ($('#rmBusca').value.trim()) qs.set('busca', $('#rmBusca').value.trim());
+  const r = await api('GET', `/medical-reports?${qs}`);
+  $('#rmNovo').hidden = !mdPodeEmitir();
+  const dia = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: state.tz });
+  $('#rmList').innerHTML = r.relatorios.length ? table([
+    ['Relatório', (x) => `<b>${esc(x.codigo)}</b><div class="sub">${dia(x.emitido_em)} · ${esc(x.medico.nome)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.origem.protocolo)}</div>`],
+    ['Finalidade', (x) => `${esc(RM_FIN[x.finalidade])}${x.destinatario ? `<div class="sub">${esc(x.destinatario)}</div>` : ''}${x.cid ? '<div class="sub">com CID (autorizado)</div>' : ''}`],
+    ['Situação', (x) => `${badge(x.situacao === 'valido' ? 'válido' : 'cancelado')}<div class="sub">verificação ${esc(x.verificacao)}</div>${x.cancelamento ? `<div class="sub">${esc(x.cancelamento.motivo)}</div>` : ''}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-rm-pr="${x.id}">Imprimir</button>${x.situacao === 'valido' && mdPodeEmitir() ? `<button class="sm" data-rm-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.relatorios) : '<p class="muted">Nenhum relatório médico.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#rmList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  acao('data-rm-pr', (id) => rmImprimir(id));
+  acao('data-rm-cn', async (id) => {
+    const x = r.relatorios.find((y) => y.id === id);
+    const f = await ask('Cancelar relatório médico', `<p class="small">${esc(x.codigo)} · ${esc(x.paciente.nome)}. A conferência pública passa a mostrar "cancelado".</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/medical-reports/${id}/cancel`, f); toast('Relatório cancelado'); loadMedReports(); }
+  });
+});
+async function rmImprimir(id) {
+  const r = await fetch(`/api/v1/medical-reports/${id}/print`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro?.mensagem ?? `HTTP ${r.status}`);
+  const href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  if (!window.open(href, '_blank')) Object.assign(document.createElement('a'), { href, download: 'relatorio-medico.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+$('#rmNovo').onclick = run(async () => {
+  const f = await ask('Novo relatório médico', '<p class="small">Do atendimento em andamento ou realizado (até 30 dias depois), em nome do médico do atendimento, que assina à mão. O texto não muda depois de emitido.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true },
+    { name: 'finalidade', label: 'Finalidade', options: Object.entries(RM_FIN) },
+    { name: 'destinatario', label: 'Destinatário (obrigatório em "Outra")' },
+    { name: 'quadro_clinico', label: 'Quadro clínico', type: 'textarea', rows: 4, required: true },
+    { name: 'tratamento', label: 'Tratamento (opcional)', type: 'textarea', rows: 2 },
+    { name: 'conclusao', label: 'Conclusão (limitações, prognóstico, recomendações)', type: 'textarea', rows: 3, required: true },
+    { name: 'cid', label: 'CID-10 (opcional)' },
+    { name: 'cid_autorizado', label: 'O paciente autorizou o CID no relatório?', options: [['nao', 'Não'], ['sim', 'Sim, autorizou expressamente']] }]);
+  if (!f) return;
+  const out = await api('POST', '/medical-reports', { protocolo: f.protocolo.trim(), finalidade: f.finalidade, destinatario: f.destinatario.trim() || undefined,
+    quadro_clinico: f.quadro_clinico, tratamento: f.tratamento.trim() || undefined, conclusao: f.conclusao, cid: f.cid || undefined, cid_autorizado: f.cid_autorizado === 'sim' });
+  toast(`Relatório ${out.codigo} emitido`); await rmImprimir(out.id); loadMedReports();
+});
+$('#rmRefresh').onclick = () => loadMedReports();
+for (const el of ['#rmSituacao', '#rmFinalidade']) $(el).onchange = () => loadMedReports();
 
 // ------------------------------------------------------------------ questionário pré-consulta (ADR-100)
 const PV_SIT = { pendente: 'não respondido', respondido: 'respondido', revisado: 'revisado' };

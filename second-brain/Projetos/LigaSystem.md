@@ -256,6 +256,7 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, conferir que cada especialidade que recebe encaminhamento tem a consulta (primeira consulta) ativa no cadastro e acompanhar os atrasados na aba Encaminhamentos
 - [x] Pedido de exames: exames do hospital (situação pela agenda, preparo na guia) e de fora, conferência em /verificar com os exames e portal → [[ADR-102 Pedido de exames]]
 - [ ] Em produção, conferir o tipo (exame) e o preparo dos procedimentos de exame no cadastro; avaliar um lembrete pelo WhatsApp para o exame pedido e ainda não marcado
+- [x] Relatório médico: perícia/INSS, escola, trabalho ou outro; CID só com autorização; conferência em /verificar sem texto nem CID e portal → [[ADR-103 Relatório médico]]
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

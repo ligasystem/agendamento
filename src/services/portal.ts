@@ -24,6 +24,7 @@ import { doPaciente as receitasDoPaciente } from './receituario.js';
 import { doPaciente as retornosDoPaciente } from './retornos.js';
 import { doPaciente as encaminhamentosDoPaciente } from './encaminhamentos.js';
 import { doPaciente as pedidosDoPaciente } from './pedidoExames.js';
+import { doPaciente as relatoriosDoPaciente, FINALIDADE_NOME } from './relatorioMedico.js';
 import { doPacienteHoje as senhasDeHoje } from './chamada.js';
 import { podeResponderPeloPortal, situacoes as questionarios } from './preConsulta.js';
 
@@ -264,9 +265,12 @@ export async function painel(db: Db, s: Sessao) {
   const pedidosExames = (await pedidosDoPaciente(db, s.ctx, pid)).map((x) => ({ id: x.id, codigo: x.codigo, situacao: x.situacao, urgente: x.urgente,
     emitido_em: x.emitido_em, itens: x.itens.map((i) => ({ exame: i.exame, situacao: i.situacao, procedimento_id: i.procedimento_id,
       marcar_pelo_portal: i.marcar_pelo_portal && i.situacao === 'pendente', agendado_para: i.agendamento?.inicio ?? null })) }));
+  const relatorios = (await relatoriosDoPaciente(db, s.ctx, pid)).map((r) => ({ id: r.id, codigo: r.codigo, finalidade: FINALIDADE_NOME[r.finalidade],
+    destinatario: r.destinatario, medico: r.medico.nome, emitido_em: r.emitido_em }));
   return {
     documentos,
     atestados,
+    relatorios,
     receitas,
     retornos,
     encaminhamentos,
