@@ -8,7 +8,7 @@ tags: [adr, recepcao, documentos, portal, agenda, exames, lgpd]
 # ADR-102: Pedido de exames
 
 ## Contexto
-O pedido de exames saía à mão. O hospital não sabia se o paciente marcou a mamografia que o médico pediu, a guia não trazia o preparo e não havia como conferir se alguém acrescentou um exame no papel (fraude comum com convênio). O laboratório interno já tem os seus pedidos (ADR do laboratório), mas imagem e exames de fora não tinham documento. A receita (ADR-097) e o encaminhamento (ADR-101) já resolvem o documento congelado com código de verificação e a situação tirada da agenda.
+O pedido de exames saía à mão. O hospital não sabia se o paciente marcou a mamografia que o médico pediu, a guia não trazia o preparo e não havia como conferir se alguém acrescentou um exame no papel (fraude comum com convênio). O laboratório interno já tem os seus pedidos (ADR-030), mas imagem e exames de fora não tinham documento. A receita (ADR-097) e o encaminhamento (ADR-101) já resolvem o documento congelado com código de verificação e a situação tirada da agenda.
 
 ## Decisão
 - **Emissão:** a recepção emite a solicitação (`PEX-AAAA-NNNNNN`) do atendimento em andamento ou realizado, no dia ou no seguinte, em nome do médico do atendimento (nome e CRM congelados), que assina à mão.
