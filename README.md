@@ -210,6 +210,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Diário de sintomas:** depois da quimio, o paciente registra pelo portal (ou a equipe, por telefone) sintomas em 4 graus e a temperatura.
   - Regras fixas marcam o alarme: urgente (ex.: febre ≥ 37,8 °C até 21 dias após a quimio, suspeita de neutropenia febril), ligar em até 1 h; moderado, em até 24 h.
   - A aba Sintomas mostra a fila com prazo; a equipe registra a conduta. O portal avisa o paciente e mostra se a equipe já ligou. Ver ADR-105.
+- **Busca ativa de faltosos:** a aba Faltosos lista as faltas dos últimos 60 dias, com quimio, radioterapia e primeira consulta em prioridade (contato em até 1 dia; as demais, em 3).
+  - A recepção registra as tentativas e o desfecho ("sem contato" só depois de 3 tentativas); a falta sai da fila sozinha quando o paciente remarca o mesmo procedimento.
+  - No portal, a falta recente aparece com o link de remarcar. Ver ADR-106.
 - **Questionário pré-consulta:** o paciente responde pelo portal, nos 30 dias antes do agendamento, o motivo da consulta, os remédios, as alergias, as doenças e os hábitos; sem portal, a recepção responde com ele.
   - A lista do dia confere com o prontuário e alerta: alergia informada que não está registrada, "não sei" ou "não tenho" com alergia no prontuário.
   - Na revisão (recepção ou farmácia), as alergias novas vão ao prontuário com categoria e gravidade, ou fica registrado que o paciente nega alergias; revisado, o questionário trava. Ver ADR-100.

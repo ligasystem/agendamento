@@ -261,6 +261,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [ ] Em produção, ligar o QR da chegada na TV da recepção (aba Chamada → Painéis de TV) e avisar os pacientes; avaliar com o LigaZap mandar o link do portal no lembrete do dia
 - [x] Diário de sintomas: relato pelo portal ou telefone, alarme por regra (febre após a quimio), fila da equipe com prazo e conduta → [[ADR-105 Diário de sintomas]]
 - [ ] Em produção, validar as regras de alarme e os prazos (1 h e 24 h) com a enfermagem/oncologia antes de divulgar; definir quem vigia a aba Sintomas fora do horário; avaliar com o LigaZap o aviso do alerta urgente ao plantão
+- [x] Busca ativa de faltosos: fila por prioridade (quimio, radio, primeira consulta), tentativas, desfecho, remarcação automática e portal → [[ADR-106 Busca ativa de faltosos]]
+- [ ] Em produção, definir quem cuida da aba Faltosos e o roteiro da ligação; combinar com o LigaZap a mensagem ao faltoso (evento appointment.no_show)
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

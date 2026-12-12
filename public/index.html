@@ -89,6 +89,7 @@
         <button data-tab="retornos">Retornos</button>
         <button data-tab="chamada">Chamada</button>
         <button data-tab="sintomas">Sintomas</button>
+        <button data-tab="faltosos">Faltosos</button>
         <button data-tab="preconsulta">Pré-consulta</button>
         <button data-tab="bloqueios">Bloqueios</button>
         <button data-tab="pa">Pronto-atendimento</button>
@@ -1540,6 +1541,18 @@
         <p class="muted small">Sintomas que o paciente relata pelo portal (ou a equipe, por telefone) depois da quimioterapia. Sinal de alarme urgente (ex.: febre ≥ 37,8 °C até 21 dias após a quimio, suspeita de neutropenia febril): ligar em até 1 hora; moderado: em até 24 horas. Registre a conduta de cada alerta.</p>
         <div id="sdResumo" class="ld-resumo"></div>
         <div id="sdList"></div>
+      </section>
+
+      <section id="tab-faltosos" class="tab" hidden>
+        <div class="toolbar">
+          <select id="bfSituacao"><option value="abertos">A contatar</option><option value="remarcado">Remarcados</option><option value="encerrado">Encerrados</option><option value="todos">Todas as faltas</option></select>
+          <select id="bfGrupo"><option value="">Todos os grupos</option><option value="quimioterapia">Quimioterapia</option><option value="radioterapia">Radioterapia</option><option value="primeira_consulta">Primeira consulta</option><option value="outros">Outros</option></select>
+          <input id="bfBusca" placeholder="Prontuário ou protocolo">
+          <button id="bfRefresh">Atualizar</button>
+        </div>
+        <p class="muted small">Faltas dos últimos 60 dias. Quimioterapia, radioterapia e primeira consulta têm prioridade: primeiro contato em até 1 dia; as demais, em até 3 dias. A falta sai da fila quando o paciente tem um agendamento novo do mesmo procedimento ou quando se registra o desfecho ("sem contato" só depois de 3 tentativas).</p>
+        <div id="bfResumo" class="ld-resumo"></div>
+        <div id="bfList"></div>
       </section>
 
       <section id="tab-chamada" class="tab" hidden>

@@ -7091,6 +7091,79 @@ async function main() {
         const r = await c.query(`SELECT count(*)::int AS n FROM symptom_reports`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (relato, contato) e isolamento (RLS)', ['relato', 'contato'].every((x) => sdAud.includes(x)) && sdRls === 0, { sdAud, sdRls });
     })();
+
+    await (async () => {
+      section('98zy. Busca ativa de faltosos: prioridade por grupo, tentativas, desfecho, remarcação e portal');
+      const bfA = await ptPac('Olga Falta Braga', '+5511988887861', 'BF-E2E-A', '1955-03-03');
+      const bfB = await ptPac('Paulo Falta Neves', null, 'BF-E2E-B', '1965-04-04');
+      const [bfCad] = await q1(`SELECT id, room_id FROM chairs WHERE tenant_id = $1 ORDER BY id LIMIT 1`, [T1]);
+      const bfAg = async (pac: string, proc: string, tipo: string, sub: string, status: string, desloc: string, criado = '0 hours') => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, room_id, chair_id, start_at, end_at, source, created_by, created_at)
+         VALUES ($1, next_protocol(), $2, $3, $4, $5, $6, $7, $8, now() + $9::interval, now() + $9::interval + interval '1 hour', 'recepcao', 'e2e', now() + $10::interval)
+         RETURNING id, protocol`, [T1, tipo, sub, status, pac, proc, bfCad.room_id, tipo === 'medicacao' ? bfCad.id : null, desloc, criado]))[0] as { id: string; protocol: string };
+      const QT = '70000000-0000-4000-8000-000000000030', US = '70000000-0000-4000-8000-000000000013', RT = '70000000-0000-4000-8000-000000000017';
+      const fQ = await bfAg(bfA, QT, 'medicacao', 'infusao', 'faltou', '-3 days', '-10 days');       // quimio: prazo vencido
+      const fU = await bfAg(bfA, US, 'exame', 'exame', 'faltou', '-2 hours', '-5 days');             // outros: no prazo
+      const fR = await bfAg(bfB, RT, 'exame', 'exame', 'faltou', '-4 days', '-9 days');              // radioterapia
+      const fP = await bfAg(bfB, ONCP, 'consulta', 'primeira_consulta', 'faltou', '-6 days', '-20 days');
+      await bfAg(bfB, ONCP, 'consulta', 'primeira_consulta', 'agendado', '5 days 2 hours', '-1 hours'); // remarcou a primeira consulta depois da falta
+      await bfAg(bfB, US, 'exame', 'exame', 'faltou', '-80 days', '-90 days');                       // fora da janela de 60 dias
+      const ok = await bfAg(bfA, US, 'exame', 'exame', 'realizado', '-7 days', '-8 days');
+      const lst = (qs: string, k: Parameters<typeof call>[0] = 'faturamento') => call(k, 'GET', `/api/v1/no-shows?${qs}`);
+      const ab = (await lst('situacao=abertos&busca=BF-E2E-A')).body, abB = (await lst('situacao=todos&busca=bf-e2e-b')).body;
+      const de = (b: any, id: string) => b.faltas.find((x: any) => x.id === id);
+      check('lista: grupos e prioridade (quimio, radio e primeira consulta altas); quimio de 3 dias fora do prazo vem primeiro; fora de 60 dias não entra',
+            ab.faltas.length === 2 && ab.faltas[0].id === fQ.id && ab.faltas[0].grupo === 'quimioterapia' && ab.faltas[0].prioridade === 'alta' && ab.faltas[0].atrasado
+            && de(ab, fU.id).grupo === 'outros' && de(ab, fU.id).prioridade === 'normal' && !de(ab, fU.id).atrasado
+            && de(abB, fR.id).grupo === 'radioterapia' && de(abB, fP.id).grupo === 'primeira_consulta' && abB.faltas.length === 2, { ab: ab.faltas.map((x: any) => [x.grupo, x.atrasado]), n: abB.faltas.length });
+      check('remarcação: agendamento novo do mesmo procedimento, marcado depois da falta → sai da fila como remarcado',
+            de(abB, fP.id).situacao === 'remarcado' && de(abB, fP.id).remarcado?.situacao === 'agendado' && de(abB, fR.id).situacao === 'pendente'
+            && (await lst('situacao=remarcado&busca=BF-E2E-B')).body.faltas.length === 1 && (await lst('grupo=radioterapia&busca=BF-E2E-B')).body.faltas.length === 1);
+      const tt = (id: string, b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/no-shows/${id}/attempts`, b);
+      const dd = (id: string, b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/no-shows/${id}/outcome`, b);
+      check('permissões e validação: faturamento 403 nas ações; canal inválido → 400; agendamento que não é falta → 422; remarcado → 409',
+            (await tt(fQ.id, { canal: 'telefone', resultado: 'sem_resposta' }, 'faturamento')).status === 403
+            && (await tt(fQ.id, { canal: 'sinal_de_fumaca', resultado: 'sem_resposta' })).status === 400
+            && (await tt(ok.id, { canal: 'telefone', resultado: 'sem_resposta' })).body?.erro?.codigo === 'NAO_E_FALTA'
+            && (await tt(fP.id, { canal: 'telefone', resultado: 'contato' })).body?.erro?.codigo === 'JA_REMARCADO');
+      const t1 = await tt(fQ.id, { canal: 'telefone', resultado: 'sem_resposta' }, 'farmacia');
+      const semCt = await dd(fQ.id, { desfecho: 'sem_contato', nota: 'Não atende' });
+      await tt(fQ.id, { canal: 'whatsapp', resultado: 'recado', nota: 'Mensagem enviada' }); await tt(fQ.id, { canal: 'telefone', resultado: 'sem_resposta' });
+      check('tentativas: a falta passa a "em contato"; "sem contato" só depois de 3 tentativas (422 antes)',
+            t1.status === 201 && t1.body.situacao === 'em_contato' && !t1.body.atrasado && t1.body.tentativas.length === 1
+            && semCt.body?.erro?.codigo === 'POUCAS_TENTATIVAS', semCt.body);
+      const fim = await dd(fQ.id, { desfecho: 'sem_contato', nota: 'Três tentativas sem retorno; avisar a oncologista' });
+      const tR = await tt(fR.id, { canal: 'telefone', resultado: 'contato', nota: 'Família informa internação' });
+      const obito = await dd(fU.id, { desfecho: 'internado', nota: 'Internada em outro hospital' });
+      check('desfecho: encerra a busca (depois → 409), mostra quem registrou e os agendamentos futuros a revisar',
+            fim.status === 201 && fim.body.situacao === 'encerrado' && fim.body.desfecho.tipo === 'sem_contato' && fim.body.desfecho.por.includes('recepcao')
+            && (await tt(fQ.id, { canal: 'telefone', resultado: 'contato' })).body?.erro?.codigo === 'JA_ENCERRADO'
+            && (await dd(fQ.id, { desfecho: 'desistiu', nota: 'Outro registro' })).body?.erro?.codigo === 'JA_ENCERRADO'
+            && tR.body.situacao === 'em_contato' && obito.body.situacao === 'encerrado' && typeof obito.body.agendamentos_futuros === 'number', fim.body);
+      const cont = (await lst('situacao=todos&busca=BF-E2E-A')).body.contagem;
+      check('contagem: abertas, encerradas e taxa de recuperação', cont.abertas === 0 && cont.encerradas === 2 && cont.taxa_recuperacao_pct === 0, cont);
+      const trava = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE no_show_actions SET notes = 'outra' WHERE appointment_id = $1`, [fQ.id]); return 'alterou'; }
+        catch (e: any) { return e.message as string; } finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('o banco recusa alterar o registro da busca ativa', trava.includes('não pode ser alterado') || trava.includes('permission denied'), trava);
+
+      // portal: a falta recente aparece com o caminho para remarcar
+      const fU2 = await bfAg(bfB, US, 'exame', 'exame', 'faltou', '-1 days', '-3 days');
+      const lk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: 'BF-E2E-B', enviar_link: false })).body.link as string;
+      const lr = await fetch(`${BASE}/portal/l/${lk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: 'nascimento=1965-04-04', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+      const ck = `lsportal=${(lr.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      const home = await (await fetch(`${BASE}/portal/`, { headers: { cookie: ck } })).text();
+      check('portal: "Sentimos sua falta" com o link de remarcar o exame; a radioterapia (fora do portal) pede para falar com a recepção; a remarcada não aparece',
+            home.includes('Sentimos sua falta') && home.includes(`/portal/marcar?proc=${US}`) && home.includes('Radioterapia IMRT') && home.includes('Para remarcar, fale com a recepção')
+            && !home.includes('Primeira consulta - Oncologia Clínica</b> ·'), home.slice(home.indexOf('Sentimos'), home.indexOf('Sentimos') + 600));
+      void fU2;
+      const bfAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'no_show'`)).map((e: any) => e.action);
+      const bfRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM no_show_actions`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (tentativa, desfecho) e isolamento (RLS)', ['tentativa', 'desfecho'].every((x) => bfAud.includes(x)) && bfRls === 0, { bfAud, bfRls });
+    })();
   }
 
 
