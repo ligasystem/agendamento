@@ -204,6 +204,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - A sala chama o próximo pela prioridade e depois pelo horário marcado; dá para rechamar, marcar quem não apareceu e iniciar o atendimento junto com o agendamento.
   - A TV da recepção abre `/painel/<token>` sem login e sem script: mostra a senha e a sala, com o nome abreviado opcional, e se atualiza sozinha.
   - A tela mede a espera, e no portal o paciente vê a senha. Ver ADR-099.
+- **Chegada por QR code:** a TV do painel (se o admin ligar) mostra um QR e um código de 6 letras que mudam a cada 5 minutos; o paciente lê com o celular e pega a senha pelo portal.
+  - Vale para os agendamentos de hoje, de 2 h antes do horário até o fim; sem sessão, o código fica guardado e volta depois do link do WhatsApp.
+  - Prioridade pelo portal só pela idade; os outros motivos a recepção marca na senha. Ver ADR-104.
 - **Questionário pré-consulta:** o paciente responde pelo portal, nos 30 dias antes do agendamento, o motivo da consulta, os remédios, as alergias, as doenças e os hábitos; sem portal, a recepção responde com ele.
   - A lista do dia confere com o prontuário e alerta: alergia informada que não está registrada, "não sei" ou "não tenho" com alergia no prontuário.
   - Na revisão (recepção ou farmácia), as alergias novas vão ao prontuário com categoria e gravidade, ou fica registrado que o paciente nega alergias; revisado, o questionário trava. Ver ADR-100.

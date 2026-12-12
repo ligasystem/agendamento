@@ -25,7 +25,7 @@ import { doPaciente as retornosDoPaciente } from './retornos.js';
 import { doPaciente as encaminhamentosDoPaciente } from './encaminhamentos.js';
 import { doPaciente as pedidosDoPaciente } from './pedidoExames.js';
 import { doPaciente as relatoriosDoPaciente, FINALIDADE_NOME } from './relatorioMedico.js';
-import { doPacienteHoje as senhasDeHoje } from './chamada.js';
+import { doPacienteHoje as senhasDeHoje, chegadaDisponivel, chegadasPossiveis } from './chamada.js';
 import { podeResponderPeloPortal, situacoes as questionarios } from './preConsulta.js';
 
 export const LINK_DIAS = 7;
@@ -267,7 +267,9 @@ export async function painel(db: Db, s: Sessao) {
       marcar_pelo_portal: i.marcar_pelo_portal && i.situacao === 'pendente', agendado_para: i.agendamento?.inicio ?? null })) }));
   const relatorios = (await relatoriosDoPaciente(db, s.ctx, pid)).map((r) => ({ id: r.id, codigo: r.codigo, finalidade: FINALIDADE_NOME[r.finalidade],
     destinatario: r.destinatario, medico: r.medico.nome, emitido_em: r.emitido_em }));
+  const chegadas = await chegadaDisponivel(db) ? await chegadasPossiveis(db, s.ctx, pid) : [];
   return {
+    chegadas,
     documentos,
     atestados,
     relatorios,

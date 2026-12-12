@@ -1594,6 +1594,16 @@ api.post('/queue/panels', allow('admin'), h(async (req, res) => {
   const b = ch.painelSchema.parse(req.body);
   res.status(201).json(await tx(req, (db) => ch.criarPainel(db, req.ctx, b, baseLink(req))));
 }));
+api.post('/queue/panels/:id/self-checkin', allow('admin'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ch.painelChegadaSchema.parse(req.body);
+  res.json(await tx(req, (db) => ch.alterarChegada(db, req.ctx, id, b)));
+}));
+api.post('/queue/tickets/:id/priority', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ch.prioridadeSchema.parse(req.body);
+  res.json(await tx(req, (db) => ch.definirPrioridade(db, req.ctx, id, b)));
+}));
 api.post('/queue/panels/:id/revoke', allow('admin'), h(async (req, res) => {
   const id = uuidParam(req);
   res.json(await tx(req, (db) => ch.revogarPainel(db, req.ctx, id)));

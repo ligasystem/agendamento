@@ -4,6 +4,7 @@
  *  - GET /portal/ → agendamentos, laudos, histórico, financeiro e privacidade.
  *  - POST /portal/{confirmar,cancelar}/:id, /portal/consentimento, /portal/pedido, /portal/sair → com token anti-CSRF.
  *  - GET /portal/marcar, POST /portal/marcar e /portal/fila → autoagendamento de consulta e exame (ADR-095).
+ *  - GET /portal/chegada?c=... (QR da TV) e POST /portal/chegada → a senha do painel de chamada (ADR-104).
  * As mensagens de volta vão por código fixo na URL (?m=...), nunca por texto livre.
  */
 import express, { type Request, type Response } from 'express';
@@ -20,12 +21,29 @@ import * as pre from '../services/preConsulta.js';
 import * as encm from '../services/encaminhamentos.js';
 import * as pex from '../services/pedidoExames.js';
 import * as rlm from '../services/relatorioMedico.js';
+import * as ch from '../services/chamada.js';
 import { corpoDocumento, corpoFechado } from './assinar.js';
 
 export const portalRouter = express.Router();
 portalRouter.use(express.urlencoded({ extended: false, limit: '32kb' }));   // o questionário pré-consulta tem textos livres
 
 const COOKIE = 'lsportal';
+/** Código da TV lido sem sessão: guardado 15 min para, depois de entrar pelo link, voltar à chegada. */
+const COOKIE_CHEGADA = 'lschegada';
+const cookieChegada = (req: Request, valor: string, maxAge: number) =>
+  `${COOKIE_CHEGADA}=${valor}; Path=/portal; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${req.secure ? '; Secure' : ''}`;
+const lerCodigoChegada = (req: Request) => (req.header('cookie') ?? '').match(/(?:^|;\s*)lschegada=([A-HJ-NP-Z2-9]{6})(?:;|$)/)?.[1] ?? null;
+const codigoValido = (c: unknown) => (typeof c === 'string' ? c.toUpperCase().replace(/[^A-Z0-9]/g, '') : '').match(/^[A-HJ-NP-Z2-9]{6}$/)?.[0] ?? null;
+/** Chegada pelo portal (ADR-104): agendamentos de hoje que aceitam a chegada agora, com o código da TV. */
+function chegadaForm(cs: { id: string; procedimento: string; sala: string; inicio: Date }[], csrf: string, tz: string, codigo = '') {
+  const hora = (d: Date) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+  return `<div class="card aviso"><b>Chegou ao hospital?</b><p class="muted">Leia com a câmera do celular o QR da TV da recepção, ou digite o código de 6 letras que aparece nela, para pegar a sua senha.</p>
+${cs.map((c) => `<form method="post" action="/portal/chegada"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="agendamento_id" value="${esc(c.id)}">
+<div><b>${esc(c.procedimento)}</b> · ${esc(hora(c.inicio))} · ${esc(c.sala)}</div>
+${codigo ? `<input type="hidden" name="codigo" value="${esc(codigo)}">` : '<label>Código da TV</label><input type="text" name="codigo" required minlength="6" maxlength="7" autocomplete="off" style="text-transform:uppercase">'}
+<button type="submit">Confirmar chegada e pegar a senha</button></form>`).join('')}
+<p class="muted">Tem direito a atendimento prioritário (gestante, lactante, criança de colo, pessoa com deficiência ou obesa)? Avise a recepção depois de pegar a senha. A prioridade por idade já vem do cadastro.</p></div>`;
+}
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const quando = (d: Date | string, tz: string) => new Date(d).toLocaleString('pt-BR', { timeZone: tz, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const dia = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('pt-BR', { timeZone: tz });
@@ -89,6 +107,13 @@ const MSG: Record<string, [string, boolean]> = {
   questionario: ['Questionário enviado. Obrigado! A equipe confere as respostas no seu atendimento.', false],
   agendado: ['Agendamento marcado! Ele já aparece abaixo, com o preparo. Você também recebe a confirmação pelo WhatsApp.', false],
   fila: ['Você entrou na fila de espera. Quando abrir um horário, o hospital avisa pelo WhatsApp.', false],
+  chegada: ['Chegada confirmada! Sua senha está abaixo: acompanhe a chamada pela TV.', false],
+  CODIGO_CHEGADA_INVALIDO: ['Código vencido ou errado. Leia de novo o QR da TV do hospital (ele muda a cada 5 minutos).', true],
+  CEDO_DEMAIS: ['Ainda é cedo: a chegada pelo portal abre 2 horas antes do horário marcado.', true],
+  HORARIO_PASSOU: ['O horário desse agendamento já passou. Fale com a recepção.', true],
+  JA_TEM_SENHA: ['Esse agendamento já tem senha. Ela está abaixo.', true],
+  NAO_E_HOJE: ['A chegada é só para agendamentos de hoje.', true],
+  AGENDAMENTO_INATIVO: ['Esse agendamento não está ativo. Fale com a recepção.', true],
   LIMITE_PORTAL: ['Você já tem o máximo de agendamentos marcados pelo portal. Para marcar mais, fale com a recepção.', true],
   JA_AGENDADO: ['Você já tem esse procedimento marcado. Para trocar o horário, cancele o atual ou fale com a recepção.', true],
   SLOT_INDISPONIVEL: ['Esse horário acabou de ser ocupado. Escolha outro.', true],
@@ -145,7 +170,7 @@ function lerCookie(req: Request) {
   return m?.[1] ?? null;
 }
 function gravarCookie(req: Request, res: Response, valor: string, maxAge: number) {
-  res.setHeader('Set-Cookie', `${COOKIE}=${valor}; Path=/portal; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${req.secure ? '; Secure' : ''}`);
+  res.append('Set-Cookie', `${COOKIE}=${valor}; Path=/portal; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${req.secure ? '; Secure' : ''}`);
 }
 
 async function semLogin<T>(fn: (c: any) => Promise<T>) {
@@ -192,6 +217,8 @@ portalRouter.post('/l/:token', async (req, res) => {
     if (!out.v) return out.e.situacao !== 'ativo' ? simples(res, 410, 'Link indisponível', SITUACAO_LINK[out.e.situacao]) : telaEntrada(res, 422, out.e, 'Informe a data de nascimento.');
     if (out.v.ok) {
       gravarCookie(req, res, out.v.sessao, 4 * 3600);
+      const cod = lerCodigoChegada(req);   // veio do QR da TV sem sessão: volta para a chegada
+      if (cod) { res.append('Set-Cookie', cookieChegada(req, '', 0)); return res.redirect(303, `/portal/chegada?c=${cod}`); }
       return res.redirect(303, '/portal/');
     }
     if (out.v.situacao !== 'ativo') return simples(res, 410, 'Link indisponível', SITUACAO_LINK[out.v.situacao]);
@@ -264,7 +291,7 @@ ${f('consentimento', `<input type="hidden" name="finalidade" value="${esc(c.fina
   pagina(res, 200, 'Portal do paciente', `<div class="topo"><div><p class="muted">${esc(s.ctx.tenantName)}</p><h1>Olá, ${esc(s.paciente.nome.split(' ')[0])}</h1>
 <p class="muted">Prontuário ${esc(s.paciente.prontuario)} · link válido até ${esc(dia(s.vence_em, tz))}</p></div>${f('sair', '<button type="submit" class="sec">Sair</button>')}</div>
 ${msg}${p.documentos.length ? `<h2>Documentos para assinar</h2>${p.documentos.map((d) => `<div class="card aviso"><div class="topo"><div><b>${esc(d.titulo)}</b>
-<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}${senhasHoje(p.senhas)}${retornosAbertos(p.retornos)}<div class="topo"><h2>Próximos agendamentos</h2><a href="/portal/marcar" style="margin-top:28px">+ Marcar consulta ou exame</a></div>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}${p.atestados.length ? `<h2>Atestados e declarações</h2><div class="card"><table>${p.atestados.map((d) => `<tr><td><b>${esc(atd.TITULO[d.tipo as keyof typeof atd.TITULO])}</b>${d.acompanhante ? ` · acompanhante ${esc(d.acompanhante)}` : ''}<div class="muted">${esc(d.codigo)} · ${esc(dia(d.emitido_em, tz))}</div></td><td class="v"><a href="/portal/atestado/${d.id}">Ver e imprimir</a></td></tr>`).join('')}</table></div>` : ''}${p.receitas.length ? `<h2>Receitas (12 meses)</h2><div class="card"><table>${p.receitas.map((r) => `<tr><td><b>${esc(rec.TITULO[r.tipo])}</b> · ${r.itens} item(ns)<div class="muted">${esc(r.codigo)} · ${esc(dia(r.emitida_em, tz))}${r.validade ? ` · ${r.situacao === 'vencida' ? 'vencida em' : 'válida até'} ${esc(r.validade.split('-').reverse().join('/'))}` : ''}</div></td><td class="v"><a href="/portal/receita/${r.id}">Ver e imprimir</a></td></tr>`).join('')}</table><p class="muted">A receita de controle especial e a de antimicrobiano valem com a assinatura do médico no papel, nas duas vias.</p></div>` : ''}${relatoriosDoPortal(p.relatorios, tz)}${encaminhamentosDoPortal(p.encaminhamentos, tz)}${pedidosDoPortal(p.pedidosExames, tz)}<h2>Financeiro</h2>${fin}
+<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}${p.chegadas.length ? chegadaForm(p.chegadas, csrf, tz) : ''}${senhasHoje(p.senhas)}${retornosAbertos(p.retornos)}<div class="topo"><h2>Próximos agendamentos</h2><a href="/portal/marcar" style="margin-top:28px">+ Marcar consulta ou exame</a></div>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}${p.atestados.length ? `<h2>Atestados e declarações</h2><div class="card"><table>${p.atestados.map((d) => `<tr><td><b>${esc(atd.TITULO[d.tipo as keyof typeof atd.TITULO])}</b>${d.acompanhante ? ` · acompanhante ${esc(d.acompanhante)}` : ''}<div class="muted">${esc(d.codigo)} · ${esc(dia(d.emitido_em, tz))}</div></td><td class="v"><a href="/portal/atestado/${d.id}">Ver e imprimir</a></td></tr>`).join('')}</table></div>` : ''}${p.receitas.length ? `<h2>Receitas (12 meses)</h2><div class="card"><table>${p.receitas.map((r) => `<tr><td><b>${esc(rec.TITULO[r.tipo])}</b> · ${r.itens} item(ns)<div class="muted">${esc(r.codigo)} · ${esc(dia(r.emitida_em, tz))}${r.validade ? ` · ${r.situacao === 'vencida' ? 'vencida em' : 'válida até'} ${esc(r.validade.split('-').reverse().join('/'))}` : ''}</div></td><td class="v"><a href="/portal/receita/${r.id}">Ver e imprimir</a></td></tr>`).join('')}</table><p class="muted">A receita de controle especial e a de antimicrobiano valem com a assinatura do médico no papel, nas duas vias.</p></div>` : ''}${relatoriosDoPortal(p.relatorios, tz)}${encaminhamentosDoPortal(p.encaminhamentos, tz)}${pedidosDoPortal(p.pedidosExames, tz)}<h2>Financeiro</h2>${fin}
 <h2>Privacidade (LGPD)</h2><p class="muted">Avisos essenciais (confirmação, preparo, laudo) chegam sempre. Aqui você escolhe o resto.</p>${cons}${peds}
 <details class="card"><summary>Fazer um pedido sobre os meus dados</summary>${f('pedido', `<label>Pedido</label><select name="tipo">${tipos}</select>
 <label>Detalhes</label><textarea name="detalhes" rows="4" required minlength="5" maxlength="2000"></textarea><button type="submit">Enviar pedido</button>`)}</details>`);
@@ -292,6 +319,29 @@ acao('/confirmar/:id', async (db, s, req) => { await portal.confirmar(db, s, Str
 acao('/cancelar/:id', async (db, s, req) => { await portal.cancelar(db, s, String(req.params.id), portal.cancelarSchema.parse(req.body)); return 'cancelado'; });
 acao('/consentimento', async (db, s, req) => { await portal.consentir(db, s, portal.consentSchema.parse(req.body)); return 'consentimento'; });
 acao('/pedido', async (db, s, req) => { await portal.pedir(db, s, portal.pedidoSchema.parse(req.body)); return 'pedido'; });
+acao('/chegada', async (db, s, req) => {
+  const b = ch.chegadaPortalSchema.safeParse(req.body);
+  if (!b.success) throw new AppError(422, 'CODIGO_CHEGADA_INVALIDO', 'código');
+  await ch.chegadaPortal(db, s.ctx, s.paciente.id, b.data); return 'chegada';
+});
+
+// Chegada pelo QR da TV (ADR-104): com sessão, mostra os agendamentos de hoje; sem sessão, guarda o código e pede o link.
+portalRouter.get('/chegada', (req, res) => {
+  const cod = codigoValido(req.query.c);
+  const tok = lerCookie(req);
+  if (cod) res.append('Set-Cookie', cookieChegada(req, cod, 900));   // se a sessão tiver vencido, volta aqui depois do link
+  if (!tok) {
+    return simples(res, 401, 'Confirmar chegada', 'Para pegar a sua senha, abra o link do portal que você recebeu pelo WhatsApp e informe a data de nascimento: a confirmação da chegada aparece em seguida. Sem o link, fale com a recepção.');
+  }
+  return comSessao(req, res, async (db, s, t) => {
+    if (cod) res.setHeader('Set-Cookie', cookieChegada(req, '', 0));   // com sessão, o código não precisa ficar guardado
+    const cs = await ch.chegadasPossiveis(db, s.ctx, s.paciente.id);
+    const senhas = (await ch.doPacienteHoje(db, s.ctx, s.paciente.id)).filter((q) => ['aguardando', 'chamado'].includes(q.situacao));
+    const corpo = cs.length ? chegadaForm(cs, csrfDe(t), s.ctx.timezone, cod ?? '')
+      : `<div class="card">${senhas.length ? `Você já tem a senha <b>${esc(senhas.map((q) => q.senha).join(', '))}</b>.` : 'Nenhum agendamento seu de hoje aceita a chegada pelo portal agora (ela abre 2 horas antes do horário). Fale com a recepção.'}</div>`;
+    pagina(res, 200, 'Confirmar chegada', `<p><a href="/portal/">← Voltar ao portal</a></p><h1>Confirmar chegada</h1>${corpo}`);
+  });
+});
 
 // Questionário pré-consulta (ADR-100)
 type ValoresQ = Record<string, string | string[] | undefined>;
