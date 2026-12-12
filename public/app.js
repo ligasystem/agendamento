@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, relmedicos: loadMedReports, retornos: loadFollowUps, chamada: loadQueue, sintomas: loadSymptoms, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, relmedicos: loadMedReports, retornos: loadFollowUps, chamada: loadQueue, sintomas: loadSymptoms, faltosos: loadNoShows, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6624,6 +6624,48 @@ $('#sdNovo').onclick = run(async () => {
 });
 $('#sdRefresh').onclick = () => loadSymptoms();
 $('#sdSituacao').onchange = () => loadSymptoms();
+
+// ------------------------------------------------------------------ busca ativa de faltosos (ADR-106)
+const BF_GRUPO = { quimioterapia: 'Quimioterapia', radioterapia: 'Radioterapia', primeira_consulta: 'Primeira consulta', outros: 'Outros' };
+const BF_CANAL = [['telefone', 'Telefone'], ['whatsapp', 'WhatsApp'], ['presencial', 'Presencial']];
+const BF_RES = [['sem_resposta', 'Sem resposta'], ['recado', 'Deixou recado'], ['contato', 'Falou com o paciente ou familiar']];
+const BF_DESF = [['desistiu', 'Desistiu do tratamento'], ['outro_servico', 'Trata em outro serviço'], ['internado', 'Internado'], ['obito', 'Óbito'], ['sem_contato', 'Sem contato depois das tentativas']];
+const BF_SIT = { pendente: 'a contatar', em_contato: 'em contato', remarcado: 'remarcado', encerrado: 'encerrado' };
+const bfPode = () => ['recepcao', 'farmacia', 'admin'].includes(state.me?.papel);
+const loadNoShows = run(async () => {
+  const qs = new URLSearchParams({ situacao: $('#bfSituacao').value });
+  if ($('#bfGrupo').value) qs.set('grupo', $('#bfGrupo').value);
+  if ($('#bfBusca').value.trim()) qs.set('busca', $('#bfBusca').value.trim());
+  const r = await api('GET', `/no-shows?${qs}`), c = r.contagem;
+  $('#bfResumo').innerHTML = `<div><b>${c.abertas}</b><span>faltas a contatar</span></div><div><b>${c.alta_prioridade}</b><span>prioridade alta</span></div><div><b>${c.atrasadas}</b><span>fora do prazo</span></div><div><b>${c.taxa_recuperacao_pct ?? '-'}${c.taxa_recuperacao_pct === null ? '' : '%'}</b><span>remarcadas (das que saíram da fila)</span></div>`;
+  const dia = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: state.tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const nome = (l, k) => (l.find((x) => x[0] === k) || [k, k])[1];
+  $('#bfList').innerHTML = r.faltas.length ? table([
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)}${x.paciente.telefone ? ` · ${esc(x.paciente.telefone)}` : ''}</div>`],
+    ['Falta', (x) => `${dia(x.data)} · ${esc(x.procedimento.nome)}<div class="sub">${esc(x.protocolo)}${x.profissional ? ` · ${esc(x.profissional)}` : ''}</div>`],
+    ['Grupo', (x) => `${x.prioridade === 'alta' ? '<b style="color:#b42318">' : '<span>'}${esc(BF_GRUPO[x.grupo])}${x.prioridade === 'alta' ? '</b>' : '</span>'}`],
+    ['Situação', (x) => `${badge(x.atrasado ? 'fora do prazo' : BF_SIT[x.situacao])}${['pendente', 'em_contato'].includes(x.situacao) ? `<div class="sub">1º contato até ${dia(x.prazo_contato)}</div>` : ''}${x.remarcado ? `<div class="sub">${esc(x.remarcado.protocolo)} · ${dia(x.remarcado.inicio)}</div>` : ''}${x.desfecho ? `<div class="sub">${esc(nome(BF_DESF, x.desfecho.tipo))} · ${esc(x.desfecho.por)}</div><div class="sub">${esc(x.desfecho.nota)}</div>${x.agendamentos_futuros ? `<div class="sub" style="color:#b54708">${x.agendamentos_futuros} agendamento(s) futuro(s): revise a agenda</div>` : ''}` : ''}`],
+    ['Tentativas', (x) => x.tentativas.map((t) => `<div class="sub">${dia(t.em)} · ${esc(nome(BF_CANAL, t.canal))}: ${esc(nome(BF_RES, t.resultado))}${t.nota ? ` · ${esc(t.nota)}` : ''}</div>`).join('') || '<span class="sub">nenhuma</span>'],
+    ['', (x) => bfPode() && ['pendente', 'em_contato'].includes(x.situacao) ? `<button class="sm" data-bf-t="${x.id}">Tentativa</button> <button class="sm" data-bf-d="${x.id}">Encerrar</button>` : ''],
+  ], r.faltas) : '<p class="muted">Nada aqui.</p>';
+  const achar = (id) => r.faltas.find((y) => y.id === id);
+  document.querySelectorAll('#bfList [data-bf-t]').forEach((b) => b.onclick = run(async () => {
+    const x = achar(b.dataset.bfT);
+    const f = await ask(`Tentativa de contato · ${x.paciente.nome}`, `<p class="small">Se o paciente quiser remarcar, marque pela agenda: a falta sai da fila sozinha.</p>`, [
+      { name: 'canal', label: 'Canal', options: BF_CANAL }, { name: 'resultado', label: 'Resultado', options: BF_RES },
+      { name: 'nota', label: 'Observação (opcional)', type: 'textarea', rows: 2 }]);
+    if (f) { await api('POST', `/no-shows/${x.id}/attempts`, { canal: f.canal, resultado: f.resultado, nota: f.nota.trim() || undefined }); toast('Tentativa registrada'); loadNoShows(); }
+  }));
+  document.querySelectorAll('#bfList [data-bf-d]').forEach((b) => b.onclick = run(async () => {
+    const x = achar(b.dataset.bfD);
+    const f = await ask(`Encerrar busca ativa · ${x.paciente.nome}`, `<p class="small">${x.tentativas.length} tentativa(s) registrada(s). O desfecho não altera o cadastro do paciente nem a agenda.</p>`, [
+      { name: 'desfecho', label: 'Desfecho', options: BF_DESF }, { name: 'nota', label: 'Detalhes', type: 'textarea', rows: 3, required: true }]);
+    if (f) { await api('POST', `/no-shows/${x.id}/outcome`, f); toast('Busca ativa encerrada'); loadNoShows(); }
+  }));
+});
+$('#bfRefresh').onclick = () => loadNoShows();
+$('#bfSituacao').onchange = () => loadNoShows();
+$('#bfGrupo').onchange = () => loadNoShows();
 
 // ------------------------------------------------------------------ retorno programado (ADR-098)
 const RP_SIT = { pendente: 'pendente', atrasado: 'atrasado', agendado: 'agendado', realizado: 'realizado', cancelado: 'cancelado' };

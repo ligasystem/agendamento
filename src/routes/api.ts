@@ -63,6 +63,7 @@ import * as encm from '../services/encaminhamentos.js';
 import * as pex from '../services/pedidoExames.js';
 import * as rlm from '../services/relatorioMedico.js';
 import * as ds from '../services/diarioSintomas.js';
+import * as ba from '../services/buscaAtiva.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1627,6 +1628,26 @@ api.post('/symptom-reports/:id/contact', allow(...FRENTE), h(async (req, res) =>
   const id = uuidParam(req);
   const b = ds.contatoSchema.parse(req.body);
   res.json(await tx(req, (db) => ds.registrarContato(db, req.ctx, id, b)));
+}));
+
+// ---------------------------------------------------------------- busca ativa de faltosos (ADR-106)
+api.get('/no-shows', allow(...STAFF), h(async (req, res) => {
+  const q = ba.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => ba.listar(db, q)));
+}));
+api.get('/no-shows/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ba.ver(db, id)));
+}));
+api.post('/no-shows/:id/attempts', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ba.tentativaSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ba.registrarTentativa(db, req.ctx, id, b)));
+}));
+api.post('/no-shows/:id/outcome', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ba.desfechoSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ba.registrarDesfecho(db, req.ctx, id, b)));
 }));
 
 // ---------------------------------------------------------------- retorno programado (ADR-098)
