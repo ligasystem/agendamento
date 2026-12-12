@@ -5,7 +5,7 @@
  */
 import express from 'express';
 import QRCode from 'qrcode';
-import { pool, withTenantTx } from '../db.js';
+import { conectar, withTenantTx } from '../db.js';
 import * as ch from '../services/chamada.js';
 import { esc } from './assinar.js';
 
@@ -35,7 +35,7 @@ ${refresh ? `<meta http-equiv="refresh" content="${ATUALIZA_S}">` : ''}<meta nam
 
 painelRouter.get('/:token', async (req, res, next) => {
   try {
-    const c = await pool.connect();
+    const c = await conectar();
     let p: Awaited<ReturnType<typeof ch.localizarPainel>>;
     try { p = await ch.localizarPainel(c, req.params.token); } finally { c.release(); }
     if (!p) return html(res, 404, 'Painel não encontrado', '<p class="vazio">Painel não encontrado ou desativado. Peça um novo link ao administrador.</p>', false);

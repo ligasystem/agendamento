@@ -285,8 +285,8 @@ export async function listar(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
             coalesce(sum(iss_amount) FILTER (WHERE status = 'emitida' AND NOT iss_withheld AND issued_on >= $1::date AND issued_on < $1::date + interval '1 month'), 0)::float AS iss_a_recolher,
             coalesce(sum(iss_amount) FILTER (WHERE status = 'emitida' AND iss_withheld AND issued_on >= $1::date AND issued_on < $1::date + interval '1 month'), 0)::float AS iss_retido,
             coalesce(sum(irrf_amount + csrf_amount) FILTER (WHERE status = 'emitida' AND issued_on >= $1::date AND issued_on < $1::date + interval '1 month'), 0)::float AS retencoes_federais,
-            count(*) FILTER (WHERE status = 'cancelada' AND canceled_at >= $1::date AND canceled_at < $1::date + interval '1 month')::int AS canceladas
-       FROM service_invoices`, [ini]);
+            count(*) FILTER (WHERE status = 'cancelada' AND (canceled_at AT TIME ZONE $2) >= $1::date AND (canceled_at AT TIME ZONE $2) < $1::date + interval '1 month')::int AS canceladas
+       FROM service_invoices`, [ini, ctx.timezone]);   // mês do cancelamento no fuso do hospital, não em UTC (depois das 21h do último dia já é o mês seguinte em UTC)
   const { rows: [g] } = await db.query(
     `SELECT count(*) FILTER (WHERE f.status = 'particular_pago')::int AS particular, count(*) FILTER (WHERE f.status = 'faturado' AND i.kind = 'convenio')::int AS convenio
        FROM financial_records f LEFT JOIN insurers i ON i.id = f.insurer_id
@@ -383,8 +383,8 @@ export async function livro(db: Db, ctx: Ctx, mes: string) {
   const { rows } = await db.query(
     `${LISTA_SQL}
       WHERE s.was_issued AND (s.issued_on >= $1::date AND s.issued_on < $1::date + interval '1 month'
-                              OR s.canceled_at >= $1::date AND s.canceled_at < $1::date + interval '1 month')
-      ORDER BY s.issued_on, s.nfse_number`, [ini]);
+                              OR (s.canceled_at AT TIME ZONE $2) >= $1::date AND (s.canceled_at AT TIME ZONE $2) < $1::date + interval '1 month')
+      ORDER BY s.issued_on, s.nfse_number`, [ini, ctx.timezone]);
   const { rows: docs } = await db.query(`SELECT id, private.pii_dec(taker_doc_enc) AS doc FROM service_invoices WHERE id = ANY($1::uuid[])`,
                                         [rows.map((s: any) => s.id)]);
   const doc = new Map(docs.map((d: any) => [d.id, d.doc]));

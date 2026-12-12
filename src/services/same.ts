@@ -60,10 +60,10 @@ const PEDIDO_SQL = `
   SELECT l.*, v.number, v.location, v.patient_id, p.name AS paciente, p.medical_record AS prontuario, a.protocol
     FROM record_loans l JOIN record_volumes v ON v.id = l.volume_id JOIN patients p ON p.id = v.patient_id
     LEFT JOIN appointments a ON a.id = l.appointment_id`;
-function pedidoView(l: any, hoje: string) {
+function pedidoView(l: any, hoje: string, timezone: string) {
   const prazo = ymd(l.due_on);
   const aberto = l.status === 'solicitado' || l.status === 'entregue';
-  const devolvidoEm = l.returned_at ? new Date(l.returned_at).toISOString().slice(0, 10) : null;
+  const devolvidoEm = l.returned_at ? new Date(l.returned_at).toLocaleDateString('sv-SE', { timeZone: timezone }) : null;   // dia no fuso do hospital
   return {
     id: l.id, codigo: l.code, situacao: l.status, paciente: { nome: l.paciente, prontuario: l.prontuario }, volume: { id: l.volume_id, numero: l.number, local: l.location },
     setor: l.sector, solicitante: l.requester, finalidade: l.purpose, atendimento: l.protocol ?? null, autorizado_por: l.authorized_by, prazo,
@@ -82,7 +82,7 @@ export async function consultar(db: Db, ctx: Ctx, q: z.infer<typeof consultaSche
   for (const v of vs) {
     const { rows: [l] } = await db.query(`${PEDIDO_SQL} WHERE l.volume_id = $1 AND l.status IN ('solicitado','entregue')`, [v.id]);
     const { rows: ev } = await db.query(`SELECT kind, note, created_by, created_at FROM record_volume_events WHERE volume_id = $1 ORDER BY created_at DESC, id LIMIT 20`, [v.id]);
-    volumes.push({ id: v.id, numero: v.number, local: v.location, situacao: v.status, observacao: v.notes, pedido_aberto: l ? pedidoView(l, hoje) : null,
+    volumes.push({ id: v.id, numero: v.number, local: v.location, situacao: v.status, observacao: v.notes, pedido_aberto: l ? pedidoView(l, hoje, ctx.timezone) : null,
       historico: ev.map((e: any) => ({ tipo: e.kind, nota: e.note, por: e.created_by, em: e.created_at })) });
   }
   return { paciente: { id: p.id, nome: p.name, prontuario: p.medical_record }, volumes };
@@ -159,7 +159,7 @@ export async function solicitar(db: Db, ctx: Ctx, b: z.infer<typeof pedidoSchema
 export async function obterPedido(db: Db, ctx: Ctx, id: string) {
   const { rows: [l] } = await db.query(`${PEDIDO_SQL} WHERE l.id = $1`, [id]);
   if (!l) throw notFound('Pedido');
-  return pedidoView(l, hojeDe(ctx));
+  return pedidoView(l, hojeDe(ctx), ctx.timezone);
 }
 
 async function pedido(db: Db, id: string) {
@@ -230,7 +230,7 @@ export async function listar(db: Db, ctx: Ctx, q: z.infer<typeof listaSchema>) {
     `${PEDIDO_SQL} WHERE l.status = ANY($1) AND ($2::boolean IS NOT TRUE OR l.due_on < $3::date) AND ($4::text IS NULL OR l.sector ILIKE $4)
      ORDER BY (l.status = 'entregue' AND l.due_on < $3::date) DESC, l.status = 'solicitado' DESC, l.due_on, l.requested_at DESC LIMIT 300`,
     [sts, q.situacao === 'atrasados', hoje, q.setor || null]);
-  return { pedidos: rows.map((r: any) => pedidoView(r, hoje)) };
+  return { pedidos: rows.map((r: any) => pedidoView(r, hoje, ctx.timezone)) };
 }
 
 /** Volumes a separar para a agenda do dia: o volume mais recente de cada paciente agendado. */

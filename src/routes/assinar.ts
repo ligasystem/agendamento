@@ -6,7 +6,7 @@
  *  3. POST etapa=assinar | recusar → grava a assinatura (ou a recusa) com as evidências.
  */
 import express, { type Request, type Response } from 'express';
-import { pool, withTenantTx } from '../db.js';
+import { conectar, withTenantTx } from '../db.js';
 import { AppError } from '../lib/errors.js';
 import * as ass from '../services/assinatura.js';
 
@@ -66,7 +66,7 @@ ${erro ? `<div class="card erro">${esc(erro)}</div>` : ''}<form method="post"><i
 async function abrir(req: Request, res: Response, fn: (tenantId: string, id: string) => Promise<void>) {
   try {
     const token = String(req.params.token);
-    const r = await (async () => { const c = await pool.connect(); try { return await ass.localizar(c, token); } finally { c.release(); } })();
+    const r = await (async () => { const c = await conectar(); try { return await ass.localizar(c, token); } finally { c.release(); } })();
     if (!r) return pagina(res, 404, 'Link inválido', '<h1>Link inválido ou substituído</h1><p class="muted">Peça um novo link à recepção do hospital.</p>');
     await fn(r.tenant_id, r.request_id);
   } catch (e) {

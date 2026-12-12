@@ -9,7 +9,7 @@
  */
 import express, { type Request, type Response } from 'express';
 import { createHash } from 'node:crypto';
-import { pool, withTenantTx } from '../db.js';
+import { conectar, withTenantTx } from '../db.js';
 import { AppError } from '../lib/errors.js';
 import * as portal from '../services/portal.js';
 import { TIPOS } from '../services/lgpd.js';
@@ -174,7 +174,7 @@ function gravarCookie(req: Request, res: Response, valor: string, maxAge: number
 }
 
 async function semLogin<T>(fn: (c: any) => Promise<T>) {
-  const c = await pool.connect();
+  const c = await conectar();
   try { return await fn(c); } finally { c.release(); }
 }
 

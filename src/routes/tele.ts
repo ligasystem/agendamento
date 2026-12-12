@@ -3,7 +3,7 @@
  * formulário de aceite. O botão da sala é um link comum para o servidor de vídeo, que abre fora do painel.
  */
 import express, { type Request, type Response } from 'express';
-import { pool, withTenantTx } from '../db.js';
+import { conectar, withTenantTx } from '../db.js';
 import * as tele from '../services/teleconsulta.js';
 
 export const teleRouter = express.Router();
@@ -42,7 +42,7 @@ function tela(res: Response, p: Awaited<ReturnType<typeof tele.paginaPaciente>>,
 async function abrir(req: Request, res: Response, fn: (tenantId: string, sessaoId: string) => Promise<void>) {
   try {
     const token = String(req.params.token);
-    const r = await (async () => { const c = await pool.connect(); try { return await tele.localizar(c, token); } finally { c.release(); } })();
+    const r = await (async () => { const c = await conectar(); try { return await tele.localizar(c, token); } finally { c.release(); } })();
     if (!r) return invalido(res);
     await fn(r.tenant_id, r.session_id);
   } catch (e) {
