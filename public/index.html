@@ -71,6 +71,7 @@
         <button data-tab="atestados" data-apac-sol>Atestados</button>
         <button data-tab="receitas" data-apac-sol>Receitas</button>
         <button data-tab="encaminhamentos">Encaminhamentos</button>
+        <button data-tab="pedidosexame">Pedidos de exame</button>
         <button data-tab="fluxo" data-apac-fat>Fluxo de caixa</button>
         <button data-tab="banco" data-apac-fat>Bancos</button>
         <button data-tab="cartoes" data-apac-fat>Cartões</button>
@@ -759,6 +760,18 @@
         <p class="muted small">Guia de encaminhamento do atendimento, em nome do médico do atendimento, que assina à mão. Interno: para uma especialidade do hospital; a consulta marcada na especialidade cumpre o encaminhamento, com prazo para agendar pela prioridade (urgente 2 dias, prioritário 15, eletivo 60). Externo: para outro serviço; registre a contrarreferência quando o paciente trouxer a resposta. Quem recebe confere o código em <code>/verificar</code>, sem o motivo e sem o CID.</p>
         <div id="ecResumo" class="ld-resumo"></div>
         <div id="ecList"></div>
+      </section>
+
+      <section id="tab-pedidosexame" class="tab" hidden>
+        <div class="toolbar">
+          <select id="pxSituacao"><option value="abertos">Em aberto</option><option value="">Todos</option><option value="pendente">Com exame a marcar</option><option value="agendado">Agendados</option><option value="realizado">Realizados</option><option value="emitido">Só exames de fora</option><option value="cancelado">Cancelados</option></select>
+          <input id="pxBusca" placeholder="Prontuário, protocolo ou PEX-…">
+          <button id="pxRefresh">Atualizar</button>
+          <button id="pxNovo" class="primary">Novo pedido</button>
+        </div>
+        <p class="muted small">Solicitação de exames do atendimento, em nome do médico do atendimento, que assina à mão, com a indicação clínica. Exame do hospital: a guia mostra o preparo e o agendamento do exame cumpre o item. Exame de fora: o paciente faz em outro serviço. Quem recebe confere o código em <code>/verificar</code> (os exames aparecem; a indicação e o CID, não).</p>
+        <div id="pxResumo" class="ld-resumo"></div>
+        <div id="pxList"></div>
       </section>
 
       <section id="tab-comissoes" class="tab" hidden>

@@ -192,7 +192,7 @@ document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
   document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== `tab-${b.dataset.tab}`; });
   ({ agenda: loadAgenda, pacientes: () => $('#pacBusca').focus(), estoque: loadStock, financeiro: loadFin, fila: loadWait, auditoria: loadAudit,
-     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
+     apac: loadApac, bpa: loadBpa, glosas: loadDenials, glanalise: loadDenialAnalysis, margem: loadMargin, fatpainel: loadBillingPanel, retorno: loadReturns, convenios: loadInsurers, contas: loadPayables, honorarios: loadFees, comissoes: loadCommissions, orcamentos: loadQuotes, atestados: loadMedDocs, receitas: loadRx, encaminhamentos: loadReferrals, pedidosexame: loadExamRequests, retornos: loadFollowUps, chamada: loadQueue, preconsulta: loadPreVisits, cartoes: loadCards, dmed: loadDmed, nfse: loadNfse, escala: loadDuty, teleconsulta: loadTele, portal: loadPortal, assinaturas: loadSignatures, cobranca: loadCollections, lgpd: loadPrivacy, fluxo: loadCashFlow, contasaud: loadAccountAudits, seguranca: loadSafety, higienizacao: loadCleaning, cme: loadCme, patologia: loadPathology, sangue: loadBloodBank, pa: loadEmergency, quimio: loadChemo, enfermagem: loadNursing, laboratorio: loadLab, ccih: loadCcih, imunizacao: loadImmun, nutricao: loadNutrition, prontuario: loadRecord, sos: loadSos, custos: loadCosts, orcamento: loadBudget, patrimonio: loadAssets, banco: loadBank, visitas: loadVisits, sac: loadOmbudsman, tesouraria: loadCash, same: loadSame, rouparia: loadLinen, planejamento: loadPlans, bsc: loadBsc, licitacoes: loadProcurement, investimentos: loadInvestments, checkup: loadCheckup, homecare: loadHomeCare, hemodialise: loadDialysis, transplantes: loadTransplants, conforto: loadComfort, aih: loadAih, contabilidade: loadAccounting, compras: loadPurchases, laudos: loadReports, manutencao: loadMaint, bloqueios: loadBlocks, cirurgico: loadCC, radioterapia: loadRT, leitos: loadBeds, indicadores: loadKpi, relatorios: renderReports, usuarios: loadUsers, webhooks: loadHooks })[b.dataset.tab]?.();
 });
 
 // ------------------------------------------------------------------ agenda do dia
@@ -6328,6 +6328,57 @@ $('#ecNovo').onclick = run(async () => {
 });
 $('#ecRefresh').onclick = () => loadReferrals();
 for (const el of ['#ecSituacao', '#ecDestino', '#ecPrioridade']) $(el).onchange = () => loadReferrals();
+
+// ------------------------------------------------------------------ pedido de exames (ADR-102)
+const PX_SIT = { pendente: 'exame a marcar', agendado: 'agendado', realizado: 'realizado', emitido: 'exames de fora', cancelado: 'cancelado' };
+const PX_ITEM = { pendente: 'a marcar', agendado: 'agendado', realizado: 'realizado', fora: 'fora' };
+const loadExamRequests = run(async () => {
+  const qs = new URLSearchParams();
+  if ($('#pxSituacao').value) qs.set('situacao', $('#pxSituacao').value);
+  if ($('#pxBusca').value.trim()) qs.set('busca', $('#pxBusca').value.trim());
+  const r = await api('GET', `/exam-requests?${qs}`), c = r.contagem;
+  $('#pxNovo').hidden = !mdPodeEmitir();
+  $('#pxResumo').innerHTML = `<div><b>${c.pendente}</b><span>com exame a marcar</span></div><div><b>${c.agendado}</b><span>agendados</span></div><div><b>${c.realizado}</b><span>realizados</span></div><div><b>${c.emitido}</b><span>só de fora</span></div>`;
+  const dia = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: state.tz });
+  $('#pxList').innerHTML = r.pedidos.length ? table([
+    ['Pedido', (x) => `<b>${esc(x.codigo)}</b>${x.urgente ? ' <b style="color:#b42318">urgente</b>' : ''}<div class="sub">${dia(x.emitido_em)} · ${esc(x.medico.nome)}</div>`],
+    ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.origem.protocolo)}</div>`],
+    ['Exames', (x) => x.itens.map((i) => `<div>${esc(i.exame)} <span class="sub">· ${PX_ITEM[i.situacao]}${i.agendamento ? ` ${esc(i.agendamento.protocolo)} ${dia(i.agendamento.inicio)}` : ''}</span></div>`).join('')],
+    ['Situação', (x) => `${badge(PX_SIT[x.situacao])}<div class="sub">verificação ${esc(x.verificacao)}</div>${x.cancelamento ? `<div class="sub">${esc(x.cancelamento.motivo)}</div>` : ''}`],
+    ['', (x) => `<div class="actions"><button class="sm" data-px-pr="${x.id}">Imprimir</button>${x.situacao !== 'cancelado' && !x.itens.some((i) => i.situacao === 'realizado') && mdPodeEmitir() ? `<button class="sm" data-px-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+  ], r.pedidos) : '<p class="muted">Nenhum pedido de exames.</p>';
+  const acao = (attr, fn) => document.querySelectorAll(`#pxList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); }));
+  acao('data-px-pr', (id) => pxImprimir(id));
+  acao('data-px-cn', async (id) => {
+    const x = r.pedidos.find((y) => y.id === id);
+    const f = await ask('Cancelar pedido de exames', `<p class="small">${esc(x.codigo)} · ${esc(x.paciente.nome)}. A conferência pública passa a mostrar "cancelado".</p>`, [{ name: 'motivo', label: 'Motivo', required: true }]);
+    if (f) { await api('POST', `/exam-requests/${id}/cancel`, f); toast('Pedido cancelado'); loadExamRequests(); }
+  });
+});
+async function pxImprimir(id) {
+  const r = await fetch(`/api/v1/exam-requests/${id}/print`, { headers: { authorization: `Bearer ${state.key}` } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.erro?.mensagem ?? `HTTP ${r.status}`);
+  const href = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  if (!window.open(href, '_blank')) Object.assign(document.createElement('a'), { href, download: 'pedido-exames.html' }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+$('#pxNovo').onclick = run(async () => {
+  const exames = state.catalog.procedimentos.filter((p) => p.tipo === 'exame');
+  const f = await ask('Novo pedido de exames', '<p class="small">Do atendimento em andamento ou realizado (no dia ou no seguinte), em nome do médico do atendimento. Marque os exames do hospital e escreva os de fora, um por linha.</p>', [
+    { name: 'protocolo', label: 'Protocolo do atendimento', required: true },
+    { name: 'internos', label: 'Exames do hospital', type: 'checks', options: exames.map((p) => [p.id, p.nome]) },
+    { name: 'externos', label: 'Exames de fora (um por linha)', type: 'textarea', rows: 3 },
+    { name: 'indicacao_clinica', label: 'Indicação clínica', type: 'textarea', rows: 3, required: true },
+    { name: 'cid', label: 'CID-10 (opcional)' },
+    { name: 'urgente', label: 'Prioridade', options: [['nao', 'Rotina'], ['sim', 'Urgente']] }]);
+  if (!f) return;
+  const itens = [...f.internos.map((id) => ({ procedimento_id: id })), ...f.externos.split('\n').map((l) => l.trim()).filter(Boolean).map((exame) => ({ exame }))];
+  if (!itens.length) throw new Error('Marque ou escreva pelo menos um exame');
+  const out = await api('POST', '/exam-requests', { protocolo: f.protocolo.trim(), itens, indicacao_clinica: f.indicacao_clinica, cid: f.cid || undefined, urgente: f.urgente === 'sim' });
+  toast(`Pedido ${out.codigo} emitido`); await pxImprimir(out.id); loadExamRequests();
+});
+$('#pxRefresh').onclick = () => loadExamRequests();
+$('#pxSituacao').onchange = () => loadExamRequests();
 
 // ------------------------------------------------------------------ questionário pré-consulta (ADR-100)
 const PV_SIT = { pendente: 'não respondido', respondido: 'respondido', revisado: 'revisado' };

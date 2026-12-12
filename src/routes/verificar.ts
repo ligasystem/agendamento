@@ -4,12 +4,14 @@
  *  - GET /verificar/:codigo → válido ou cancelado, com o nome do paciente abreviado, sem CID e sem o texto completo.
  *    O mesmo código serve para a receita (ADR-097): mostra a validade e os itens, para a farmácia notar rasura.
  *    E para o encaminhamento (ADR-101): destino, prioridade e médico, sem o motivo nem o CID.
+ *    E para o pedido de exames (ADR-102): os exames pedidos, para notar acréscimo, sem a indicação nem o CID.
  */
 import express from 'express';
 import { conectar, withTenantTx } from '../db.js';
 import * as atd from '../services/atestados.js';
 import * as rec from '../services/receituario.js';
 import * as encm from '../services/encaminhamentos.js';
+import * as pex from '../services/pedidoExames.js';
 import { esc, pagina } from './assinar.js';
 
 export const verificarRouter = express.Router();
@@ -18,7 +20,7 @@ const dia = (d: Date | string, tz: string) => new Date(d).toLocaleDateString('pt
 const hora = (d: Date | string, tz: string) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
 const isoBR = (d: string) => d.split('-').reverse().join('/');
 
-const formulario = (valor = '', erro?: string) => `<h1>Conferir atestado, declaração, receita ou encaminhamento</h1>
+const formulario = (valor = '', erro?: string) => `<h1>Conferir atestado, declaração, receita, encaminhamento ou pedido de exames</h1>
 <p class="muted">Digite o código de verificação impresso no rodapé do documento (10 letras e números).</p>
 ${erro ? `<div class="card aviso">${esc(erro)}</div>` : ''}
 <form method="get" action="/verificar" class="card"><label for="c">Código de verificação</label>
@@ -29,13 +31,16 @@ async function conferir(res: express.Response, codigo: string) {
   try {
     const c = await conectar();
     let r: Awaited<ReturnType<typeof atd.localizar>>, rc: Awaited<ReturnType<typeof rec.localizar>> = null, en: Awaited<ReturnType<typeof encm.localizar>> = null;
+    let px: Awaited<ReturnType<typeof pex.localizar>> = null;
     try {
       r = await atd.localizar(c, codigo);
       if (!r) rc = await rec.localizar(c, codigo);
       if (!r && !rc) en = await encm.localizar(c, codigo);
+      if (!r && !rc && !en) px = await pex.localizar(c, codigo);
     } finally { c.release(); }
     if (rc) return await receita(res, rc);
     if (en) return await encaminhamento(res, en);
+    if (px) return await pedidoExames(res, px);
     if (!r) return pagina(res, 404, 'Documento não encontrado', formulario(codigo, 'Nenhum documento com esse código. Confira se digitou igual ao impresso.'));
     const d = await withTenantTx(r.tenant_id, (db) => atd.conferencia(db, r!.document_id, r!.tenant_id), 'verificar');
     const linhas: [string, string][] = [
@@ -91,6 +96,21 @@ async function encaminhamento(res: express.Response, en: NonNullable<Awaited<Ret
   pagina(res, 200, `Conferência ${d.codigo}`, `<h1>Conferência de encaminhamento</h1>${sit}
 <div class="card"><table style="width:100%;border-collapse:collapse">${linhas.map(([k, v]) => `<tr><td class="muted" style="padding:6px 8px 6px 0;vertical-align:top">${esc(k)}</td><td style="padding:6px 0">${esc(v)}</td></tr>`).join('')}</table></div>
 <p class="muted">Confira se os dados batem com o papel. O motivo e o diagnóstico não aparecem aqui (sigilo médico). Hash do conteúdo: <code style="word-break:break-all">${esc(d.hash)}</code></p>
+<p><a href="/verificar">Conferir outro código</a></p>`);
+}
+
+async function pedidoExames(res: express.Response, px: NonNullable<Awaited<ReturnType<typeof pex.localizar>>>) {
+  const d = await withTenantTx(px.tenant_id, (db) => pex.conferencia(db, px.exam_request_id, px.tenant_id), 'verificar.pedido_exames');
+  const linhas: [string, string][] = [
+    ['Documento', `Solicitação de exames ${d.codigo}${d.urgente ? ' (urgente)' : ''}`], ['Hospital', d.hospital], ['Emitido em', dia(d.emitido_em, d.tz)],
+    ['Paciente', d.paciente], ['Médico', `${d.medico.nome} · ${d.medico.conselho}`],
+  ];
+  const sit = d.cancelado_em ? `<div class="card erro"><b>Pedido cancelado</b> em ${esc(dia(d.cancelado_em, d.tz))}. Não tem mais validade.</div>`
+    : '<div class="card ok"><b>Pedido válido.</b> Emitido por este hospital e não cancelado.</div>';
+  pagina(res, 200, `Conferência ${d.codigo}`, `<h1>Conferência de pedido de exames</h1>${sit}
+<div class="card"><table style="width:100%;border-collapse:collapse">${linhas.map(([k, v]) => `<tr><td class="muted" style="padding:6px 8px 6px 0;vertical-align:top">${esc(k)}</td><td style="padding:6px 0">${esc(v)}</td></tr>`).join('')}</table></div>
+<div class="card"><b>Exames pedidos</b><ol>${d.exames.map((e) => `<li>${esc(e)}</li>`).join('')}</ol></div>
+<p class="muted">Confira se o papel traz exatamente estes exames: qualquer acréscimo indica rasura. A indicação clínica e o diagnóstico não aparecem aqui (sigilo médico). Hash do conteúdo: <code style="word-break:break-all">${esc(d.hash)}</code></p>
 <p><a href="/verificar">Conferir outro código</a></p>`);
 }
 
