@@ -61,6 +61,7 @@ import * as ch from '../services/chamada.js';
 import * as pre from '../services/preConsulta.js';
 import * as encm from '../services/encaminhamentos.js';
 import * as pex from '../services/pedidoExames.js';
+import * as rlm from '../services/relatorioMedico.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1507,6 +1508,30 @@ api.post('/exam-requests/:id/cancel', allow('recepcao'), h(async (req, res) => {
   const id = uuidParam(req);
   const b = pex.cancelarSchema.parse(req.body);
   res.json(await tx(req, (db) => pex.cancelar(db, req.ctx, id, b)));
+}));
+// ---------------------------------------------------------------- relatório médico (ADR-103)
+api.get('/medical-reports', allow(...STAFF), h(async (req, res) => {
+  const q = rlm.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => rlm.listar(db, req.ctx, q)));
+}));
+api.post('/medical-reports', allow('recepcao'), h(async (req, res) => {
+  const b = rlm.emitirSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => rlm.emitir(db, req.ctx, b)));
+}));
+api.get('/medical-reports/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => rlm.ver(db, req.ctx, id)));
+}));
+api.get('/medical-reports/:id/print', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  const r = await tx(req, (db) => rlm.ver(db, req.ctx, id));
+  res.type('html').setHeader('Content-Disposition', `attachment; filename="${r.codigo}.html"`);
+  res.send(rlm.paginaImpressa(r, req.ctx.tenantName, req.ctx.timezone, `${baseLink(req)}/verificar/${r.verificacao}`));
+}));
+api.post('/medical-reports/:id/cancel', allow('recepcao'), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = rlm.cancelarSchema.parse(req.body);
+  res.json(await tx(req, (db) => rlm.cancelar(db, req.ctx, id, b)));
 }));
 // ---------------------------------------------------------------- questionário pré-consulta (ADR-100)
 api.get('/pre-visits', allow(...STAFF), h(async (req, res) => {
