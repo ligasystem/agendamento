@@ -4,7 +4,7 @@
  * Requer banco recém-semeado:  npm run e2e   (o script npm já executa db:reset antes)
  */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/app.js';
 import { pool, observarConsultas } from '../src/db.js';
@@ -6906,6 +6906,99 @@ async function main() {
         await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
         const r = await c.query(`SELECT count(*)::int AS n FROM medical_reports`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
       check('auditoria (emissão, cancelamento) e isolamento (RLS)', ['emissao', 'cancelamento'].every((x) => rmAud.includes(x)) && rmRls === 0, { rmAud, rmRls });
+    })();
+
+    await (async () => {
+      section('98zw. Chegada por QR code: código da TV que muda a cada 5 min, senha pelo portal, prioridade pela recepção');
+      const cqHoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), ano = Number(cqHoje.slice(0, 4));
+      const cqA = await ptPac('Rita Chegada Moura', '+5511988887841', 'CQ-E2E-A', '1985-05-05');
+      const cq80 = await ptPac('Jorge Chegada Alves', null, 'CQ-E2E-80', `${ano - 84}-01-10`);
+      const cqB = await ptPac('Saulo Chegada Reis', null, 'CQ-E2E-B', '1990-06-06');
+      // agendamentos relativos a agora (o teste não depende da hora do dia): começou há 1 min, ou daqui a 3 h
+      const cqAg = async (pac: string, desloc: string) => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, room_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'consulta', 'retorno', 'agendado', $2, $3, $4, now() + $5::interval, now() + $5::interval + interval '30 minutes', 'recepcao', 'e2e')
+         RETURNING id, protocol`, [T1, pac, ONCRT, hnSala.id, desloc]))[0] as { id: string; protocol: string };
+      const aA = await cqAg(cqA, '-1 minute'), aCedo = await cqAg(cqA, '3 hours'), a80 = await cqAg(cq80, '-1 minute'), aB = await cqAg(cqB, '-1 minute');
+
+      // painel com a chegada ligada
+      const pn = await call('admin', 'POST', '/api/v1/queue/panels', { nome: 'TV da chegada', chegada_pelo_portal: true });
+      const tok = pn.body.link.split('/painel/')[1] as string;
+      const tv = await (await fetch(`${BASE}/painel/${tok}`)).text();
+      const codigo = tv.match(/class="cod">([A-Z0-9]{6})</)?.[1] ?? '';
+      check('TV com a chegada: QR em SVG e o código de 6 letras, sem script',
+            pn.status === 201 && pn.body.chegada_pelo_portal === true && /^[A-HJ-NP-Z2-9]{6}$/.test(codigo) && tv.includes('<svg') && tv.includes('Chegou?')
+            && !tv.includes('<script'), tv.slice(0, 200));
+      const hash = createHash('sha256').update(tok).digest('hex'), w = Math.floor(Date.now() / 300_000);
+      const cod = (x: number) => { const h = createHmac('sha256', hash).update(`chegada:${x}`).digest(); return Array.from({ length: 6 }, (_, i) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[h[i] % 32]).join(''); };
+      check('o código é o da janela de 5 min (ou da anterior, se a janela virou no meio do teste)', [cod(w), cod(w - 1)].includes(codigo), { codigo });
+
+      // portal: entrar e confirmar a chegada
+      const entrar = async (pront: string, nasc: string, extra = '') => {
+        const lk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: pront, enviar_link: false })).body.link as string;
+        const r = await fetch(`${BASE}/portal/l/${lk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: `nascimento=${nasc}`,
+          headers: { 'content-type': 'application/x-www-form-urlencoded', ...(extra ? { cookie: extra } : {}) } });
+        return { r, ck: `lsportal=${(r.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}` };
+      };
+      const { ck } = await entrar('CQ-E2E-A', '1985-05-05');
+      const home = await (await fetch(`${BASE}/portal/`, { headers: { cookie: ck } })).text();
+      const csrf = home.match(/name="csrf" value="([^"]+)"/)?.[1] ?? '';
+      check('portal: "Chegou ao hospital?" só com o agendamento que já pode (o de daqui a 3 h ainda não)', home.includes('Chegou ao hospital?')
+            && home.includes(`value="${aA.id}"`) && !home.includes(`value="${aCedo.id}"`), home.slice(0, 200));
+      const chegar = async (b: Record<string, string>, c = ck) => {
+        const r = await fetch(`${BASE}/portal/chegada`, { method: 'POST', redirect: 'manual', body: new URLSearchParams(b).toString(),
+          headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: c } });
+        return r.status === 303 ? (r.headers.get('location') ?? '').replace('/portal/?m=', '') : `HTTP ${r.status}`;
+      };
+      const r1 = await chegar({ csrf, agendamento_id: aA.id, codigo: 'ABCDEF' });
+      const r2 = await chegar({ csrf, agendamento_id: aA.id, codigo: cod(w - 3) });
+      const r3 = await chegar({ agendamento_id: aA.id, codigo });
+      const r4 = await chegar({ csrf, agendamento_id: aCedo.id, codigo });
+      const r5 = await chegar({ csrf, agendamento_id: aB.id, codigo });
+      check('recusas: código errado; código de 15 min atrás (vencido); sem CSRF → 403; cedo demais (ou já é amanhã); agendamento de outro paciente',
+            r1 === 'CODIGO_CHEGADA_INVALIDO' && r2 === 'CODIGO_CHEGADA_INVALIDO' && r3 === 'HTTP 403' && ['CEDO_DEMAIS', 'NAO_E_HOJE'].includes(r4)
+            && r5 !== 'chegada' && r5.startsWith('erro'), { r1, r2, r3, r4, r5 });
+      const ok = await chegar({ csrf, agendamento_id: aA.id, codigo: codigo.toLowerCase().slice(0, 3) + '-' + codigo.slice(3) });
+      const [tq] = await q1(`SELECT code, checkin_channel, checked_in_by, priority FROM queue_tickets WHERE appointment_id = $1`, [aA.id]);
+      const home2 = await (await fetch(`${BASE}/portal/?m=chegada`, { headers: { cookie: ck } })).text();
+      check('chegada pelo portal (código em minúsculas e com hífen): senha N, canal portal, a senha aparece no portal e o formulário some',
+            ok === 'chegada' && /^N\d{3,4}$/.test(tq?.code) && tq.checkin_channel === 'portal' && tq.checked_in_by.includes('portal do paciente')
+            && home2.includes('Chegada confirmada') && home2.includes(tq.code) && !home2.includes(`value="${aA.id}"`), { ok, tq });
+      check('de novo → já tem senha', await chegar({ csrf, agendamento_id: aA.id, codigo }) === 'JA_TEM_SENHA');
+
+      // QR lido sem sessão: guarda o código, entra pelo link e volta para a chegada
+      const semSessao = await fetch(`${BASE}/portal/chegada?c=${codigo}`, { redirect: 'manual' });
+      const guardado = (semSessao.headers.get('set-cookie') ?? '').match(/lschegada=([A-Z0-9]{6})/)?.[1];
+      const e80 = await entrar('CQ-E2E-80', `${ano - 84}-01-10`, `lschegada=${guardado}`);
+      const pg80 = await (await fetch(`${BASE}${e80.r.headers.get('location')}`, { headers: { cookie: e80.ck } })).text();
+      const csrf80 = pg80.match(/name="csrf" value="([^"]+)"/)?.[1] ?? '';
+      check('QR sem sessão: 401 pedindo o link, código guardado; depois do link volta para /portal/chegada com o código já preenchido',
+            semSessao.status === 401 && guardado === codigo && e80.r.headers.get('location') === `/portal/chegada?c=${codigo}`
+            && pg80.includes('Confirmar chegada') && pg80.includes(`name="codigo" value="${codigo}"`), { st: semSessao.status, guardado, loc: e80.r.headers.get('location') });
+      await chegar({ csrf: csrf80, agendamento_id: a80.id, codigo }, e80.ck);
+      const [t80] = await q1(`SELECT id, code, priority_reason FROM queue_tickets WHERE appointment_id = $1`, [a80.id]);
+      check('pelo portal, a prioridade vem só da idade: 84 anos → P (80+)', /^P\d{3,4}$/.test(t80?.code) && t80.priority_reason === 'idoso_80', t80);
+
+      // recepção marca a prioridade que o paciente não declara no portal
+      const [tA] = await q1(`SELECT id FROM queue_tickets WHERE appointment_id = $1`, [aA.id]);
+      const pr = (id: string, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', `/api/v1/queue/tickets/${id}/priority`, { prioridade: 'gestante' });
+      const prA = await pr(tA.id);
+      const fila = (await call('recepcao', 'GET', '/api/v1/queue')).body.senhas.find((x: any) => x.id === tA.id);
+      check('prioridade pela recepção: farmácia 403; gestante (mantém o número); 80+ → 409; fila mostra "chegou pelo portal"', (await pr(tA.id, 'farmacia')).status === 403
+            && prA.status === 200 && prA.body.motivo_prioridade === 'gestante' && prA.body.prioridade === 1 && prA.body.senha === tq.code
+            && (await pr(t80.id)).body?.erro?.codigo === 'JA_PRIORITARIO' && fila?.chegada_por === 'portal', prA.body);
+
+      // desligar a chegada na TV: o QR some e o código deixa de valer
+      const off = await call('admin', 'POST', `/api/v1/queue/panels/${pn.body.id}/self-checkin`, { ativo: false });
+      const tvOff = await (await fetch(`${BASE}/painel/${tok}`)).text();
+      const { ck: ckB } = await entrar('CQ-E2E-B', '1990-06-06');
+      const homeB = await (await fetch(`${BASE}/portal/`, { headers: { cookie: ckB } })).text();
+      const csrfB = homeB.match(/name="csrf" value="([^"]+)"/)?.[1] ?? '';
+      check('desligada: recepção 403; TV sem QR; portal sem o formulário; o código recusado', (await call('recepcao', 'POST', `/api/v1/queue/panels/${pn.body.id}/self-checkin`, { ativo: true })).status === 403
+            && off.body?.chegada_pelo_portal === false && !tvOff.includes('<svg') && !homeB.includes('Chegou ao hospital?')
+            && await chegar({ csrf: csrfB, agendamento_id: aB.id, codigo }, ckB) === 'CODIGO_CHEGADA_INVALIDO', off.body);
+      const cqAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('queue_ticket','call_panel') AND (action IN ('prioridade','chegada_desligada') OR diff->>'canal' = 'portal')`)).map((e: any) => e.action);
+      check('auditoria: chegada pelo portal, prioridade e chegada desligada', ['chegada', 'prioridade', 'chegada_desligada'].every((x) => cqAud.includes(x)), cqAud);
     })();
   }
 

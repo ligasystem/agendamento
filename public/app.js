@@ -6518,11 +6518,11 @@ const loadQueue = run(async () => {
   $('#qcResumo').innerHTML = `<div><b>${m.aguardando}</b><span>aguardando</span></div><div><b>${m.chamados}</b><span>chamados</span></div><div><b>${m.em_atendimento}</b><span>em atendimento</span></div><div><b>${m.ausentes}</b><span>ausentes</span></div><div><b>${min(m.espera_media_min)}</b><span>espera média</span></div><div><b>${min(m.espera_maxima_min)}</b><span>maior espera</span></div>`;
   const hh = (d) => new Date(d).toLocaleTimeString('pt-BR', { timeZone: state.tz, hour: '2-digit', minute: '2-digit' });
   $('#qcList').innerHTML = r.senhas.length ? table([
-    ['Senha', (x) => `<b style="font-size:1.2em">${esc(x.senha)}</b>${x.motivo_prioridade ? `<div class="sub">prioridade: ${esc(QC_MOTIVO[x.motivo_prioridade])}</div>` : ''}`],
+    ['Senha', (x) => `<b style="font-size:1.2em">${esc(x.senha)}</b>${x.motivo_prioridade ? `<div class="sub">prioridade: ${esc(QC_MOTIVO[x.motivo_prioridade])}</div>` : ''}${x.chegada_por === 'portal' ? '<div class="sub">chegou pelo portal</div>' : ''}`],
     ['Paciente', (x) => `${esc(x.paciente.nome)}<div class="sub">${esc(x.paciente.prontuario)} · ${esc(x.agendamento.protocolo)} · ${hh(x.agendamento.inicio)}</div>`],
     ['Sala', (x) => `${esc(x.chamada?.sala ?? x.sala.nome)}<div class="sub">${esc(x.agendamento.procedimento)}</div>`],
     ['Situação', (x) => `${badge(QC_SIT[x.situacao])}<div class="sub">chegou ${hh(x.chegada_em)}${x.espera_min != null ? ` · espera ${x.espera_min} min` : ''}${x.chamada ? ` · chamado ${x.chamada.vezes}x` : ''}</div>`],
-    ['', (x) => !qcPode() ? '' : `<div class="actions">${['aguardando', 'ausente'].includes(x.situacao) ? `<button class="sm" data-qc-ch="${x.id}">Chamar</button>` : ''}${x.situacao === 'chamado' ? `<button class="sm" data-qc-ch="${x.id}">Rechamar</button><button class="sm" data-qc-ini="${x.id}">Iniciar atendimento</button><button class="sm" data-qc-aus="${x.id}">Não apareceu</button>` : ''}${x.situacao === 'ausente' ? `<button class="sm" data-qc-vol="${x.id}">Voltar à fila</button>` : ''}${['aguardando', 'chamado', 'ausente'].includes(x.situacao) && mdPodeEmitir() ? `<button class="sm" data-qc-cn="${x.id}">Cancelar</button>` : ''}</div>`],
+    ['', (x) => !qcPode() ? '' : `<div class="actions">${['aguardando', 'ausente'].includes(x.situacao) ? `<button class="sm" data-qc-ch="${x.id}">Chamar</button>` : ''}${x.situacao === 'chamado' ? `<button class="sm" data-qc-ch="${x.id}">Rechamar</button><button class="sm" data-qc-ini="${x.id}">Iniciar atendimento</button><button class="sm" data-qc-aus="${x.id}">Não apareceu</button>` : ''}${x.situacao === 'ausente' ? `<button class="sm" data-qc-vol="${x.id}">Voltar à fila</button>` : ''}${['aguardando', 'ausente'].includes(x.situacao) && x.motivo_prioridade !== 'idoso_80' && mdPodeEmitir() ? `<button class="sm" data-qc-pr="${x.id}">Prioridade</button>` : ''}${['aguardando', 'chamado', 'ausente'].includes(x.situacao) && mdPodeEmitir() ? `<button class="sm" data-qc-cn="${x.id}">Cancelar</button>` : ''}</div>`],
   ], r.senhas) : '<p class="muted">Nenhuma senha hoje.</p>';
   const acao = (attr, fn) => document.querySelectorAll(`#qcList [${attr}]`).forEach((x) => x.onclick = run(async () => { await fn(x.getAttribute(attr)); loadQueue(); }));
   acao('data-qc-ch', async (id) => { const q = await api('POST', `/queue/tickets/${id}/call`, sel.value ? { sala_id: sel.value } : {}); toast(`${q.senha} chamada para ${q.chamada.sala}`); });
@@ -6530,14 +6530,22 @@ const loadQueue = run(async () => {
   acao('data-qc-aus', (id) => api('POST', `/queue/tickets/${id}/absent`, {}));
   acao('data-qc-vol', (id) => api('POST', `/queue/tickets/${id}/requeue`, {}));
   acao('data-qc-cn', async (id) => { const f = await ask('Cancelar senha', '', [{ name: 'motivo', label: 'Motivo', required: true }]); if (f) await api('POST', `/queue/tickets/${id}/cancel`, f); });
+  acao('data-qc-pr', async (id) => {
+    const f = await ask('Atendimento prioritário', '<p class="small">Lei 10.048/2000. A senha mantém o número e passa à frente de quem não é prioritário.</p>', [{ name: 'prioridade', label: 'Motivo', options: QC_PRIO.slice(1) }]);
+    if (f) { const q = await api('POST', `/queue/tickets/${id}/priority`, f); toast(`${q.senha}: prioridade registrada`); }
+  });
   if (state.me?.papel === 'admin') {
     const p = await api('GET', '/queue/panels');
     const nomeSala = (id) => salas.find((x) => x.id === id)?.nome ?? id;
     $('#qcPaineis').innerHTML = p.paineis.length ? table([
-      ['Painel', (x) => `<b>${esc(x.nome)}</b><div class="sub">${x.salas.length ? x.salas.map((y) => esc(nomeSala(y))).join(', ') : 'todas as salas'} · ${x.mostrar_nome ? 'senha e nome' : 'só a senha'}</div>`],
+      ['Painel', (x) => `<b>${esc(x.nome)}</b><div class="sub">${x.salas.length ? x.salas.map((y) => esc(nomeSala(y))).join(', ') : 'todas as salas'} · ${x.mostrar_nome ? 'senha e nome' : 'só a senha'}${x.chegada_pelo_portal ? ' · QR da chegada' : ''}</div>`],
       ['Situação', (x) => x.revogado ? badge('revogado') : badge('ativo')],
-      ['', (x) => x.revogado ? '' : `<button class="sm" data-qc-rv="${x.id}">Revogar</button>`],
+      ['', (x) => x.revogado ? '' : `<div class="actions"><button class="sm" data-qc-qr="${x.id}" data-ativo="${x.chegada_pelo_portal ? '1' : ''}">${x.chegada_pelo_portal ? 'Tirar o QR da chegada' : 'Mostrar o QR da chegada'}</button><button class="sm" data-qc-rv="${x.id}">Revogar</button></div>`],
     ], p.paineis) : '<p class="muted">Nenhum painel.</p>';
+    document.querySelectorAll('#qcPaineis [data-qc-qr]').forEach((x) => x.onclick = run(async () => {
+      await api('POST', `/queue/panels/${x.dataset.qcQr}/self-checkin`, { ativo: !x.dataset.ativo });
+      toast(x.dataset.ativo ? 'QR da chegada retirado da TV' : 'A TV passa a mostrar o QR da chegada'); loadQueue();
+    }));
     document.querySelectorAll('#qcPaineis [data-qc-rv]').forEach((x) => x.onclick = run(async () => {
       if (!confirm('Revogar o painel? A TV que usa este link para de funcionar.')) return;
       await api('POST', `/queue/panels/${x.dataset.qcRv}/revoke`, {}); loadQueue();
@@ -6566,9 +6574,10 @@ $('#qcNovoPainel').onclick = run(async () => {
   const f = await ask('Novo painel de TV', '<p class="small">O link abre na TV sem login e se atualiza sozinho. Copie agora: ele não aparece de novo.</p>', [
     { name: 'nome', label: 'Nome (ex.: TV da recepção, térreo)', required: true },
     { name: 'salas', label: 'Salas (nenhuma marcada = todas)', type: 'checks', options: salas.map((x) => [x.id, x.nome]) },
-    { name: 'mostrar_nome', label: 'O que aparece na TV', options: [['nao', 'Só a senha e a sala'], ['sim', 'Senha, sala, primeiro nome e inicial do sobrenome']] }]);
+    { name: 'mostrar_nome', label: 'O que aparece na TV', options: [['nao', 'Só a senha e a sala'], ['sim', 'Senha, sala, primeiro nome e inicial do sobrenome']] },
+    { name: 'chegada', label: 'Chegada pelo portal', options: [['nao', 'Não mostrar o QR'], ['sim', 'Mostrar o QR: o paciente lê com o celular e pega a senha']] }]);
   if (!f) return;
-  const p = await api('POST', '/queue/panels', { nome: f.nome, salas: f.salas, mostrar_nome: f.mostrar_nome === 'sim' });
+  const p = await api('POST', '/queue/panels', { nome: f.nome, salas: f.salas, mostrar_nome: f.mostrar_nome === 'sim', chegada_pelo_portal: f.chegada === 'sim' });
   await ask('Link do painel', `<p class="small">Abra este link no navegador da TV (tela cheia). Ele não aparece de novo.</p><p><code>${esc(p.link)}</code></p>`, []);
   loadQueue();
 });
