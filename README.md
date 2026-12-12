@@ -204,6 +204,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
   - A sala chama o próximo pela prioridade e depois pelo horário marcado; dá para rechamar, marcar quem não apareceu e iniciar o atendimento junto com o agendamento.
   - A TV da recepção abre `/painel/<token>` sem login e sem script: mostra a senha e a sala, com o nome abreviado opcional, e se atualiza sozinha.
   - A tela mede a espera, e no portal o paciente vê a senha. Ver ADR-099.
+- **Chegada por QR code:** a TV do painel (se o admin ligar) mostra um QR e um código de 6 letras que mudam a cada 5 minutos; o paciente lê com o celular e pega a senha pelo portal.
+  - Vale para os agendamentos de hoje, de 2 h antes do horário até o fim; sem sessão, o código fica guardado e volta depois do link do WhatsApp.
+  - Prioridade pelo portal só pela idade; os outros motivos a recepção marca na senha. Ver ADR-104.
 - **Questionário pré-consulta:** o paciente responde pelo portal, nos 30 dias antes do agendamento, o motivo da consulta, os remédios, as alergias, as doenças e os hábitos; sem portal, a recepção responde com ele.
   - A lista do dia confere com o prontuário e alerta: alergia informada que não está registrada, "não sei" ou "não tenho" com alergia no prontuário.
   - Na revisão (recepção ou farmácia), as alergias novas vão ao prontuário com categoria e gravidade, ou fica registrado que o paciente nega alergias; revisado, o questionário trava. Ver ADR-100.
@@ -213,6 +216,9 @@ Abra a URL da API no navegador e entre com uma chave de `recepcao`, `farmacia`, 
 - **Pedido de exames:** a recepção emite a solicitação (`PEX-AAAA-NNNNNN`) do atendimento, no dia ou no seguinte, em nome do médico, com a indicação clínica, o CID opcional e a marca de urgente.
   - Exames do hospital (do cadastro, com o preparo na guia) e de fora; o agendamento do exame a partir da emissão cumpre o item, e o pedido fica pendente, agendado, realizado ou só de fora.
   - Texto congelado, cancelamento com motivo, conferência em `/verificar` com os exames (sem indicação nem CID) e o portal com a guia e o link para marcar. Ver ADR-102.
+- **Relatório médico:** a recepção emite o relatório (`REL-AAAA-NNNNNN`) do atendimento, até 30 dias depois, em nome do médico, para perícia/INSS, escola, trabalho ou outro destinatário.
+  - Quadro clínico, tratamento e conclusão; o CID só com a autorização expressa do paciente. Um válido por atendimento e finalidade.
+  - Texto congelado, cancelamento com motivo, conferência em `/verificar` com a finalidade e o médico (sem texto nem CID) e o portal. Ver ADR-103.
 - **Glosas:** o faturamento registra a glosa do demonstrativo (total ou parcial) num atendimento faturado de convênio,
   recorre dentro do prazo (30 dias por padrão) e registra a decisão da operadora (revertida, mantida ou parcial) ou
   aceita a glosa. Painel com glosado, recuperado, perdido e em disputa por convênio e categoria. Ver ADR-014.

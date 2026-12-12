@@ -249,13 +249,16 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Retorno programado: registro no atendimento, situação pela agenda, aviso e busca ativa pelo WhatsApp (8h–20h, pg_cron), marcação pelo portal → [[ADR-098 Retorno programado]]
 - [ ] Em produção, conferir o job `ligasystem-retornos` no pg_cron e combinar com o LigaZap a resposta ao `follow_up.due`
 - [x] Painel de chamada: senha na chegada com prioridade legal, chamada por sala, TV sem login e sem script, espera medida, senha no portal → [[ADR-099 Painel de chamada]]
-- [ ] Em produção, o admin cria o painel da TV da recepção (aba Chamada → Painéis de TV); avaliar o totem ou QR code de autoatendimento na chegada
+- [ ] Em produção, o admin cria o painel da TV da recepção (aba Chamada → Painéis de TV)
 - [x] Questionário pré-consulta: resposta pelo portal (30 dias antes) ou pela recepção, conferência das alergias com o prontuário e revisão que as registra → [[ADR-100 Questionário pré-consulta]]
 - [ ] Em produção, combinar com o LigaZap um lembrete com o link do portal para responder o questionário; avaliar perguntas por especialidade
 - [x] Encaminhamento: guia interna (situação pela agenda, prazo pela prioridade) e externa (contrarreferência), conferência em /verificar e portal → [[ADR-101 Encaminhamento]]
 - [ ] Em produção, conferir que cada especialidade que recebe encaminhamento tem a consulta (primeira consulta) ativa no cadastro e acompanhar os atrasados na aba Encaminhamentos
 - [x] Pedido de exames: exames do hospital (situação pela agenda, preparo na guia) e de fora, conferência em /verificar com os exames e portal → [[ADR-102 Pedido de exames]]
 - [ ] Em produção, conferir o tipo (exame) e o preparo dos procedimentos de exame no cadastro; avaliar um lembrete pelo WhatsApp para o exame pedido e ainda não marcado
+- [x] Relatório médico: perícia/INSS, escola, trabalho ou outro; CID só com autorização; conferência em /verificar sem texto nem CID e portal → [[ADR-103 Relatório médico]]
+- [x] Chegada por QR code: código da TV que muda a cada 5 min, senha pelo portal, prioridade da idade e o resto pela recepção → [[ADR-104 Chegada por QR code]]
+- [ ] Em produção, ligar o QR da chegada na TV da recepção (aba Chamada → Painéis de TV) e avisar os pacientes; avaliar com o LigaZap mandar o link do portal no lembrete do dia
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos
