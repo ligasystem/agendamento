@@ -259,6 +259,8 @@ Agendamento oncológico inspirado no Philips Tasy. Cobre Consultas, Exames, Mapa
 - [x] Relatório médico: perícia/INSS, escola, trabalho ou outro; CID só com autorização; conferência em /verificar sem texto nem CID e portal → [[ADR-103 Relatório médico]]
 - [x] Chegada por QR code: código da TV que muda a cada 5 min, senha pelo portal, prioridade da idade e o resto pela recepção → [[ADR-104 Chegada por QR code]]
 - [ ] Em produção, ligar o QR da chegada na TV da recepção (aba Chamada → Painéis de TV) e avisar os pacientes; avaliar com o LigaZap mandar o link do portal no lembrete do dia
+- [x] Diário de sintomas: relato pelo portal ou telefone, alarme por regra (febre após a quimio), fila da equipe com prazo e conduta → [[ADR-105 Diário de sintomas]]
+- [ ] Em produção, validar as regras de alarme e os prazos (1 h e 24 h) com a enfermagem/oncologia antes de divulgar; definir quem vigia a aba Sintomas fora do horário; avaliar com o LigaZap o aviso do alerta urgente ao plantão
 - [ ] Em produção, antes de fevereiro: completar o CPF (ou o responsável financeiro) dos particulares na aba DMED, gerar o arquivo do ano e importar no PGD Dmed
 - [ ] Avaliar como documentar e publicar as APIs para as clínicas clientes (referência guardada) → [[Documentação de API para clientes]]
 - [ ] Em produção, cadastrar o CNES (Convênios → Dados TISS do hospital), o registro ANS e o código do prestador de cada convênio, e o CBO dos médicos

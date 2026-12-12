@@ -62,6 +62,7 @@ import * as pre from '../services/preConsulta.js';
 import * as encm from '../services/encaminhamentos.js';
 import * as pex from '../services/pedidoExames.js';
 import * as rlm from '../services/relatorioMedico.js';
+import * as ds from '../services/diarioSintomas.js';
 import * as ret from '../services/retencoes.js';
 import * as car from '../services/cartoes.js';
 import * as vad from '../services/vendasAdquirente.js';
@@ -1607,6 +1608,25 @@ api.post('/queue/tickets/:id/priority', allow('recepcao'), h(async (req, res) =>
 api.post('/queue/panels/:id/revoke', allow('admin'), h(async (req, res) => {
   const id = uuidParam(req);
   res.json(await tx(req, (db) => ch.revogarPainel(db, req.ctx, id)));
+}));
+
+// ---------------------------------------------------------------- diário de sintomas (ADR-105)
+api.get('/symptom-reports', allow(...STAFF), h(async (req, res) => {
+  const q = ds.listaSchema.parse(req.query);
+  res.json(await tx(req, (db) => ds.listar(db, q)));
+}));
+api.post('/symptom-reports', allow(...FRENTE), h(async (req, res) => {
+  const b = ds.relatoEquipeSchema.parse(req.body);
+  res.status(201).json(await tx(req, (db) => ds.relatarPelaEquipe(db, req.ctx, b)));
+}));
+api.get('/symptom-reports/:id', allow(...STAFF), h(async (req, res) => {
+  const id = uuidParam(req);
+  res.json(await tx(req, (db) => ds.ver(db, id)));
+}));
+api.post('/symptom-reports/:id/contact', allow(...FRENTE), h(async (req, res) => {
+  const id = uuidParam(req);
+  const b = ds.contatoSchema.parse(req.body);
+  res.json(await tx(req, (db) => ds.registrarContato(db, req.ctx, id, b)));
 }));
 
 // ---------------------------------------------------------------- retorno programado (ADR-098)

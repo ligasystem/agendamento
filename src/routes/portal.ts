@@ -5,6 +5,7 @@
  *  - POST /portal/{confirmar,cancelar}/:id, /portal/consentimento, /portal/pedido, /portal/sair → com token anti-CSRF.
  *  - GET /portal/marcar, POST /portal/marcar e /portal/fila → autoagendamento de consulta e exame (ADR-095).
  *  - GET /portal/chegada?c=... (QR da TV) e POST /portal/chegada → a senha do painel de chamada (ADR-104).
+ *  - GET/POST /portal/sintomas → diário de sintomas depois da quimio, com o aviso de alarme (ADR-105).
  * As mensagens de volta vão por código fixo na URL (?m=...), nunca por texto livre.
  */
 import express, { type Request, type Response } from 'express';
@@ -22,6 +23,7 @@ import * as encm from '../services/encaminhamentos.js';
 import * as pex from '../services/pedidoExames.js';
 import * as rlm from '../services/relatorioMedico.js';
 import * as ch from '../services/chamada.js';
+import * as ds from '../services/diarioSintomas.js';
 import { corpoDocumento, corpoFechado } from './assinar.js';
 
 export const portalRouter = express.Router();
@@ -55,6 +57,17 @@ function senhasHoje(ss: Awaited<ReturnType<typeof portal.painel>>['senhas']) {
     ausente: 'Você foi chamado e não apareceu. Fale com a recepção.' };
   return ativas.map((q) => `<div class="card ${q.situacao === 'chamado' ? 'ok' : q.situacao === 'ausente' ? 'aviso' : ''}"><div class="muted">Sua senha de hoje · ${esc(q.procedimento)}</div>
 <div style="font-size:2.4rem;font-weight:800;letter-spacing:.04em">${esc(q.senha)}</div><div><b>${esc(q.sala)}</b></div><div class="muted">${esc(SIT[q.situacao])}</div></div>`).join('');
+}
+/** Diário de sintomas (ADR-105): o atalho e os últimos relatos, com o que a equipe fez. */
+function sintomasDoPortal(sd: Awaited<ReturnType<typeof portal.painel>>['sintomas'], tz: string) {
+  if (!sd.pode && !sd.relatos.length) return '';
+  const hora = (d: Date | string) => new Date(d).toLocaleString('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const sit = (r: (typeof sd.relatos)[number]) => r.alerta === 'tratado' ? `a equipe registrou o contato em ${hora(r.contato_em!)}`
+    : r.severidade === 'urgente' ? 'sinal de alarme: a equipe vai ligar em até 1 hora' : r.severidade === 'moderado' ? 'a equipe vai ligar em até 24 horas' : 'registrado';
+  return `<h2>Como você está?</h2><div class="card"><p>Depois da quimioterapia, conte para a equipe como você está: febre, enjoo, diarreia, feridas na boca, falta de ar.</p>
+${sd.pode ? '<p><a href="/portal/sintomas">Registrar sintomas</a></p>' : ''}${sd.relatos.map((r) => `<div style="border-top:1px solid #e3e8ec;padding:8px 0"><b>${esc(hora(r.em))}</b> · ${esc(sit(r))}
+<div class="muted">${esc([r.temperatura !== null ? `${String(r.temperatura).replace('.', ',')} °C` : '', ...r.sintomas].filter(Boolean).join(', ') || 'sem sintomas')}</div></div>`).join('')}
+<p class="muted">Em emergência (falta de ar forte, sangramento, desmaio), não espere: vá ao pronto atendimento ou ligue 192.</p></div>`;
 }
 /** Retornos programados ainda sem agendamento (ADR-098): marcar pelo portal quando o procedimento permite. */
 function retornosAbertos(rs: Awaited<ReturnType<typeof portal.painel>>['retornos']) {
@@ -108,6 +121,10 @@ const MSG: Record<string, [string, boolean]> = {
   agendado: ['Agendamento marcado! Ele já aparece abaixo, com o preparo. Você também recebe a confirmação pelo WhatsApp.', false],
   fila: ['Você entrou na fila de espera. Quando abrir um horário, o hospital avisa pelo WhatsApp.', false],
   chegada: ['Chegada confirmada! Sua senha está abaixo: acompanhe a chamada pela TV.', false],
+  sintomas_ok: ['Sintomas registrados. Obrigado! A equipe vê o seu relato na próxima consulta.', false],
+  sintomas_moderado: ['Sintomas registrados. A equipe vai ligar para você em até 24 horas. Se piorar, ligue para o hospital ou vá ao pronto atendimento.', true],
+  sintomas_urgente: ['ATENÇÃO: o que você relatou é um sinal de alarme. A equipe vai ligar em até 1 hora. Se piorar ou se não receber a ligação, vá agora ao pronto atendimento.', true],
+  LIMITE_DE_RELATOS: ['Muitos relatos em 24 horas. Se piorou, ligue para o hospital ou vá ao pronto atendimento.', true],
   CODIGO_CHEGADA_INVALIDO: ['Código vencido ou errado. Leia de novo o QR da TV do hospital (ele muda a cada 5 minutos).', true],
   CEDO_DEMAIS: ['Ainda é cedo: a chegada pelo portal abre 2 horas antes do horário marcado.', true],
   HORARIO_PASSOU: ['O horário desse agendamento já passou. Fale com a recepção.', true],
@@ -291,7 +308,7 @@ ${f('consentimento', `<input type="hidden" name="finalidade" value="${esc(c.fina
   pagina(res, 200, 'Portal do paciente', `<div class="topo"><div><p class="muted">${esc(s.ctx.tenantName)}</p><h1>Olá, ${esc(s.paciente.nome.split(' ')[0])}</h1>
 <p class="muted">Prontuário ${esc(s.paciente.prontuario)} · link válido até ${esc(dia(s.vence_em, tz))}</p></div>${f('sair', '<button type="submit" class="sec">Sair</button>')}</div>
 ${msg}${p.documentos.length ? `<h2>Documentos para assinar</h2>${p.documentos.map((d) => `<div class="card aviso"><div class="topo"><div><b>${esc(d.titulo)}</b>
-<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}${p.chegadas.length ? chegadaForm(p.chegadas, csrf, tz) : ''}${senhasHoje(p.senhas)}${retornosAbertos(p.retornos)}<div class="topo"><h2>Próximos agendamentos</h2><a href="/portal/marcar" style="margin-top:28px">+ Marcar consulta ou exame</a></div>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}${p.atestados.length ? `<h2>Atestados e declarações</h2><div class="card"><table>${p.atestados.map((d) => `<tr><td><b>${esc(atd.TITULO[d.tipo as keyof typeof atd.TITULO])}</b>${d.acompanhante ? ` · acompanhante ${esc(d.acompanhante)}` : ''}<div class="muted">${esc(d.codigo)} · ${esc(dia(d.emitido_em, tz))}</div></td><td class="v"><a href="/portal/atestado/${d.id}">Ver e imprimir</a></td></tr>`).join('')}</table></div>` : ''}${p.receitas.length ? `<h2>Receitas (12 meses)</h2><div class="card"><table>${p.receitas.map((r) => `<tr><td><b>${esc(rec.TITULO[r.tipo])}</b> · ${r.itens} item(ns)<div class="muted">${esc(r.codigo)} · ${esc(dia(r.emitida_em, tz))}${r.validade ? ` · ${r.situacao === 'vencida' ? 'vencida em' : 'válida até'} ${esc(r.validade.split('-').reverse().join('/'))}` : ''}</div></td><td class="v"><a href="/portal/receita/${r.id}">Ver e imprimir</a></td></tr>`).join('')}</table><p class="muted">A receita de controle especial e a de antimicrobiano valem com a assinatura do médico no papel, nas duas vias.</p></div>` : ''}${relatoriosDoPortal(p.relatorios, tz)}${encaminhamentosDoPortal(p.encaminhamentos, tz)}${pedidosDoPortal(p.pedidosExames, tz)}<h2>Financeiro</h2>${fin}
+<div class="muted">${esc(d.codigo)}${d.agendamento ? ` · agendamento ${esc(d.agendamento)}` : ''}</div></div><a href="/portal/documento/${d.id}">Ler e assinar</a></div></div>`).join('')}` : ''}${p.chegadas.length ? chegadaForm(p.chegadas, csrf, tz) : ''}${senhasHoje(p.senhas)}${sintomasDoPortal(p.sintomas, tz)}${retornosAbertos(p.retornos)}<div class="topo"><h2>Próximos agendamentos</h2><a href="/portal/marcar" style="margin-top:28px">+ Marcar consulta ou exame</a></div>${prox}${cancelNota}<h2>Atendimentos e laudos (12 meses)</h2>${hist}${p.atestados.length ? `<h2>Atestados e declarações</h2><div class="card"><table>${p.atestados.map((d) => `<tr><td><b>${esc(atd.TITULO[d.tipo as keyof typeof atd.TITULO])}</b>${d.acompanhante ? ` · acompanhante ${esc(d.acompanhante)}` : ''}<div class="muted">${esc(d.codigo)} · ${esc(dia(d.emitido_em, tz))}</div></td><td class="v"><a href="/portal/atestado/${d.id}">Ver e imprimir</a></td></tr>`).join('')}</table></div>` : ''}${p.receitas.length ? `<h2>Receitas (12 meses)</h2><div class="card"><table>${p.receitas.map((r) => `<tr><td><b>${esc(rec.TITULO[r.tipo])}</b> · ${r.itens} item(ns)<div class="muted">${esc(r.codigo)} · ${esc(dia(r.emitida_em, tz))}${r.validade ? ` · ${r.situacao === 'vencida' ? 'vencida em' : 'válida até'} ${esc(r.validade.split('-').reverse().join('/'))}` : ''}</div></td><td class="v"><a href="/portal/receita/${r.id}">Ver e imprimir</a></td></tr>`).join('')}</table><p class="muted">A receita de controle especial e a de antimicrobiano valem com a assinatura do médico no papel, nas duas vias.</p></div>` : ''}${relatoriosDoPortal(p.relatorios, tz)}${encaminhamentosDoPortal(p.encaminhamentos, tz)}${pedidosDoPortal(p.pedidosExames, tz)}<h2>Financeiro</h2>${fin}
 <h2>Privacidade (LGPD)</h2><p class="muted">Avisos essenciais (confirmação, preparo, laudo) chegam sempre. Aqui você escolhe o resto.</p>${cons}${peds}
 <details class="card"><summary>Fazer um pedido sobre os meus dados</summary>${f('pedido', `<label>Pedido</label><select name="tipo">${tipos}</select>
 <label>Detalhes</label><textarea name="detalhes" rows="4" required minlength="5" maxlength="2000"></textarea><button type="submit">Enviar pedido</button>`)}</details>`);
@@ -323,6 +340,28 @@ acao('/chegada', async (db, s, req) => {
   const b = ch.chegadaPortalSchema.safeParse(req.body);
   if (!b.success) throw new AppError(422, 'CODIGO_CHEGADA_INVALIDO', 'código');
   await ch.chegadaPortal(db, s.ctx, s.paciente.id, b.data); return 'chegada';
+});
+
+// Diário de sintomas (ADR-105)
+const opcoesGrau = (sel = 0) => ds.GRAUS.map((g, i) => `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(g[0].toUpperCase() + g.slice(1))}</option>`).join('');
+portalRouter.get('/sintomas', (req, res) => comSessao(req, res, async (db, s, tok) => {
+  if (!(await ds.podeRelatar(db, s.paciente.id))) return void simples(res, 404, 'Diário de sintomas', 'O diário de sintomas é para quem está em quimioterapia. Fale com a equipe.');
+  pagina(res, 200, 'Diário de sintomas', `<p><a href="/portal/">← Voltar ao portal</a></p><h1>Como você está?</h1>
+<div class="card aviso">Em emergência (falta de ar forte, sangramento, desmaio), não espere: vá ao pronto atendimento ou ligue 192.</div>
+<form method="post" action="/portal/sintomas" class="card"><input type="hidden" name="csrf" value="${csrfDe(tok)}">
+<label for="temperatura">Temperatura (se mediu), em °C</label><input type="text" id="temperatura" name="temperatura" inputmode="decimal" maxlength="4" placeholder="ex.: 37,5">
+${(Object.keys(ds.SINTOMAS) as ds.Sintoma[]).map((k) => `<label for="g_${k}">${esc(ds.SINTOMAS[k])}</label><select id="g_${k}" name="g_${k}">${opcoesGrau()}</select>`).join('')}
+<label for="observacao">Quer contar mais alguma coisa? (opcional)</label><textarea id="observacao" name="observacao" rows="3" maxlength="1000"></textarea>
+<button type="submit">Enviar para a equipe</button></form>`);
+}));
+acao('/sintomas', async (db, s, req) => {
+  const b = req.body ?? {};
+  const t = String(b.temperatura ?? '').trim().replace(',', '.');
+  const r = await ds.relatarPeloPortal(db, s.ctx, s.paciente.id, ds.relatoSchema.parse({
+    itens: (Object.keys(ds.SINTOMAS) as ds.Sintoma[]).map((k) => ({ sintoma: k, grau: Number(b[`g_${k}`] ?? 0) })),
+    temperatura: t ? Number(t) : undefined, observacao: String(b.observacao ?? '').trim() || undefined,
+  }));
+  return r.severidade === 'urgente' ? 'sintomas_urgente' : r.severidade === 'moderado' ? 'sintomas_moderado' : 'sintomas_ok';
 });
 
 // Chegada pelo QR da TV (ADR-104): com sessão, mostra os agendamentos de hoje; sem sessão, guarda o código e pede o link.

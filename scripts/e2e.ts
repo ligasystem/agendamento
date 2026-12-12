@@ -7000,6 +7000,97 @@ async function main() {
       const cqAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity IN ('queue_ticket','call_panel') AND (action IN ('prioridade','chegada_desligada') OR diff->>'canal' = 'portal')`)).map((e: any) => e.action);
       check('auditoria: chegada pelo portal, prioridade e chegada desligada', ['chegada', 'prioridade', 'chegada_desligada'].every((x) => cqAud.includes(x)), cqAud);
     })();
+
+    await (async () => {
+      section('98zx. Diário de sintomas: alarme pela regra (febre após a quimio), contato da equipe, portal');
+      const QT = '70000000-0000-4000-8000-000000000030';
+      const sdA = await ptPac('Lúcia Sintoma Prado', '+5511988887851', 'SD-E2E-A', '1960-07-07');
+      const sdB = await ptPac('Mário Sintoma Rocha', null, 'SD-E2E-B', '1970-08-08');
+      const sdC = await ptPac('Nina Sintoma Costa', null, 'SD-E2E-C', '1980-09-09');
+      const [sdCad] = await q1(`SELECT id, room_id FROM chairs WHERE tenant_id = $1 ORDER BY id LIMIT 1`, [T1]);
+      const sdAg = async (pac: string, status: string, desloc: string) => (await q1(
+        `INSERT INTO appointments (tenant_id, protocol, type, subtype, status, patient_id, procedure_id, room_id, chair_id, start_at, end_at, source, created_by)
+         VALUES ($1, next_protocol(), 'medicacao', 'infusao', $2, $3, $4, $5, $6, now() + $7::interval, now() + $7::interval + interval '2 hours', 'recepcao', 'e2e')
+         RETURNING id, protocol`, [T1, status, pac, QT, sdCad.room_id, sdCad.id, desloc]))[0] as { id: string; protocol: string };
+      const qA = await sdAg(sdA, 'realizado', '-5 days'); await sdAg(sdA, 'realizado', '-40 days');
+      await sdAg(sdB, 'agendado', '61 days 3 hours');
+      const zero = ['nausea', 'vomito', 'diarreia', 'constipacao', 'mucosite', 'dor', 'fadiga', 'falta_de_ar', 'sangramento', 'apetite'].map((sintoma) => ({ sintoma, grau: 0 }));
+      const com = (g: Record<string, number>) => zero.map((i) => ({ ...i, grau: g[i.sintoma] ?? 0 }));
+      const sdP = (b: any, k: Parameters<typeof call>[0] = 'recepcao') => call(k, 'POST', '/api/v1/symptom-reports', b);
+      check('permissões e validação: faturamento 403; sintoma repetido, temperatura 50 → 400; prontuário inexistente → 404',
+            (await sdP({ prontuario: 'SD-E2E-A', itens: zero }, 'faturamento')).status === 403
+            && (await sdP({ prontuario: 'SD-E2E-A', itens: [{ sintoma: 'dor', grau: 1 }, { sintoma: 'dor', grau: 2 }] })).status === 400
+            && (await sdP({ prontuario: 'SD-E2E-A', itens: zero, temperatura: 50 })).status === 400
+            && (await sdP({ prontuario: 'SD-E2E-NAO', itens: zero })).status === 404);
+      const febreA = await sdP({ prontuario: 'SD-E2E-A', itens: com({ nausea: 1 }), temperatura: 38.2 }, 'farmacia');
+      const febreB = await sdP({ prontuario: 'SD-E2E-B', itens: zero, temperatura: 38.2 });
+      const arA = await sdP({ prontuario: 'SD-E2E-A', itens: com({ falta_de_ar: 3 }) });
+      const nauA = await sdP({ prontuario: 'SD-E2E-A', itens: com({ nausea: 3, diarreia: 2 }) });
+      const levA = await sdP({ prontuario: 'SD-E2E-A', itens: com({ nausea: 1 }), temperatura: 36.8 });
+      const prazoMin = (r: any) => Math.round((new Date(r.alerta.prazo).getTime() - new Date(r.relatado_em).getTime()) / 60_000);
+      check('febre 5 dias após a quimio → URGENTE (neutropenia febril), prazo 1 h; a mesma febre sem quimio recente → moderado, 24 h',
+            febreA.status === 201 && febreA.body.severidade === 'urgente' && febreA.body.quimio?.dias_depois === 5 && febreA.body.quimio?.protocolo === qA.protocol
+            && febreA.body.motivos[0].includes('neutropenia febril') && prazoMin(febreA.body) === 60 && febreA.body.alerta.situacao === 'aberto'
+            && febreB.body.severidade === 'moderado' && febreB.body.quimio === null && febreB.body.motivos[0] === 'Febre de 38,2 °C' && prazoMin(febreB.body) === 1440,
+            { a: febreA.body, b: febreB.body.motivos });
+      check('falta de ar grave → urgente; enjoo grave e diarreia moderada → moderado com os dois motivos; leve e sem febre → sem alarme, sem alerta',
+            arA.body.severidade === 'urgente' && nauA.body.severidade === 'moderado' && nauA.body.motivos.length === 2
+            && levA.body.severidade === 'sem_alarme' && levA.body.alerta === null && levA.body.motivos.length === 0, { ar: arA.body.motivos, nau: nauA.body.motivos });
+
+      // fila da equipe e contato
+      await q1(`INSERT INTO symptom_reports (tenant_id, patient_id, channel, items, severity, alarm_reasons, due_at, reported_by, reported_at)
+                VALUES ($1, $2, 'equipe', $3, 'moderado', '{"Dor grave"}', now() - interval '1 hour', 'e2e', now() - interval '25 hours')`, [T1, sdB, JSON.stringify(com({ dor: 3 }))]);
+      const fila = (await call('faturamento', 'GET', '/api/v1/symptom-reports?busca=SD-E2E-A')).body;
+      const todosB = (await call('recepcao', 'GET', '/api/v1/symptom-reports?situacao=todos&busca=sd-e2e-b')).body;
+      check('fila: alertas a tratar com os urgentes primeiro (o leve não entra); contagem com o fora do prazo', fila.relatos.length === 3
+            && fila.relatos[0].severidade === 'urgente' && fila.relatos[2].severidade === 'moderado' && !fila.relatos.some((x: any) => x.id === levA.body.id)
+            && fila.contagem.urgentes === 2 && fila.contagem.atrasados === 1 && todosB.relatos.some((x: any) => x.alerta?.situacao === 'atrasado'), fila.contagem);
+      const ct = (id: string, k: Parameters<typeof call>[0] = 'farmacia') => call(k, 'POST', `/api/v1/symptom-reports/${id}/contact`, { desfecho: 'pronto_atendimento', nota: 'Orientada a ir ao PA agora; hemograma de urgência' });
+      const c1 = await ct(febreA.body.id);
+      check('contato: faturamento 403; registra a conduta; de novo → 409; relato sem alarme → 422', (await ct(febreA.body.id, 'faturamento')).status === 403
+            && c1.status === 200 && c1.body.alerta.situacao === 'tratado' && c1.body.alerta.contato.desfecho === 'pronto_atendimento'
+            && (await ct(febreA.body.id)).body?.erro?.codigo === 'JA_TRATADO' && (await ct(levA.body.id)).body?.erro?.codigo === 'SEM_ALERTA');
+      const trava = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [T1]);
+        try { await c.query(`UPDATE symptom_reports SET temperature = 36.5 WHERE id = $1`, [arA.body.id]); return 'alterou'; }
+        catch (e: any) { return e.message as string; } finally { await c.query('ROLLBACK'); } } finally { c.release(); } })();
+      check('o banco recusa alterar o relato gravado', trava.includes('não pode ser alterado'), trava);
+
+      // portal
+      const entrar = async (pront: string, nasc: string) => {
+        const lk = (await call('recepcao', 'POST', '/api/v1/portal/links', { prontuario: pront, enviar_link: false })).body.link as string;
+        const r = await fetch(`${BASE}/portal/l/${lk.split('/portal/l/')[1]}`, { method: 'POST', redirect: 'manual', body: `nascimento=${nasc}`, headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+        return `lsportal=${(r.headers.get('set-cookie') ?? '').match(/lsportal=([A-Za-z0-9_-]{32})/)?.[1] ?? ''}`;
+      };
+      const ckA = await entrar('SD-E2E-A', '1960-07-07');
+      const homeA = await (await fetch(`${BASE}/portal/`, { headers: { cookie: ckA } })).text();
+      const form = await fetch(`${BASE}/portal/sintomas`, { headers: { cookie: ckA } }), formHtml = await form.text();
+      const csrf = formHtml.match(/name="csrf" value="([^"]+)"/)?.[1] ?? '';
+      check('portal: "Como você está?" com os relatos e o contato registrado; formulário com os 10 sintomas e a temperatura', homeA.includes('Como você está?')
+            && homeA.includes('/portal/sintomas') && homeA.includes('a equipe registrou o contato') && form.status === 200
+            && (formHtml.match(/<select id="g_/g) ?? []).length === 10 && formHtml.includes('name="temperatura"') && formHtml.includes('192'), homeA.slice(0, 200));
+      const enviar = async (b: Record<string, string>) => {
+        const r = await fetch(`${BASE}/portal/sintomas`, { method: 'POST', redirect: 'manual', body: new URLSearchParams(b).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: ckA } });
+        return r.status === 303 ? (r.headers.get('location') ?? '').replace('/portal/?m=', '') : `HTTP ${r.status}`;
+      };
+      const e1 = await enviar({ csrf, temperatura: '38,5', g_nausea: '1' });
+      const [pr] = await q1(`SELECT channel, reported_by, temperature, severity FROM symptom_reports WHERE patient_id = $1 AND channel = 'portal'`, [sdA]);
+      const homeA2 = await (await fetch(`${BASE}/portal/?m=${e1}`, { headers: { cookie: ckA } })).text();
+      check('portal: febre 38,5 após a quimio → aviso de urgência (pronto atendimento se piorar); gravado pelo portal; sem CSRF → 403; temperatura inválida → erro',
+            e1 === 'sintomas_urgente' && pr?.channel === 'portal' && pr.reported_by.includes('portal do paciente') && Number(pr.temperature) === 38.5 && pr.severity === 'urgente'
+            && homeA2.includes('sinal de alarme') && homeA2.includes('pronto atendimento') && await enviar({ temperatura: '37' }) === 'HTTP 403'
+            && await enviar({ csrf, temperatura: '99' }) === 'VALIDACAO', { e1, pr });
+      for (let i = 0; i < 5; i++) await enviar({ csrf, g_fadiga: '1' });
+      check('portal: até 6 relatos em 24 h (os da equipe não contam); o 7º pede para ligar ou ir ao pronto atendimento', await enviar({ csrf, g_fadiga: '1' }) === 'LIMITE_DE_RELATOS');
+      const ckC = await entrar('SD-E2E-C', '1980-09-09');
+      check('portal: sem quimio, sem o diário (página 404, sem o atalho)', (await fetch(`${BASE}/portal/sintomas`, { headers: { cookie: ckC } })).status === 404
+            && !(await (await fetch(`${BASE}/portal/`, { headers: { cookie: ckC } })).text()).includes('Como você está?'));
+      const sdAud = (await q1(`SELECT DISTINCT action FROM audit_logs WHERE entity = 'symptom_report'`)).map((e: any) => e.action);
+      const sdRls = await (async () => { const c = await pool.connect(); try { await c.query('BEGIN'); await c.query('SET LOCAL ROLE ligasystem_app');
+        await c.query(`SELECT set_config('app.tenant_id', '10000000-0000-4000-8000-000000000002', true)`);
+        const r = await c.query(`SELECT count(*)::int AS n FROM symptom_reports`); await c.query('ROLLBACK'); return r.rows[0].n; } finally { c.release(); } })();
+      check('auditoria (relato, contato) e isolamento (RLS)', ['relato', 'contato'].every((x) => sdAud.includes(x)) && sdRls === 0, { sdAud, sdRls });
+    })();
   }
 
 
